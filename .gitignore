@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.pyc
+build/
+dist/
+*.spec
+*.egg-info/
+.pytest_cache/
+.vscode/
+.idea/
+*.log
+tests/models/*.stl
+tests/models/*.3mf
+!tests/models/make_test_models.py

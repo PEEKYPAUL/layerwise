@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "layerwise"
+version = "0.1.0"
+description = "LayerWise: DfAM checker for FDM 3D printing. Loads STEP, STL, OBJ and 3MF and checks them against the ten DfAM rules."
+readme = "README.md"
+requires-python = ">=3.12"
+authors = [{ name = "Paul Sharman" }]
+dependencies = [
+    "PySide6>=6.7",
+    "pyvista>=0.44",
+    "pyvistaqt>=0.11",
+    "trimesh>=4.4",
+    "numpy>=1.26",
+    "scipy>=1.12",
+    "networkx>=3.2",
+    "shapely>=2.0",
+    "lxml>=5.0",
+    "pillow>=10",
+    "cadquery-ocp>=7.7",
+]
+
+[project.scripts]
+layerwise = "layerwise.app:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

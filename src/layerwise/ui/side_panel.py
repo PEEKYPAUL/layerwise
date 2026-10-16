@@ -1,0 +1,324 @@
+"""Left-hand panel: printer profile, rule toggles, and the findings list."""
+from __future__ import annotations
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QColor, QPixmap
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
+                               QListView, QListWidget, QListWidgetItem, QPushButton, QScrollArea, QSizePolicy,
+                               QSpinBox, QSplitter, QVBoxLayout, QWidget)
+
+from layerwise import brand
+from layerwise.rules import ALL_RULES, Finding, PrinterProfile, RuleResult, Severity
+
+LAYER_HEIGHTS = [0.05, 0.08, 0.1, 0.12, 0.15, 0.16, 0.2, 0.24, 0.28, 0.3]
+NOZZLES = [0.25, 0.4, 0.5, 0.6, 0.8, 1.0]
+
+# A few real machines as starting points; the fields stay editable.
+PRESETS: dict[str, PrinterProfile] = {
+    "Generic 250 mm bed, 0.4 nozzle": PrinterProfile("Generic", 0.4, 0.2, 0.45, 250, 250, 250),
+    "Prusa MK4S": PrinterProfile("Prusa MK4S", 0.4, 0.2, 0.45, 250, 210, 220),
+    "Prusa XL": PrinterProfile("Prusa XL", 0.4, 0.2, 0.45, 360, 360, 360),
+    "Bambu Lab X1C / P1S": PrinterProfile("Bambu X1C", 0.4, 0.2, 0.42, 256, 256, 256),
+    "Voron 2.4 350": PrinterProfile("Voron 2.4", 0.4, 0.2, 0.45, 350, 350, 340),
+    "Voron 2.4 300": PrinterProfile("Voron 2.4", 0.4, 0.2, 0.45, 300, 300, 290),
+    "Micron+ 180": PrinterProfile("Micron+", 0.4, 0.2, 0.45, 180, 180, 165),
+}
+
+SEVERITY_COLOUR = {Severity.OK: brand.OK, Severity.WARN: brand.WARN, Severity.FAIL: brand.FAIL, Severity.NEUTRAL: brand.LIGHT_GREY}
+
+
+def _dot(colour: str, size: int = 10) -> QPixmap:
+    pm = QPixmap(size, size)
+    pm.fill(Qt.GlobalColor.transparent)
+    from PySide6.QtGui import QPainter
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setBrush(QColor(colour))
+    p.setPen(Qt.PenStyle.NoPen)
+    p.drawEllipse(0, 0, size, size)
+    p.end()
+    return pm
+
+
+class SidePanel(QWidget):
+    profileChanged = Signal(PrinterProfile)
+    ruleToggled = Signal(str, bool)          # rule id, on/off
+    activeRuleChanged = Signal(str)          # which rule's colouring to show in the viewport
+    findingSelected = Signal(object)         # Finding
+    openRequested = Signal()
+    viewRequested = Signal(str)
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("SidePanel")
+        self.setMinimumWidth(390)
+        self.setMaximumWidth(480)
+        self._rule_boxes: dict[str, QCheckBox] = {}
+        self._rule_status: dict[str, QLabel] = {}
+        self._results: dict[str, RuleResult] = {}
+        self._updating = False
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        vsplit = QSplitter(Qt.Orientation.Vertical)
+        outer.addWidget(vsplit)
+
+        # Top: the controls, scrollable. Bottom: the findings, always visible.
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        vsplit.addWidget(scroll)
+        body = QWidget()
+        scroll.setWidget(body)
+        lay = QVBoxLayout(body)
+        lay.setContentsMargins(14, 10, 14, 10)
+        lay.setSpacing(6)
+
+        findings = QWidget()
+        fl = QVBoxLayout(findings)
+        fl.setContentsMargins(14, 6, 14, 10)
+        fl.setSpacing(4)
+        vsplit.addWidget(findings)
+        vsplit.setStretchFactor(0, 3)
+        vsplit.setStretchFactor(1, 2)
+        vsplit.setSizes([560, 300])
+
+        # ---- header
+        logo = QLabel()
+        if brand.LOGO_PATH.exists():
+            pm = QPixmap(str(brand.LOGO_PATH)).scaledToWidth(240, Qt.TransformationMode.SmoothTransformation)
+            logo.setPixmap(pm)
+        lay.addWidget(logo)
+
+        self.btn_open = QPushButton("Open model...")
+        self.btn_open.clicked.connect(self.openRequested.emit)
+        lay.addWidget(self.btn_open)
+        self.lbl_model = QLabel("No model loaded. Open a STEP, STL, OBJ or 3MF file, or drop one onto the window.")
+        self.lbl_model.setObjectName("Sub")
+        self.lbl_model.setWordWrap(True)
+        lay.addWidget(self.lbl_model)
+
+        # ---- printer profile
+        gb = QGroupBox("PRINTER PROFILE")
+        form = QFormLayout(gb)
+        form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
+        form.setHorizontalSpacing(10)
+        self.cmb_preset = QComboBox()
+        self.cmb_preset.addItems(list(PRESETS))
+        self.cmb_preset.currentTextChanged.connect(self._apply_preset)
+        form.addRow("Printer", self.cmb_preset)
+
+        self.cmb_layer = QComboBox()
+        for h in LAYER_HEIGHTS:
+            self.cmb_layer.addItem(f"{h:g} mm", h)
+        self.cmb_layer.setCurrentIndex(LAYER_HEIGHTS.index(0.2))
+        self.cmb_layer.setToolTip("Layer height. Thinner layers allow steeper overhangs and finer detail.")
+        form.addRow("Layer height", self.cmb_layer)
+
+        self.cmb_nozzle = QComboBox()
+        for n in NOZZLES:
+            self.cmb_nozzle.addItem(f"{n:g} mm", n)
+        self.cmb_nozzle.setCurrentIndex(NOZZLES.index(0.4))
+        form.addRow("Nozzle", self.cmb_nozzle)
+
+        self.spn_line = QDoubleSpinBox()
+        self.spn_line.setRange(0.1, 2.0)
+        self.spn_line.setSingleStep(0.05)
+        self.spn_line.setDecimals(2)
+        self.spn_line.setSuffix(" mm")
+        self.spn_line.setValue(0.45)
+        form.addRow("Line width", self.spn_line)
+
+        bed = QHBoxLayout()
+        self.spn_bx, self.spn_by, self.spn_bz = QSpinBox(), QSpinBox(), QSpinBox()
+        for s, v in ((self.spn_bx, 250), (self.spn_by, 250), (self.spn_bz, 250)):
+            s.setRange(10, 2000)
+            s.setSingleStep(10)
+            s.setValue(v)
+            s.setMinimumWidth(64)
+            bed.addWidget(s)
+        form.addRow("Bed X / Y / Z", bed)
+        lay.addWidget(gb)
+
+        self.lbl_thresholds = QLabel("")
+        self.lbl_thresholds.setObjectName("Sub")
+        self.lbl_thresholds.setWordWrap(True)
+        lay.addWidget(self.lbl_thresholds)
+
+        for w in (self.cmb_layer, self.cmb_nozzle):
+            w.currentIndexChanged.connect(self._emit_profile)
+        for w in (self.spn_line, self.spn_bx, self.spn_by, self.spn_bz):
+            w.valueChanged.connect(self._emit_profile)
+
+        # ---- rules
+        gb2 = QGroupBox("DfAM CHECKS")
+        rl = QVBoxLayout(gb2)
+        rl.setSpacing(2)
+        for rule in ALL_RULES:
+            row = QHBoxLayout()
+            cb = QCheckBox(f"{rule.id}  {rule.title}")
+            cb.setToolTip(rule.short if rule.implemented else rule.short + "\n\n(Coming soon)")
+            cb.setEnabled(rule.implemented)
+            cb.setChecked(rule.implemented)
+            cb.toggled.connect(lambda on, rid=rule.id: self._on_rule_toggled(rid, on))
+            status = QLabel()
+            status.setFixedSize(12, 12)
+            status.setPixmap(_dot(brand.LIGHT_GREY if rule.implemented else brand.TRACK))
+            status.setToolTip("Not run yet" if rule.implemented else "Coming soon")
+            row.addWidget(cb, 1)
+            row.addWidget(status, 0, Qt.AlignmentFlag.AlignVCenter)
+            rl.addLayout(row)
+            self._rule_boxes[rule.id] = cb
+            self._rule_status[rule.id] = status
+        lay.addWidget(gb2)
+
+        # ---- show in viewport
+        gb3 = QGroupBox("COLOUR THE MODEL BY")
+        cl = QVBoxLayout(gb3)
+        self.cmb_active = QComboBox()
+        self.cmb_active.addItem("Plain model", "")
+        for rule in ALL_RULES:
+            if rule.implemented:
+                self.cmb_active.addItem(f"{rule.id}  {rule.title}", rule.id)
+        self.cmb_active.setCurrentIndex(1 if self.cmb_active.count() > 1 else 0)
+        self.cmb_active.currentIndexChanged.connect(lambda _i: self.activeRuleChanged.emit(self.cmb_active.currentData()))
+        cl.addWidget(self.cmb_active)
+        legend = QHBoxLayout()
+        for text, col in (("OK", brand.OK), ("Struggles", brand.WARN), ("Fails", brand.FAIL), ("n/a", brand.NEUTRAL)):
+            d = QLabel()
+            d.setPixmap(_dot(col))
+            legend.addWidget(d)
+            t = QLabel(text)
+            t.setObjectName("Sub")
+            legend.addWidget(t)
+            legend.addSpacing(6)
+        legend.addStretch(1)
+        cl.addLayout(legend)
+        lay.addWidget(gb3)
+
+        # ---- views
+        vb = QHBoxLayout()
+        for label, key in (("Iso", "iso"), ("Top", "top"), ("Front", "front"), ("Right", "right"), ("Below", "under")):
+            b = QPushButton(label)
+            b.setObjectName("Secondary")
+            b.clicked.connect(lambda _c, k=key: self.viewRequested.emit(k))
+            vb.addWidget(b)
+        lay.addLayout(vb)
+
+        lay.addStretch(1)
+
+        # ---- findings (bottom pane)
+        h = QLabel("FINDINGS")
+        h.setObjectName("Heading")
+        fl.addWidget(h)
+        self.lbl_summary = QLabel("Run a check to see results.")
+        self.lbl_summary.setObjectName("Sub")
+        self.lbl_summary.setWordWrap(True)
+        fl.addWidget(self.lbl_summary)
+        self.lst = QListWidget()
+        self.lst.setMinimumHeight(120)
+        self.lst.setWordWrap(True)
+        self.lst.setResizeMode(QListView.ResizeMode.Adjust)
+        self.lst.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.lst.setTextElideMode(Qt.TextElideMode.ElideNone)
+        self.lst.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.lst.currentItemChanged.connect(self._on_item)
+        fl.addWidget(self.lst, 1)
+
+        credit = QLabel("LayerWise  |  CDG 3D TECH  |  designed by Paul Sharman")
+        credit.setObjectName("Sub")
+        fl.addWidget(credit)
+
+        self._apply_preset(self.cmb_preset.currentText())
+
+    # ---- profile ---------------------------------------------------------------------------
+    def profile(self) -> PrinterProfile:
+        return PrinterProfile(
+            name=self.cmb_preset.currentText(),
+            nozzle_mm=float(self.cmb_nozzle.currentData()),
+            layer_height_mm=float(self.cmb_layer.currentData()),
+            line_width_mm=float(self.spn_line.value()),
+            bed_x_mm=float(self.spn_bx.value()),
+            bed_y_mm=float(self.spn_by.value()),
+            bed_z_mm=float(self.spn_bz.value()),
+        )
+
+    def _apply_preset(self, name: str) -> None:
+        p = PRESETS.get(name)
+        if p is None:
+            return
+        self._updating = True
+        try:
+            self.cmb_nozzle.setCurrentIndex(NOZZLES.index(p.nozzle_mm) if p.nozzle_mm in NOZZLES else 1)
+            self.cmb_layer.setCurrentIndex(LAYER_HEIGHTS.index(p.layer_height_mm) if p.layer_height_mm in LAYER_HEIGHTS else 6)
+            self.spn_line.setValue(p.line_width_mm)
+            self.spn_bx.setValue(p.bed_x_mm)
+            self.spn_by.setValue(p.bed_y_mm)
+            self.spn_bz.setValue(p.bed_z_mm)
+        finally:
+            self._updating = False
+        self._emit_profile()
+
+    def _emit_profile(self, *_args) -> None:
+        if self._updating:
+            return
+        p = self.profile()
+        from layerwise.rules.r01_overhang import thresholds
+        safe, limit = thresholds(p)
+        self.lbl_thresholds.setText(
+            f"At {p.layer_label} layers with a {p.line_width_mm:.2f} mm line: overhangs are clean to {safe:.0f}°, "
+            f"rough to {limit:.0f}°, and fail beyond that.")
+        self.profileChanged.emit(p)
+
+    # ---- rules -----------------------------------------------------------------------------
+    def _on_rule_toggled(self, rid: str, on: bool) -> None:
+        self.ruleToggled.emit(rid, on)
+
+    def enabled_rules(self) -> list[str]:
+        return [rid for rid, cb in self._rule_boxes.items() if cb.isEnabled() and cb.isChecked()]
+
+    def active_rule(self) -> str:
+        return self.cmb_active.currentData() or ""
+
+    def set_model_text(self, text: str) -> None:
+        self.lbl_model.setText(text)
+
+    def set_results(self, results: dict[str, RuleResult]) -> None:
+        self._results = results
+        for rid, status in self._rule_status.items():
+            r = results.get(rid)
+            if r is None:
+                if self._rule_boxes[rid].isEnabled():
+                    status.setPixmap(_dot(brand.LIGHT_GREY))
+                    status.setToolTip("Switched off")
+                continue
+            status.setPixmap(_dot(SEVERITY_COLOUR[r.worst]))
+            status.setToolTip(r.summary)
+        self._refresh_list()
+
+    def _refresh_list(self) -> None:
+        self.lst.blockSignals(True)
+        self.lst.clear()
+        self.lst.blockSignals(False)
+        rid = self.active_rule()
+        r = self._results.get(rid) if rid else None
+        if r is None:
+            self.lbl_summary.setText("Pick a check above to list its findings." if self._results else "Run a check to see results.")
+            return
+        self.lbl_summary.setText(r.summary)
+        for f in r.findings:
+            it = QListWidgetItem(_dot(SEVERITY_COLOUR[f.severity]), f"{f.title}\n{f.detail}")
+            it.setData(Qt.ItemDataRole.UserRole, f)
+            it.setToolTip(f.detail)
+            self.lst.addItem(it)
+        if not r.findings:
+            it = QListWidgetItem(_dot(brand.OK), "Nothing to report for this check.")
+            it.setFlags(Qt.ItemFlag.NoItemFlags)
+            self.lst.addItem(it)
+
+    def _on_item(self, cur: QListWidgetItem | None, _prev) -> None:
+        if cur is None:
+            return
+        f = cur.data(Qt.ItemDataRole.UserRole)
+        if isinstance(f, Finding):
+            self.findingSelected.emit(f)
