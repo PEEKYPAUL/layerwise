@@ -5,6 +5,7 @@ we fall back to Segoe UI when it is not installed, exactly as the website does.
 """
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 NAVY = "#142A79"
@@ -26,7 +27,9 @@ NEUTRAL = "#C9D3E3"   # model body when no rule colouring is active
 HEADING_FONT = 'Montserrat, "Segoe UI", Arial, sans-serif'
 BODY_FONT = '"Segoe UI", Arial, sans-serif'
 
-ASSETS = Path(__file__).resolve().parents[2] / "assets"
+# Source checkout: <repo>/assets. PyInstaller build: assets/ sits next to the bundled modules.
+_frozen_root = getattr(sys, "_MEIPASS", None) if getattr(sys, "frozen", False) else None
+ASSETS = Path(_frozen_root) / "assets" if _frozen_root else Path(__file__).resolve().parents[2] / "assets"
 ICON_PATH = ASSETS / "layerwise.ico"
 LOGO_PATH = ASSETS / "branding" / "layerwise-logo.png"
 

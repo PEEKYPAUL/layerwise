@@ -43,6 +43,10 @@ what to change. Windows desktop app in the CDG 3D TECH colours.
   support pillars, sharp edges).
 - **Right pane:** the model on a build plate, coloured green / amber / red by the selected rule. The plate is
   invisible from below so the undersides are easy to inspect (the **Below** button).
+- **File > Export report (HTML)** (Ctrl+E) writes a single self-contained HTML file next to the model
+  (`<model>_layerwise_report.html`): logo, model and printer details, a failing / struggling / clean summary,
+  isometric and from-below views coloured by the worst rule, then every rule's summary and findings. Nothing to
+  install on the reader's side; mail it or drop it on the share.
 - **Layer height matters.** Rule 01's thresholds are not fixed at 45° / 60°. A layer can only step out by about
   half an extrusion width and still land on the layer below, so the safe angle is `atan(0.5 x line_width / layer_height)`.
   At 0.2 mm that gives the sheet's 48° / 61°; at 0.1 mm you earn 66° / 74°; at 0.3 mm you drop to 37° / 50°.
@@ -76,19 +80,57 @@ Developer scripts:
 
 PySide6 (window), pyvista / VTK (viewport), trimesh + manifold3d (STL, OBJ, 3MF, booleans), embree via `embreex`
 (ray casting), OpenCascade via `cadquery-ocp` (STEP read and write), numpy / scipy (analysis).
-Packaging target: PyInstaller plus Inno Setup.
+Packaged with PyInstaller plus Inno Setup (see Packaging).
+
+## Packaging
+
+`build.cmd` makes the one-folder app with PyInstaller and, when Inno Setup 6 is installed, the installer.
+When ISCC.exe is missing it says where it looked (`%ProgramFiles(x86)%\Inno Setup 6`,
+`%LocalAppData%\Programs\Inno Setup 6`) and how to install it (`winget install --id JRSoftware.InnoSetup -e`);
+`build.cmd --no-exe` rebuilds only the installer from an existing `dist\LayerWise`.
+
+- `layerwise.spec`: one-folder, windowed (no console), `assets\layerwise.ico` as the exe icon, `assets\` bundled.
+  OCP, VTK and embree keep their DLLs in delvewheel `*.libs` folders that PyInstaller does not see, so the spec
+  copies those folders in under their own names and the packages' import-time `add_dll_directory` calls find them.
+  OCP's ~320 re-export subpackages are collected whole. Unused Qt modules (WebEngine, Pdf, Qml, Quick, 3D,
+  Charts, Multimedia, designer tooling) are excluded.
+- `installer\layerwise.iss`: installs to `Program Files\LayerWise` (or per-user when the installer is run
+  without admin rights), Start Menu shortcut, optional desktop icon, optional "Open with" entries for STEP, STL,
+  OBJ and 3MF (never the default handler), uninstaller.
+- Output: `dist\LayerWise\LayerWise.exe` and `installer\Output\LayerWise-Setup-<version>.exe`. Both are
+  git-ignored.
+
+Measured on the build box on 16/10/2026 (Python 3.12.10, PyInstaller 6.22.3, Inno Setup 6.7.3, Windows 11):
+
+| | |
+|---|---|
+| `dist\LayerWise` on disk | 790 MB (1,093 files) |
+| `LayerWise-Setup-0.1.0.exe` (lzma2/ultra64, solid) | 152 MB |
+| PyInstaller build | about 8 minutes |
+| Inno Setup compile | about 3 minutes |
+| First launch of a fresh build, `dfam_test_holes.step` loaded and all ten checks run | about 8 s to the window |
+| First launch, `dfam_test_bracket.stl` | 6.5 s to the window |
+| Later launches, same STL | 5.5 s to the window |
+
+Launch times come from `LayerWise.exe <model> --screenshot out.png`, which quits 3 s after the window is up, so
+they are the total run time minus 3 s. A true cold start straight after a reboot was not measured; expect a few
+seconds more while Windows reads the VTK and OpenCascade DLLs from disk for the first time.
+
+The size is the stack: VTK alone is about 265 MB of DLLs, OpenCascade about 170 MB, Qt about 100 MB.
 
 ## Layout
 
 ```
 src/layerwise/
   app.py            entry point, Qt setup, --screenshot flag
+  report.py         HTML report export (inline CSS, embedded PNG views)
   brand.py          CDG palette + stylesheet
   model/            loader.py (all formats -> LoadedModel, transform()), step_loader.py (OpenCascade)
   rules/            base.py (Rule, RuleResult, Finding, PrinterProfile), geometry.py (ceilings, cylinders, rays, hull),
                     r01_overhang.py ... r10_settings.py
   ui/               main_window.py, side_panel.py, viewport.py
 assets/             layerwise.ico + branding/ (SVG + PNG logo and icon)
+installer/          layerwise.iss (Inno Setup); layerwise.spec + build.cmd at the root
 tools/              make_branding.py
 tests/              check_rules.py, models/make_test_models.py
 docs/screenshots/

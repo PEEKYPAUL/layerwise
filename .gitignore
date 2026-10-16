@@ -18,3 +18,5 @@ tests/models/*.step
 tests/models/*.html
 # The PyInstaller spec is source, not output
 !layerwise.spec
+# Inno Setup output
+installer/Output/
