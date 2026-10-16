@@ -329,7 +329,7 @@ class MainWindow(QMainWindow):
                 shots: list[report.Screenshot] = []
                 for key, label in views:
                     self.viewport.view_from(key)
-                    shots.append(report.Screenshot(f"{label}{tag}", report.png_bytes(plotter), key))
+                    shots.append(report.Screenshot(f"{label}{tag}", report.png_bytes(plotter, self.model.bounds), key))
                 return shots
 
             try:

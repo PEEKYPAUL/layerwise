@@ -63,13 +63,65 @@ def worst_coloured_rule(results: dict[str, RuleResult]) -> str:
     return best
 
 
-def png_bytes(plotter) -> bytes:
-    """Render the plotter and return the frame as PNG bytes (used for the embedded screenshots)."""
+def png_bytes(plotter, crop_to: np.ndarray | None = None, margin: float = 0.18, aspect: float = 4 / 3) -> bytes:
+    """Render the plotter and return the frame as PNG bytes.
+
+    With `crop_to` (world-space (2, 3) bounds, normally the model's), the frame is cropped to where
+    those bounds land on screen, padded by `margin` and widened or heightened to `aspect`, so every
+    view in a report is framed on the part rather than on the whole viewport.
+    """
     from PIL import Image
-    img = plotter.screenshot(return_img=True)
+    img = np.asarray(plotter.screenshot(return_img=True))
+    h, w = img.shape[:2]
+    if crop_to is not None:
+        box = _screen_box(plotter, np.asarray(crop_to, dtype=float), w, h)
+        if box is not None:
+            x0, y0, x1, y1 = box
+            bw, bh = x1 - x0, y1 - y0
+            x0, x1 = x0 - margin * bw, x1 + margin * bw
+            y0, y1 = y0 - margin * bh, y1 + margin * bh
+            bw, bh = x1 - x0, y1 - y0
+            if bw / max(bh, 1e-6) < aspect:         # too tall: widen
+                extra = bh * aspect - bw
+                x0, x1 = x0 - extra / 2, x1 + extra / 2
+            else:                                   # too wide: heighten
+                extra = bw / aspect - bh
+                y0, y1 = y0 - extra / 2, y1 + extra / 2
+            # keep the box inside the frame by sliding it, then clamping
+            if x0 < 0:
+                x1, x0 = x1 - x0, 0
+            if y0 < 0:
+                y1, y0 = y1 - y0, 0
+            if x1 > w:
+                x0, x1 = max(x0 - (x1 - w), 0), w
+            if y1 > h:
+                y0, y1 = max(y0 - (y1 - h), 0), h
+            img = img[int(y0):int(np.ceil(y1)), int(x0):int(np.ceil(x1))]
     buf = io.BytesIO()
-    Image.fromarray(np.asarray(img)).save(buf, format="PNG", optimize=True)
+    Image.fromarray(img).save(buf, format="PNG", optimize=True)
     return buf.getvalue()
+
+
+def _screen_box(plotter, bounds: np.ndarray, w: int, h: int) -> tuple[float, float, float, float] | None:
+    """Pixel box (x0, y0, x1, y1, image rows top-down) covering the eight corners of `bounds`."""
+    from vtkmodules.vtkRenderingCore import vtkCoordinate
+    lo, hi = bounds
+    corners = np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])])
+    coord = vtkCoordinate()
+    coord.SetCoordinateSystemToWorld()
+    pts = []
+    for c in corners:
+        coord.SetValue(float(c[0]), float(c[1]), float(c[2]))
+        dx, dy = coord.GetComputedDoubleDisplayValue(plotter.renderer)
+        pts.append((dx, h - dy))                    # VTK display y runs bottom-up
+    pts = np.asarray(pts)
+    if not np.all(np.isfinite(pts)):
+        return None
+    x0, y0 = pts.min(axis=0)
+    x1, y1 = pts.max(axis=0)
+    if x1 - x0 < 4 or y1 - y0 < 4:
+        return None
+    return float(x0), float(y0), float(x1), float(y1)
 
 
 # ---- building ----------------------------------------------------------------------------------
@@ -323,7 +375,7 @@ def _img_tag(name: str, png: bytes, width: int) -> str:
 def build_pdf(path: str | Path, model: LoadedModel, profile: PrinterProfile, results: dict[str, RuleResult],
               rules: list[Rule], views: list[Screenshot], rule_views: dict[str, list[Screenshot]],
               coloured_by: str = "") -> Path:
-    from PySide6.QtCore import QMarginsF, QUrl
+    from PySide6.QtCore import QMarginsF, QSizeF, QUrl
     from PySide6.QtGui import QFont, QImage, QPageLayout, QPageSize, QPdfWriter, QTextDocument
 
     path = Path(path)
@@ -358,12 +410,12 @@ def build_pdf(path: str | Path, model: LoadedModel, profile: PrinterProfile, res
     parts.append(f"""
 <table width="100%" cellpadding="6" cellspacing="0" style="border-bottom: 3px solid {navy}">
 <tr>
-  <td width="190" valign="middle">{logo_cell}</td>
+  <td width="185" valign="middle">{logo_cell}</td>
   <td valign="middle">
-    <span style="color:{navy}; font-size:13pt; font-weight:bold">DfAM report: {_e(model.name)}</span><br>
+    <span style="color:{navy}; font-size:14pt; font-weight:bold">DfAM report: {_e(model.name)}</span><br>
     <span style="color:{grey}; font-size:8.5pt">{_e(APP_NAME)} {_e(__version__)} &nbsp;|&nbsp; {now.strftime('%d/%m/%Y %H:%M')} &nbsp;|&nbsp; CDG 3D TECH</span>
   </td>
-  <td width="170" align="right" valign="middle">
+  <td width="200" align="right" valign="middle">
     <table cellpadding="8" cellspacing="0"><tr><td bgcolor="{verdict_colour}" align="center">
       <span style="color:#ffffff; font-weight:bold; font-size:10pt">{_e(verdict)}</span></td></tr></table>
   </td>
@@ -415,14 +467,14 @@ def build_pdf(path: str | Path, model: LoadedModel, profile: PrinterProfile, res
                     f'<span style="color:{SEVERITY_COLOUR[r.worst]}; font-size:8pt; font-weight:bold">{SEVERITY_LABEL[r.worst].upper()}</span><br>'
                     f'<span style="font-size:8pt">{_e(r.summary)}</span></td></tr>')
     iso = by_view.get("iso")
-    iso_cell = img("view_iso", iso.png, 300) if iso else ""
+    iso_cell = img("view_iso", iso.png, 320) if iso else ""
     parts.append(f"""
 <p style="font-size:4pt">&nbsp;</p>
 <table width="100%" cellpadding="4" cellspacing="0">
 <tr valign="top">
-  <td width="{W - 320}"><span {h2}>WHAT PASSES AND WHAT FAILS</span>
+  <td width="{W - 345}"><span {h2}>WHAT PASSES AND WHAT FAILS</span>
     <table width="100%" cellpadding="3" cellspacing="0">{"".join(rows)}</table></td>
-  <td width="310" align="center">{iso_cell}<br>
+  <td width="335" align="center">{iso_cell}<br>
     <span style="font-size:8pt; color:{grey}">Isometric{(", coloured by rule " + _e(coloured_by)) if coloured_title else ""}</span></td>
 </tr>
 </table>
@@ -434,7 +486,7 @@ def build_pdf(path: str | Path, model: LoadedModel, profile: PrinterProfile, res
         s = by_view.get(key)
         if s is None:
             continue
-        cells.append(f'<td align="center" width="33%">{img("view_" + key, s.png, 196)}<br>'
+        cells.append(f'<td align="center" width="33%">{img("view_" + key, s.png, 218)}<br>'
                      f'<span style="font-size:8pt; color:{grey}">{label}</span></td>')
     rows_html = "".join(f"<tr>{''.join(cells[i:i + 3])}</tr>" for i in range(0, len(cells), 3))
     legend = " &nbsp; ".join(f"{_pdf_dot(sev)} {SEVERITY_LABEL[sev]}" for sev in (Severity.OK, Severity.WARN, Severity.FAIL, Severity.NEUTRAL))
@@ -445,8 +497,8 @@ def build_pdf(path: str | Path, model: LoadedModel, profile: PrinterProfile, res
 <p style="font-size:8pt">{legend}</p>
 """)
 
-    # ---- rule sections
-    parts.append(f'<p style="page-break-before: always; font-size:2pt">&nbsp;</p><span {h2}>THE TEN CHECKS</span>')
+    # ---- rule sections (flow on from the views)
+    parts.append(f'<p style="font-size:6pt">&nbsp;</p><span {h2}>THE TEN CHECKS</span>')
     for rule in rules:
         r = results.get(rule.id)
         if r is None:
@@ -465,7 +517,7 @@ def build_pdf(path: str | Path, model: LoadedModel, profile: PrinterProfile, res
         shots = rule_views.get(rule.id) or []
         if shots:
             pics = "<table cellpadding=\"2\" cellspacing=\"0\"><tr>" + "".join(
-                f'<td align="center">{img(f"rule_{rule.id}_{s.view}", s.png, 150)}<br>'
+                f'<td align="center">{img(f"rule_{rule.id}_{s.view}", s.png, 165)}<br>'
                 f'<span style="font-size:7pt; color:{grey}">{_e(s.caption.split(" coloured")[0])}</span></td>' for s in shots) + "</tr></table>"
         parts.append(f"""
 <table width="100%" cellpadding="6" cellspacing="0" style="border-top: 1px solid {track}">
@@ -476,7 +528,7 @@ def build_pdf(path: str | Path, model: LoadedModel, profile: PrinterProfile, res
     <span>{_e(r.summary)}</span>
     <table width="100%" cellpadding="3" cellspacing="0">{items}</table>
   </td>
-  {"<td width='320'>" + pics + "</td>" if pics else ""}
+  {"<td width='350'>" + pics + "</td>" if pics else ""}
 </tr>
 </table>""")
 
@@ -493,5 +545,8 @@ def build_pdf(path: str | Path, model: LoadedModel, profile: PrinterProfile, res
     writer.setPageSize(QPageSize(QPageSize.PageSizeId.A4))
     writer.setPageMargins(QMarginsF(PDF_MARGIN_MM, PDF_MARGIN_MM, PDF_MARGIN_MM, PDF_MARGIN_MM), QPageLayout.Unit.Millimeter)
     writer.setResolution(PDF_DPI)
+    # Paginate the document ourselves: otherwise QTextDocument.print adds its own 2 cm margins on top of the
+    # writer's and squeezes everything into a narrow column.
+    doc.setPageSize(QSizeF(writer.width(), writer.height()))
     doc.print_(writer)
     return path
