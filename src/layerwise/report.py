@@ -32,11 +32,23 @@ SEVERITY_LABEL = {Severity.OK: "OK", Severity.WARN: "Struggles", Severity.FAIL: 
 class Screenshot:
     caption: str
     png: bytes
+    view: str = ""
+
+
+# (viewport view key, caption) sets used by the two exports
+VIEWS_HTML = (("iso", "Isometric"), ("under", "From below"))
+VIEWS_PDF = (("iso", "Isometric"), ("top", "Top"), ("under", "From below"), ("front", "Front"), ("back", "Back"),
+             ("left", "Left"), ("right", "Right"))
+VIEWS_RULE = (("iso", "Isometric"), ("under", "From below"))
 
 
 def default_path(model: LoadedModel) -> Path:
     """<model>_layerwise_report.html next to the model file."""
     return model.path.with_name(model.path.stem + "_layerwise_report.html")
+
+
+def default_pdf_path(model: LoadedModel) -> Path:
+    return model.path.with_name(model.path.stem + "_layerwise_report.pdf")
 
 
 def worst_coloured_rule(results: dict[str, RuleResult]) -> str:
@@ -284,4 +296,202 @@ Generated {now.strftime('%d/%m/%Y %H:%M')}</footer>
 def write_report(path: str | Path, document: str) -> Path:
     path = Path(path)
     path.write_text(document, encoding="utf-8")
+    return path
+
+
+# ---- PDF ---------------------------------------------------------------------------------------
+# Rendered by Qt itself: QTextDocument lays out a simple table-based HTML (the subset Qt's rich text
+# supports: tables, images, inline colour and size) and QPdfWriter prints it. No extra dependency.
+
+PDF_DPI = 96                     # so CSS-ish pixel widths below mean what they do on screen
+PDF_MARGIN_MM = 12.0
+PDF_CONTENT_W = int((210 - 2 * PDF_MARGIN_MM) / 25.4 * PDF_DPI)   # A4 portrait usable width, px
+
+
+def _pdf_dot(sev: Severity) -> str:
+    return f'<span style="color:{SEVERITY_COLOUR[sev]}; font-size:11pt">&#9679;</span>'
+
+
+def _img_tag(name: str, png: bytes, width: int) -> str:
+    """<img> sized from the PNG header so Qt keeps the aspect ratio."""
+    import struct
+    w, h = struct.unpack(">II", png[16:24]) if png[:8] == b"\x89PNG\r\n\x1a\n" else (4, 3)
+    height = max(int(round(width * h / max(w, 1))), 1)
+    return f'<img src="{name}" width="{width}" height="{height}">'
+
+
+def build_pdf(path: str | Path, model: LoadedModel, profile: PrinterProfile, results: dict[str, RuleResult],
+              rules: list[Rule], views: list[Screenshot], rule_views: dict[str, list[Screenshot]],
+              coloured_by: str = "") -> Path:
+    from PySide6.QtCore import QMarginsF, QUrl
+    from PySide6.QtGui import QFont, QImage, QPageLayout, QPageSize, QPdfWriter, QTextDocument
+
+    path = Path(path)
+    rule_by_id = {r.id: r for r in rules}
+    x, y, z = (float(v) for v in model.size)
+    now = datetime.now()
+    fails = sum(1 for r in results.values() if r.worst == Severity.FAIL)
+    warns = sum(1 for r in results.values() if r.worst == Severity.WARN)
+    clean = sum(1 for r in results.values() if r.worst == Severity.OK)
+    verdict, verdict_colour = _verdict(results)
+    src = "STEP (B-rep)" if model.kind == "brep" else model.path.suffix.upper().lstrip(".")
+    coloured_title = f"{coloured_by} {rule_by_id[coloured_by].title}" if coloured_by in rule_by_id else ""
+
+    doc = QTextDocument()
+    doc.setDefaultFont(QFont("Segoe UI", 9))
+    doc.setDocumentMargin(0)
+    resources: dict[str, bytes] = {}
+
+    def img(name: str, png: bytes, width: int) -> str:
+        resources[name] = png
+        return _img_tag(name, png, width)
+
+    W = PDF_CONTENT_W
+    navy, grey, light, track, panel = brand.NAVY, brand.GREY, brand.LIGHT_GREY, brand.TRACK, brand.PANEL
+    h2 = f'style="color:{navy}; font-size:10pt; font-weight:bold"'
+    parts: list[str] = []
+
+    # ---- page 1: header, details, pass/fail list with the isometric view
+    logo_cell = ""
+    if brand.LOGO_PATH.exists():
+        logo_cell = img("logo", brand.LOGO_PATH.read_bytes(), 170)
+    parts.append(f"""
+<table width="100%" cellpadding="6" cellspacing="0" style="border-bottom: 3px solid {navy}">
+<tr>
+  <td width="190" valign="middle">{logo_cell}</td>
+  <td valign="middle">
+    <span style="color:{navy}; font-size:13pt; font-weight:bold">DfAM report: {_e(model.name)}</span><br>
+    <span style="color:{grey}; font-size:8.5pt">{_e(APP_NAME)} {_e(__version__)} &nbsp;|&nbsp; {now.strftime('%d/%m/%Y %H:%M')} &nbsp;|&nbsp; CDG 3D TECH</span>
+  </td>
+  <td width="170" align="right" valign="middle">
+    <table cellpadding="8" cellspacing="0"><tr><td bgcolor="{verdict_colour}" align="center">
+      <span style="color:#ffffff; font-weight:bold; font-size:10pt">{_e(verdict)}</span></td></tr></table>
+  </td>
+</tr>
+</table>
+<p style="font-size:4pt">&nbsp;</p>
+<table width="100%" cellpadding="6" cellspacing="6">
+<tr valign="top">
+  <td width="34%" bgcolor="{panel}">
+    <span {h2}>MODEL</span><br>
+    <span style="color:{light}">File</span> &nbsp;{_e(model.name)}<br>
+    <span style="color:{light}">Format</span> &nbsp;{_e(src)}<br>
+    <span style="color:{light}">Size</span> &nbsp;{x:.1f} x {y:.1f} x {z:.1f} mm<br>
+    <span style="color:{light}">Triangles</span> &nbsp;{model.triangle_count:,}<br>
+    <span style="color:{light}">Mesh</span> &nbsp;{"watertight" if model.mesh.is_watertight else "NOT watertight"}
+  </td>
+  <td width="33%" bgcolor="{panel}">
+    <span {h2}>PRINTER PROFILE</span><br>
+    <span style="color:{light}">Printer</span> &nbsp;{_e(profile.name)}<br>
+    <span style="color:{light}">Nozzle</span> &nbsp;{profile.nozzle_mm:g} mm<br>
+    <span style="color:{light}">Layer height</span> &nbsp;{profile.layer_height_mm:g} mm<br>
+    <span style="color:{light}">Line width</span> &nbsp;{profile.line_width_mm:.2f} mm<br>
+    <span style="color:{light}">Bed</span> &nbsp;{profile.bed_x_mm:g} x {profile.bed_y_mm:g} x {profile.bed_z_mm:g} mm
+  </td>
+  <td width="33%" bgcolor="{panel}">
+    <span {h2}>READINESS</span><br>
+    <table width="100%" cellpadding="4" cellspacing="2"><tr>
+      <td align="center" style="border-top: 3px solid {brand.FAIL}"><span style="font-size:18pt; font-weight:bold; color:{navy}">{fails}</span><br><span style="font-size:7.5pt">FAILING</span></td>
+      <td align="center" style="border-top: 3px solid {brand.WARN}"><span style="font-size:18pt; font-weight:bold; color:{navy}">{warns}</span><br><span style="font-size:7.5pt">STRUGGLING</span></td>
+      <td align="center" style="border-top: 3px solid {brand.OK}"><span style="font-size:18pt; font-weight:bold; color:{navy}">{clean}</span><br><span style="font-size:7.5pt">CLEAN</span></td>
+    </tr></table>
+    <span style="font-size:8pt">{len(results)} of {len(rules)} checks run.</span>
+  </td>
+</tr>
+</table>
+""")
+
+    by_view = {s.view: s for s in views}
+    rows = []
+    for rule in rules:
+        r = results.get(rule.id)
+        if r is None:
+            rows.append(f'<tr><td width="18" valign="top"><span style="color:{light}; font-size:11pt">&#9679;</span></td>'
+                        f'<td valign="top"><b style="color:{navy}">{_e(rule.id)} {_e(rule.title)}</b><br>'
+                        f'<span style="color:{light}; font-size:8pt">Not run</span></td></tr>')
+            continue
+        rows.append(f'<tr><td width="18" valign="top">{_pdf_dot(r.worst)}</td>'
+                    f'<td valign="top"><b style="color:{navy}">{_e(rule.id)} {_e(rule.title)}</b> '
+                    f'<span style="color:{SEVERITY_COLOUR[r.worst]}; font-size:8pt; font-weight:bold">{SEVERITY_LABEL[r.worst].upper()}</span><br>'
+                    f'<span style="font-size:8pt">{_e(r.summary)}</span></td></tr>')
+    iso = by_view.get("iso")
+    iso_cell = img("view_iso", iso.png, 300) if iso else ""
+    parts.append(f"""
+<p style="font-size:4pt">&nbsp;</p>
+<table width="100%" cellpadding="4" cellspacing="0">
+<tr valign="top">
+  <td width="{W - 320}"><span {h2}>WHAT PASSES AND WHAT FAILS</span>
+    <table width="100%" cellpadding="3" cellspacing="0">{"".join(rows)}</table></td>
+  <td width="310" align="center">{iso_cell}<br>
+    <span style="font-size:8pt; color:{grey}">Isometric{(", coloured by rule " + _e(coloured_by)) if coloured_title else ""}</span></td>
+</tr>
+</table>
+""")
+
+    # ---- page 2: the six orthogonal views
+    cells = []
+    for key, label in (("top", "Top"), ("under", "Below"), ("front", "Front"), ("back", "Back"), ("left", "Left"), ("right", "Right")):
+        s = by_view.get(key)
+        if s is None:
+            continue
+        cells.append(f'<td align="center" width="33%">{img("view_" + key, s.png, 196)}<br>'
+                     f'<span style="font-size:8pt; color:{grey}">{label}</span></td>')
+    rows_html = "".join(f"<tr>{''.join(cells[i:i + 3])}</tr>" for i in range(0, len(cells), 3))
+    legend = " &nbsp; ".join(f"{_pdf_dot(sev)} {SEVERITY_LABEL[sev]}" for sev in (Severity.OK, Severity.WARN, Severity.FAIL, Severity.NEUTRAL))
+    parts.append(f"""
+<p style="page-break-before: always; font-size:2pt">&nbsp;</p>
+<span {h2}>VIEWS</span> <span style="font-size:8pt; color:{grey}">{("coloured by " + _e(coloured_title)) if coloured_title else ""}</span>
+<table width="100%" cellpadding="4" cellspacing="4">{rows_html}</table>
+<p style="font-size:8pt">{legend}</p>
+""")
+
+    # ---- rule sections
+    parts.append(f'<p style="page-break-before: always; font-size:2pt">&nbsp;</p><span {h2}>THE TEN CHECKS</span>')
+    for rule in rules:
+        r = results.get(rule.id)
+        if r is None:
+            state = "Not run" if rule.implemented else "Not available"
+            parts.append(f"""
+<table width="100%" cellpadding="6" cellspacing="0" style="border-top: 1px solid {track}">
+<tr><td><b style="color:{navy}; font-size:10pt">{_e(rule.id)} &nbsp;{_e(rule.title)}</b>
+  <span style="color:{light}; font-size:8pt">&nbsp; {state}</span><br>
+  <span style="color:{light}; font-size:8pt">{_e(rule.short)}</span></td></tr></table>""")
+            continue
+        items = "".join(
+            f'<tr><td width="16" valign="top">{_pdf_dot(f.severity)}</td><td valign="top"><b style="color:{navy}">{_e(f.title)}</b><br>'
+            f'<span style="font-size:8pt">{_e(f.detail)}</span></td></tr>' for f in r.findings) or \
+            f'<tr><td width="16">{_pdf_dot(Severity.OK)}</td><td><span style="color:{light}">Nothing to report for this check.</span></td></tr>'
+        pics = ""
+        shots = rule_views.get(rule.id) or []
+        if shots:
+            pics = "<table cellpadding=\"2\" cellspacing=\"0\"><tr>" + "".join(
+                f'<td align="center">{img(f"rule_{rule.id}_{s.view}", s.png, 150)}<br>'
+                f'<span style="font-size:7pt; color:{grey}">{_e(s.caption.split(" coloured")[0])}</span></td>' for s in shots) + "</tr></table>"
+        parts.append(f"""
+<table width="100%" cellpadding="6" cellspacing="0" style="border-top: 1px solid {track}">
+<tr valign="top">
+  <td><b style="color:{navy}; font-size:10pt">{_e(rule.id)} &nbsp;{_e(rule.title)}</b>
+    &nbsp; {_pdf_dot(r.worst)} <span style="color:{SEVERITY_COLOUR[r.worst]}; font-size:8pt; font-weight:bold">{SEVERITY_LABEL[r.worst].upper()}</span><br>
+    <span style="color:{light}; font-size:8pt">{_e(rule.short)}</span><br>
+    <span>{_e(r.summary)}</span>
+    <table width="100%" cellpadding="3" cellspacing="0">{items}</table>
+  </td>
+  {"<td width='320'>" + pics + "</td>" if pics else ""}
+</tr>
+</table>""")
+
+    parts.append(f'<p style="font-size:7.5pt; color:{light}" align="center">{_e(APP_NAME)} {_e(__version__)} &nbsp;|&nbsp; CDG 3D TECH '
+                 f'&nbsp;|&nbsp; designed by Paul Sharman &nbsp;|&nbsp; generated {now.strftime("%d/%m/%Y %H:%M")}</p>')
+
+    for name, png in resources.items():
+        doc.addResource(QTextDocument.ResourceType.ImageResource, QUrl(name), QImage.fromData(png))
+    doc.setHtml("".join(parts))
+
+    writer = QPdfWriter(str(path))
+    writer.setTitle(f"{model.name} - {APP_NAME} report")
+    writer.setCreator(f"{APP_NAME} {__version__}")
+    writer.setPageSize(QPageSize(QPageSize.PageSizeId.A4))
+    writer.setPageMargins(QMarginsF(PDF_MARGIN_MM, PDF_MARGIN_MM, PDF_MARGIN_MM, PDF_MARGIN_MM), QPageLayout.Unit.Millimeter)
+    writer.setResolution(PDF_DPI)
+    doc.print_(writer)
     return path

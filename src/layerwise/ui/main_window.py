@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import numpy as np
+import trimesh.transformations as tf
 from PySide6.QtCore import QSettings, Qt, QTimer
 from PySide6.QtGui import QAction, QDragEnterEvent, QDropEvent, QKeySequence
 from PySide6.QtWidgets import QFileDialog, QMainWindow, QMessageBox, QSplitter
@@ -11,6 +13,7 @@ from layerwise import APP_NAME, __version__, report
 from layerwise.model import LoadedModel, SUPPORTED_EXTENSIONS, load_model
 from layerwise.model.loader import FILE_FILTER
 from layerwise.rules import ALL_RULES, Finding, PrinterProfile, RuleResult
+from layerwise.rules.r09_orientation import best_orientation
 from layerwise.ui.side_panel import SidePanel
 from layerwise.ui.viewport import Viewport
 
@@ -44,6 +47,11 @@ class MainWindow(QMainWindow):
         self.panel.findingSelected.connect(self._on_finding)
         self.panel.applyOrientation.connect(self._apply_orientation)
         self.panel.viewRequested.connect(self.viewport.view_from)
+        self.panel.rotateRequested.connect(self._rotate_step)
+        self.panel.dragRotateToggled.connect(self._on_drag_rotate)
+        self.panel.autoOrientRequested.connect(self._auto_orient)
+        self.panel.resetOrientationRequested.connect(self._reset_orientation)
+        self.viewport.modelRotated.connect(self._on_model_rotated)
 
         self._build_menu()
         self.statusBar().showMessage("Ready. Open a model to start.")
@@ -76,6 +84,11 @@ class MainWindow(QMainWindow):
         a.setToolTip("Write a self-contained HTML report with the findings and two views of the model.")
         a.triggered.connect(lambda: self.export_report())
         m.addAction(a)
+        a = QAction("Export report (&PDF)...", self)
+        a.setShortcut(QKeySequence("Ctrl+P"))
+        a.setToolTip("Write a PDF report: six views of the part next to what passes and what fails.")
+        a.triggered.connect(lambda: self.export_pdf())
+        m.addAction(a)
         m.addSeparator()
         a = QAction("E&xit", self)
         a.setShortcut(QKeySequence.StandardKey.Quit)
@@ -84,7 +97,8 @@ class MainWindow(QMainWindow):
 
         v = self.menuBar().addMenu("&View")
         for label, key, sc in (("Isometric", "iso", "1"), ("Top", "top", "2"), ("Front", "front", "3"),
-                               ("Right", "right", "4"), ("From below", "under", "5")):
+                               ("Right", "right", "4"), ("From below", "under", "5"), ("Back", "back", "6"),
+                               ("Left", "left", "7")):
             a = QAction(label, self)
             a.setShortcut(QKeySequence(sc))
             a.triggered.connect(lambda _c, k=key: self.viewport.view_from(k))
@@ -94,6 +108,20 @@ class MainWindow(QMainWindow):
         a.setShortcut(QKeySequence("Home"))
         a.triggered.connect(self.viewport.reset_camera)
         v.addAction(a)
+
+        o = self.menuBar().addMenu("&Orientation")
+        self.act_drag = QAction("&Drag to rotate the part", self)
+        self.act_drag.setCheckable(True)
+        self.act_drag.setShortcut(QKeySequence("R"))
+        self.act_drag.toggled.connect(self.panel.set_drag_rotate)
+        o.addAction(self.act_drag)
+        a = QAction("&Auto-orient for printing", self)
+        a.setShortcut(QKeySequence("Ctrl+R"))
+        a.triggered.connect(self._auto_orient)
+        o.addAction(a)
+        a = QAction("Reset to as &loaded", self)
+        a.triggered.connect(self._reset_orientation)
+        o.addAction(a)
 
         h = self.menuBar().addMenu("&Help")
         a = QAction("&About LayerWise", self)
@@ -121,6 +149,7 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, APP_NAME, f"Could not load {path.name}:\n\n{exc}")
             return
         self.model = model
+        self.panel.set_drag_rotate(False)
         self.settings.setValue("last_dir", str(path.parent))
         self.setWindowTitle(f"{APP_NAME} {__version__}  -  {path.name}")
         self.panel.set_model_text(model.describe() + ("\n" + "\n".join(model.load_notes) if model.load_notes else ""))
@@ -163,13 +192,60 @@ class MainWindow(QMainWindow):
     def _on_finding(self, f: Finding) -> None:
         self.viewport.highlight(f.triangles, f.centroid, f.lines)
 
-    def _apply_orientation(self, rotation) -> None:
+    # ---- orientation -----------------------------------------------------------------------------
+    def _apply_transform(self, matrix: np.ndarray, message: str, keep_camera: bool = False) -> None:
+        """Rotate/move the mesh, re-seat it on the plate, redraw, and re-run every check."""
         if self.model is None:
             return
-        self.model.transform(rotation)
-        self.viewport.set_model(self.model, self.panel.profile())
+        self.model.transform(matrix)
+        if keep_camera:
+            self.viewport.refresh_model(self.model)
+        else:
+            self.viewport.set_model(self.model, self.panel.profile())
         self._run_rules()
-        self.statusBar().showMessage("Model re-oriented and re-seated on the plate; all checks re-run.")
+        self.statusBar().showMessage(message)
+
+    def _apply_orientation(self, rotation) -> None:
+        self._apply_transform(rotation, "Model re-oriented and re-seated on the plate; all checks re-run.")
+
+    def _rotate_step(self, axis: str, degrees: float) -> None:
+        """Turn the part about its own centre around a world axis."""
+        if self.model is None:
+            return
+        centre = self.model.bounds.mean(axis=0)
+        direction = {"x": (1.0, 0.0, 0.0), "y": (0.0, 1.0, 0.0), "z": (0.0, 0.0, 1.0)}[axis]
+        R = tf.rotation_matrix(np.radians(degrees), direction, point=centre)
+        self._apply_transform(R, f"Rotated {degrees:+g}° about {axis.upper()}; checks re-run.", keep_camera=True)
+
+    def _on_drag_rotate(self, on: bool) -> None:
+        self.viewport.set_rotate_mode(on)
+        if self.act_drag.isChecked() != on:
+            self.act_drag.blockSignals(True)
+            self.act_drag.setChecked(on)
+            self.act_drag.blockSignals(False)
+        self.statusBar().showMessage(
+            "Drag to rotate the part. Release to re-seat it and re-run the checks. Press R or the button to go back to orbiting the view."
+            if on else "Left-drag orbits the view again.")
+
+    def _on_model_rotated(self, matrix) -> None:
+        self._apply_transform(np.asarray(matrix, dtype=float), "Part rotated and re-seated on the plate; checks re-run.",
+                              keep_camera=True)
+
+    def _auto_orient(self) -> None:
+        if self.model is None:
+            return
+        label, R, score = best_orientation(self.model, self.panel.profile())
+        if np.allclose(R, np.eye(4)):
+            self.statusBar().showMessage(
+                f"Already in the best orientation found: {score['support_area']:.0f} mm² of support, {score['height']:.0f} mm tall.")
+            return
+        self._apply_transform(R, f"Auto-oriented ({label}): {score['support_area']:.0f} mm² of support, "
+                                 f"{score['height']:.0f} mm tall; checks re-run.")
+
+    def _reset_orientation(self) -> None:
+        if self.model is not None:
+            self.open_path(self.model.path)
+            self.statusBar().showMessage("Back to the orientation the file was loaded in.")
 
     # ---- misc -----------------------------------------------------------------------------------
     def _screenshot(self) -> None:
@@ -196,7 +272,8 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("Rendering report views...")
         self.repaint()
         coloured_by = report.worst_coloured_rule(self.results)
-        shots = self._report_screenshots(coloured_by)
+        with self._capturing(coloured_by) as capture:
+            shots = capture(coloured_by, report.VIEWS_HTML)
         doc = report.build_report(self.model, self.panel.profile(), self.results, ALL_RULES, shots, coloured_by)
         try:
             report.write_report(path, doc)
@@ -207,24 +284,61 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"Report saved to {path}")
         return path
 
-    def _report_screenshots(self, coloured_by: str) -> list[report.Screenshot]:
-        """Isometric and from-below views coloured by `coloured_by`, then the viewport is put back as it was."""
-        plotter = self.viewport.plotter
-        camera_before = plotter.camera_position
-        active = self.panel.active_rule()
-        self.viewport.clear_highlight()
-        self.viewport.colour_by(self.results.get(coloured_by) if coloured_by else None)
-        rule_title = f" coloured by rule {coloured_by}" if coloured_by else ""
-        shots: list[report.Screenshot] = []
+    def export_pdf(self, path: str | Path | None = None) -> Path | None:
+        """Write the PDF report: six views beside the pass/fail list, then every rule with its findings and,
+        for the rules that struggle or fail, the part coloured by that rule."""
+        if self.model is None:
+            QMessageBox.information(self, APP_NAME, "Open a model first.")
+            return None
+        if not path:
+            path, _ = QFileDialog.getSaveFileName(self, "Export PDF report", str(report.default_pdf_path(self.model)),
+                                                  "PDF report (*.pdf)")
+            if not path:
+                return None
+        path = Path(path)
+        self.statusBar().showMessage("Rendering report views...")
+        self.repaint()
+        coloured_by = report.worst_coloured_rule(self.results)
+        with self._capturing(coloured_by) as capture:
+            views = capture(coloured_by, report.VIEWS_PDF)
+            rule_views = {rid: capture(rid, report.VIEWS_RULE)
+                          for rid, r in self.results.items() if r.categories is not None and r.worst >= 1}
         try:
-            for key, label in (("iso", "Isometric"), ("under", "From below")):
-                self.viewport.view_from(key)
-                shots.append(report.Screenshot(f"{label}{rule_title}", report.png_bytes(plotter)))
-        finally:
-            self.viewport.colour_by(self.results.get(active) if active else None)
-            plotter.camera_position = camera_before
-            plotter.render()
-        return shots
+            report.build_pdf(path, self.model, self.panel.profile(), self.results, ALL_RULES, views, rule_views, coloured_by)
+        except OSError as exc:
+            self.statusBar().showMessage("Report not written.")
+            QMessageBox.critical(self, APP_NAME, f"Could not write {path.name}:\n\n{exc}")
+            return None
+        self.statusBar().showMessage(f"PDF report saved to {path}")
+        return path
+
+    def _capturing(self, coloured_by: str):
+        """Context manager: yields capture(rule_id, views) -> screenshots, and puts the viewport back afterwards."""
+        from contextlib import contextmanager
+
+        @contextmanager
+        def _ctx():
+            plotter = self.viewport.plotter
+            camera_before = plotter.camera_position
+            active = self.panel.active_rule()
+            self.viewport.clear_highlight()
+
+            def capture(rid: str, views) -> list[report.Screenshot]:
+                self.viewport.colour_by(self.results.get(rid) if rid else None)
+                tag = f" coloured by rule {rid}" if rid else ""
+                shots: list[report.Screenshot] = []
+                for key, label in views:
+                    self.viewport.view_from(key)
+                    shots.append(report.Screenshot(f"{label}{tag}", report.png_bytes(plotter), key))
+                return shots
+
+            try:
+                yield capture
+            finally:
+                self.viewport.colour_by(self.results.get(active) if active else None)
+                plotter.camera_position = camera_before
+                plotter.render()
+        return _ctx()
 
     def _about(self) -> None:
         QMessageBox.about(

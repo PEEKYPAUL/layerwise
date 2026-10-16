@@ -44,6 +44,16 @@ def score_orientation(model: LoadedModel, R: np.ndarray, limit_deg: float) -> di
     }
 
 
+def best_orientation(model: LoadedModel, profile: PrinterProfile) -> tuple[str, np.ndarray, dict]:
+    """The candidate with the least support area (ties: the shortest), as (label, 4x4 rotation, score).
+    Returns the identity when the part is already in its best orientation."""
+    _, limit_deg = thresholds(profile)
+    scored = [(label, R, score_orientation(model, R, limit_deg)) for label, R in candidate_orientations(model)]
+    scored.append(("As loaded", np.eye(4), score_orientation(model, np.eye(4), limit_deg)))
+    scored.sort(key=lambda t: (round(t[2]["support_area"]), t[2]["height"]))
+    return scored[0]
+
+
 class OrientationRule(Rule):
     id = "09"
     title = "Orientation decides strength"

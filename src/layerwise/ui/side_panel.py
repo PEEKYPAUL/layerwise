@@ -3,14 +3,15 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QPixmap
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
-                               QListView, QListWidget, QListWidgetItem, QPushButton, QScrollArea, QSizePolicy,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout,
+                               QLabel, QListView, QListWidget, QListWidgetItem, QPushButton, QScrollArea, QSizePolicy,
                                QSpinBox, QSplitter, QVBoxLayout, QWidget)
 
 from layerwise import brand
 from layerwise.rules import ALL_RULES, Finding, PrinterProfile, RuleResult, Severity
 
 LAYER_HEIGHTS = [0.05, 0.08, 0.1, 0.12, 0.15, 0.16, 0.2, 0.24, 0.28, 0.3]
+ROTATE_STEPS = [90.0, 45.0, 15.0, 5.0, 1.0]
 NOZZLES = [0.25, 0.4, 0.5, 0.6, 0.8, 1.0]
 
 # A few real machines as starting points; the fields stay editable.
@@ -48,6 +49,10 @@ class SidePanel(QWidget):
     applyOrientation = Signal(object)        # 4x4 numpy rotation from an orientation finding
     openRequested = Signal()
     viewRequested = Signal(str)
+    rotateRequested = Signal(str, float)     # axis "x"/"y"/"z", degrees (signed)
+    dragRotateToggled = Signal(bool)         # left-drag turns the part instead of the camera
+    autoOrientRequested = Signal()
+    resetOrientationRequested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -206,6 +211,48 @@ class SidePanel(QWidget):
             vb.addWidget(b)
         lay.addLayout(vb)
 
+        # ---- orientation
+        gb4 = QGroupBox("ORIENTATION")
+        ol = QVBoxLayout(gb4)
+        ol.setSpacing(6)
+        top = QHBoxLayout()
+        self.btn_drag = QPushButton("Drag to rotate the part")
+        self.btn_drag.setObjectName("Secondary")
+        self.btn_drag.setCheckable(True)
+        self.btn_drag.setToolTip("While on, left-drag turns the part instead of the camera. Every drag re-seats it on "
+                                 "the plate and re-runs the checks. Turn it off to orbit the view again.")
+        self.btn_drag.toggled.connect(self.dragRotateToggled.emit)
+        top.addWidget(self.btn_drag, 1)
+        self.cmb_step = QComboBox()
+        for d in ROTATE_STEPS:
+            self.cmb_step.addItem(f"{d:g}°", d)
+        self.cmb_step.setToolTip("Step for the axis buttons below.")
+        self.cmb_step.setMinimumWidth(64)
+        top.addWidget(self.cmb_step, 0)
+        ol.addLayout(top)
+        grid = QGridLayout()
+        grid.setSpacing(4)
+        for col, axis in enumerate("xyz"):
+            for row, sign in enumerate((1.0, -1.0)):
+                b = QPushButton(f"{axis.upper()} {'+' if sign > 0 else '-'}")
+                b.setObjectName("Secondary")
+                b.setToolTip(f"Rotate the part about its {axis.upper()} axis by {'+' if sign > 0 else '-'}step.")
+                b.clicked.connect(lambda _c, a=axis, sg=sign: self.rotateRequested.emit(a, sg * float(self.cmb_step.currentData())))
+                grid.addWidget(b, row, col)
+        ol.addLayout(grid)
+        bottom = QHBoxLayout()
+        self.btn_auto = QPushButton("Auto-orient for printing")
+        self.btn_auto.setToolTip("Rotate the part into the orientation rule 09 scores best (least support, then lowest).")
+        self.btn_auto.clicked.connect(self.autoOrientRequested.emit)
+        bottom.addWidget(self.btn_auto, 1)
+        self.btn_reset = QPushButton("Reset")
+        self.btn_reset.setObjectName("Secondary")
+        self.btn_reset.setToolTip("Back to the orientation the file was loaded in.")
+        self.btn_reset.clicked.connect(self.resetOrientationRequested.emit)
+        bottom.addWidget(self.btn_reset, 0)
+        ol.addLayout(bottom)
+        lay.addWidget(gb4)
+
         lay.addStretch(1)
 
         # ---- findings (bottom pane)
@@ -288,6 +335,9 @@ class SidePanel(QWidget):
 
     def set_model_text(self, text: str) -> None:
         self.lbl_model.setText(text)
+
+    def set_drag_rotate(self, on: bool) -> None:
+        self.btn_drag.setChecked(on)
 
     def set_results(self, results: dict[str, RuleResult]) -> None:
         self._results = results

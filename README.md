@@ -42,11 +42,21 @@ what to change. Windows desktop app in the CDG 3D TECH colours.
   flies the camera to it, outlines the triangles involved and draws any helper lines (hole axes, bridge spans,
   support pillars, sharp edges).
 - **Right pane:** the model on a build plate, coloured green / amber / red by the selected rule. The plate is
-  invisible from below so the undersides are easy to inspect (the **Below** button).
+  invisible from below so the undersides are easy to inspect (the **Below** button). The plate sizes itself to
+  the part: a square 40 mm wider than the part's footprint, so every model lands on a plate with room around it.
+  The profile's bed size is only used by rule 10's bed-fit check.
+- **Orientation group:** **Drag to rotate the part** (or press R) switches left-drag from orbiting the camera to
+  turning the part; each release re-seats it on the plate and re-runs every check. The X / Y / Z buttons step it
+  by 90, 45, 15, 5 or 1 degrees, **Auto-orient for printing** (Ctrl+R) applies the orientation rule 09 scores
+  best (least support, then lowest), and **Reset** goes back to the as-loaded pose.
 - **File > Export report (HTML)** (Ctrl+E) writes a single self-contained HTML file next to the model
   (`<model>_layerwise_report.html`): logo, model and printer details, a failing / struggling / clean summary,
   isometric and from-below views coloured by the worst rule, then every rule's summary and findings. Nothing to
   install on the reader's side; mail it or drop it on the share.
+- **File > Export report (PDF)** (Ctrl+P) writes `<model>_layerwise_report.pdf`: page 1 is the pass / fail list
+  beside the isometric view, page 2 the top, below, front, back, left and right views coloured by the worst rule,
+  then one section per rule with its findings and, for the rules that struggle or fail, the part coloured by that
+  rule. Rendered by Qt itself (QTextDocument into QPdfWriter), so there is nothing extra to install.
 - **Layer height matters.** Rule 01's thresholds are not fixed at 45° / 60°. A layer can only step out by about
   half an extrusion width and still land on the layer below, so the safe angle is `atan(0.5 x line_width / layer_height)`.
   At 0.2 mm that gives the sheet's 48° / 61°; at 0.1 mm you earn 66° / 74°; at 0.3 mm you drop to 37° / 50°.
@@ -123,7 +133,7 @@ The size is the stack: VTK alone is about 265 MB of DLLs, OpenCascade about 170 
 ```
 src/layerwise/
   app.py            entry point, Qt setup, --screenshot flag
-  report.py         HTML report export (inline CSS, embedded PNG views)
+  report.py         HTML and PDF report export (inline CSS / QTextDocument, embedded PNG views)
   brand.py          CDG palette + stylesheet
   model/            loader.py (all formats -> LoadedModel, transform()), step_loader.py (OpenCascade)
   rules/            base.py (Rule, RuleResult, Finding, PrinterProfile), geometry.py (ceilings, cylinders, rays, hull),
