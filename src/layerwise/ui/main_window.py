@@ -7,7 +7,7 @@ from PySide6.QtCore import QSettings, Qt, QTimer
 from PySide6.QtGui import QAction, QDragEnterEvent, QDropEvent, QKeySequence
 from PySide6.QtWidgets import QFileDialog, QMainWindow, QMessageBox, QSplitter
 
-from layerwise import APP_NAME, __version__
+from layerwise import APP_NAME, __version__, report
 from layerwise.model import LoadedModel, SUPPORTED_EXTENSIONS, load_model
 from layerwise.model.loader import FILE_FILTER
 from layerwise.rules import ALL_RULES, Finding, PrinterProfile, RuleResult
@@ -70,6 +70,11 @@ class MainWindow(QMainWindow):
         m.addSeparator()
         a = QAction("Save &screenshot...", self)
         a.triggered.connect(self._screenshot)
+        m.addAction(a)
+        a = QAction("Export &report (HTML)...", self)
+        a.setShortcut(QKeySequence("Ctrl+E"))
+        a.setToolTip("Write a self-contained HTML report with the findings and two views of the model.")
+        a.triggered.connect(lambda: self.export_report())
         m.addAction(a)
         m.addSeparator()
         a = QAction("E&xit", self)
@@ -175,6 +180,51 @@ class MainWindow(QMainWindow):
         if path:
             self.viewport.screenshot(path)
             self.statusBar().showMessage(f"Saved {path}")
+
+    # ---- report ---------------------------------------------------------------------------------
+    def export_report(self, path: str | Path | None = None) -> Path | None:
+        """Write the HTML report. With no path, asks where (default: next to the model). Returns the file written."""
+        if self.model is None:
+            QMessageBox.information(self, APP_NAME, "Open a model first.")
+            return None
+        if not path:
+            path, _ = QFileDialog.getSaveFileName(self, "Export report", str(report.default_path(self.model)),
+                                                  "HTML report (*.html)")
+            if not path:
+                return None
+        path = Path(path)
+        self.statusBar().showMessage("Rendering report views...")
+        self.repaint()
+        coloured_by = report.worst_coloured_rule(self.results)
+        shots = self._report_screenshots(coloured_by)
+        doc = report.build_report(self.model, self.panel.profile(), self.results, ALL_RULES, shots, coloured_by)
+        try:
+            report.write_report(path, doc)
+        except OSError as exc:
+            self.statusBar().showMessage("Report not written.")
+            QMessageBox.critical(self, APP_NAME, f"Could not write {path.name}:\n\n{exc}")
+            return None
+        self.statusBar().showMessage(f"Report saved to {path}")
+        return path
+
+    def _report_screenshots(self, coloured_by: str) -> list[report.Screenshot]:
+        """Isometric and from-below views coloured by `coloured_by`, then the viewport is put back as it was."""
+        plotter = self.viewport.plotter
+        camera_before = plotter.camera_position
+        active = self.panel.active_rule()
+        self.viewport.clear_highlight()
+        self.viewport.colour_by(self.results.get(coloured_by) if coloured_by else None)
+        rule_title = f" coloured by rule {coloured_by}" if coloured_by else ""
+        shots: list[report.Screenshot] = []
+        try:
+            for key, label in (("iso", "Isometric"), ("under", "From below")):
+                self.viewport.view_from(key)
+                shots.append(report.Screenshot(f"{label}{rule_title}", report.png_bytes(plotter)))
+        finally:
+            self.viewport.colour_by(self.results.get(active) if active else None)
+            plotter.camera_position = camera_before
+            plotter.render()
+        return shots
 
     def _about(self) -> None:
         QMessageBox.about(

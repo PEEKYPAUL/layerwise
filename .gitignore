@@ -13,3 +13,8 @@ tests/models/*.stl
 tests/models/*.3mf
 tests/models/*.step
 !tests/models/make_test_models.py
+
+# Generated reports next to the test models
+tests/models/*.html
+# The PyInstaller spec is source, not output
+!layerwise.spec
