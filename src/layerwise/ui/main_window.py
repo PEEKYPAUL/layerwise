@@ -42,6 +42,7 @@ class MainWindow(QMainWindow):
         self.panel.ruleToggled.connect(lambda _rid, _on: self._rerun())
         self.panel.activeRuleChanged.connect(self._on_active_rule)
         self.panel.findingSelected.connect(self._on_finding)
+        self.panel.applyOrientation.connect(self._apply_orientation)
         self.panel.viewRequested.connect(self.viewport.view_from)
 
         self._build_menu()
@@ -155,7 +156,15 @@ class MainWindow(QMainWindow):
         self.panel._refresh_list()
 
     def _on_finding(self, f: Finding) -> None:
-        self.viewport.highlight(f.triangles, f.centroid)
+        self.viewport.highlight(f.triangles, f.centroid, f.lines)
+
+    def _apply_orientation(self, rotation) -> None:
+        if self.model is None:
+            return
+        self.model.transform(rotation)
+        self.viewport.set_model(self.model, self.panel.profile())
+        self._run_rules()
+        self.statusBar().showMessage("Model re-oriented and re-seated on the plate; all checks re-run.")
 
     # ---- misc -----------------------------------------------------------------------------------
     def _screenshot(self) -> None:

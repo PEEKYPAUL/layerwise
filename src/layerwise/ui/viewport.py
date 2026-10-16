@@ -34,6 +34,7 @@ class Viewport(QWidget):
         self._plate_actor = None
         self._plate_grid_actor = None
         self._highlight_actor = None
+        self._lines_actor = None
         self._poly: pv.PolyData | None = None
         self._bounds = None
         self._profile = PrinterProfile()
@@ -106,21 +107,30 @@ class Viewport(QWidget):
         self.plotter.render()
 
     # ---- highlight + camera --------------------------------------------------------------
-    def highlight(self, triangles: np.ndarray | None, centroid: np.ndarray | None = None) -> None:
+    def highlight(self, triangles: np.ndarray | None, centroid: np.ndarray | None = None,
+                  lines: np.ndarray | None = None) -> None:
         self.clear_highlight()
-        if self._poly is None or triangles is None or len(triangles) == 0:
+        if self._poly is None:
             return
-        sub = self._poly.extract_cells(np.asarray(triangles, dtype=np.int64))
-        self._highlight_actor = self.plotter.add_mesh(
-            sub, style="wireframe", color=brand.NAVY, line_width=3, name="highlight", lighting=False)
+        if triangles is not None and len(triangles) > 0:
+            sub = self._poly.extract_cells(np.asarray(triangles, dtype=np.int64))
+            self._highlight_actor = self.plotter.add_mesh(
+                sub, style="wireframe", color=brand.NAVY, line_width=3, name="highlight", lighting=False)
+        if lines is not None and len(lines) > 0:
+            pts = np.asarray(lines, dtype=float).reshape(-1, 3)
+            seg = pv.line_segments_from_points(pts)
+            self._lines_actor = self.plotter.add_mesh(
+                seg, color=brand.NAVY, line_width=4, name="finding_lines", lighting=False, render_lines_as_tubes=True)
         if centroid is not None:
             self.fly_to(centroid)
         self.plotter.render()
 
     def clear_highlight(self) -> None:
-        if self._highlight_actor is not None:
-            self.plotter.remove_actor(self._highlight_actor, render=False)
-            self._highlight_actor = None
+        for attr in ("_highlight_actor", "_lines_actor"):
+            a = getattr(self, attr)
+            if a is not None:
+                self.plotter.remove_actor(a, render=False)
+                setattr(self, attr, None)
 
     def fly_to(self, point: np.ndarray) -> None:
         cam = self.plotter.camera

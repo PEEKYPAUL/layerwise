@@ -45,6 +45,7 @@ class SidePanel(QWidget):
     ruleToggled = Signal(str, bool)          # rule id, on/off
     activeRuleChanged = Signal(str)          # which rule's colouring to show in the viewport
     findingSelected = Signal(object)         # Finding
+    applyOrientation = Signal(object)        # 4x4 numpy rotation from an orientation finding
     openRequested = Signal()
     viewRequested = Signal(str)
 
@@ -224,6 +225,11 @@ class SidePanel(QWidget):
         self.lst.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.lst.currentItemChanged.connect(self._on_item)
         fl.addWidget(self.lst, 1)
+        self.btn_apply = QPushButton("Apply this orientation")
+        self.btn_apply.setToolTip("Rotate the model as suggested, re-seat it on the plate and re-run every check.")
+        self.btn_apply.setVisible(False)
+        self.btn_apply.clicked.connect(self._apply_clicked)
+        fl.addWidget(self.btn_apply)
 
         credit = QLabel("LayerWise  |  CDG 3D TECH  |  designed by Paul Sharman")
         credit.setObjectName("Sub")
@@ -300,6 +306,7 @@ class SidePanel(QWidget):
         self.lst.blockSignals(True)
         self.lst.clear()
         self.lst.blockSignals(False)
+        self.btn_apply.setVisible(False)
         rid = self.active_rule()
         r = self._results.get(rid) if rid else None
         if r is None:
@@ -317,8 +324,13 @@ class SidePanel(QWidget):
             self.lst.addItem(it)
 
     def _on_item(self, cur: QListWidgetItem | None, _prev) -> None:
-        if cur is None:
-            return
-        f = cur.data(Qt.ItemDataRole.UserRole)
+        f = cur.data(Qt.ItemDataRole.UserRole) if cur is not None else None
+        self.btn_apply.setVisible(isinstance(f, Finding) and "rotation" in f.extra)
         if isinstance(f, Finding):
             self.findingSelected.emit(f)
+
+    def _apply_clicked(self) -> None:
+        cur = self.lst.currentItem()
+        f = cur.data(Qt.ItemDataRole.UserRole) if cur is not None else None
+        if isinstance(f, Finding) and "rotation" in f.extra:
+            self.applyOrientation.emit(f.extra["rotation"])

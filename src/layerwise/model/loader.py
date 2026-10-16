@@ -39,6 +39,7 @@ class LoadedModel:
     face_ids: np.ndarray | None = None          # per triangle -> FaceInfo.index (brep only)
     faces: dict[int, FaceInfo] = field(default_factory=dict)
     load_notes: list[str] = field(default_factory=list)
+    cache: dict = field(default_factory=dict)   # per-model analysis cache (see rules/geometry.py)
 
     # ---- convenience -------------------------------------------------------------
     @property
@@ -56,6 +57,24 @@ class LoadedModel:
     @property
     def triangle_count(self) -> int:
         return len(self.mesh.faces)
+
+    def transform(self, matrix: np.ndarray) -> None:
+        """Rotate/move the model (4x4), re-seat it on the plate, and keep the B-rep face data in step."""
+        m = np.asarray(matrix, dtype=float)
+        self.mesh.apply_transform(m)
+        zmin = float(self.mesh.bounds[0][2])
+        shift = np.array([0.0, 0.0, -zmin])
+        if abs(zmin) > 1e-9:
+            self.mesh.apply_translation(shift)
+        R = m[:3, :3]
+        for info in self.faces.values():
+            if info.normal is not None:
+                info.normal = R @ info.normal
+            if info.axis is not None:
+                info.axis = R @ info.axis
+            if info.location is not None:
+                info.location = R @ info.location + m[:3, 3] + shift
+        self.cache.clear()
 
     def describe(self) -> str:
         x, y, z = self.size

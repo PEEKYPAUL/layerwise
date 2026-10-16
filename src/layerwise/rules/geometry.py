@@ -1,0 +1,376 @@
+"""Shared geometry analysis, computed once per model and cached on it.
+
+Everything here is pure numpy/trimesh. The rules ask for ceilings(), cylinders(), thickness() and
+support_landing() and get the same answer whether the model came from STEP or STL; STEP just gets
+better answers for cylinders because the B-rep faces are known.
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+
+import numpy as np
+import trimesh
+
+from layerwise.model import LoadedModel
+from layerwise.rules.base import connected_regions, region_centroid
+
+PLATE_TOL = 0.05
+CEILING_MIN_DEG = 80.0      # overhang angle (from vertical) at which a face counts as a flat ceiling
+MAX_RAYS = 40000            # cap for the ray-cast analyses; bigger meshes are sampled
+
+
+def cached(model: LoadedModel, key: str, fn):
+    if key not in model.cache:
+        model.cache[key] = fn()
+    return model.cache[key]
+
+
+# ---------------------------------------------------------------- basics ----
+def overhang_angle(model: LoadedModel) -> np.ndarray:
+    """Per face, degrees from vertical for downward faces (0 = wall, 90 = flat ceiling); 0 for upward."""
+    return cached(model, "overhang_angle",
+                  lambda: np.degrees(np.arcsin(np.clip(-model.mesh.face_normals[:, 2], 0.0, 1.0))))
+
+
+def on_plate(model: LoadedModel) -> np.ndarray:
+    def f():
+        vz = model.mesh.vertices[:, 2][model.mesh.faces]
+        return (model.mesh.face_normals[:, 2] < 0) & (vz.max(axis=1) <= PLATE_TOL)
+    return cached(model, "on_plate", f)
+
+
+def downward(model: LoadedModel) -> np.ndarray:
+    """Faces that are not clearly facing up (vertical walls included)."""
+    return model.mesh.face_normals[:, 2] < 1e-4
+
+
+# -------------------------------------------------------------- ceilings ----
+@dataclass
+class Ceiling:
+    tris: np.ndarray
+    z: float
+    area: float
+    centroid: np.ndarray
+    anchored: np.ndarray        # (k, 2, 3) boundary segments with material going down beside them
+    free: np.ndarray            # (m, 2, 3) boundary segments with nothing below
+    kind: str                   # "bridge" (anchored both ends), "cantilever" (one side), "island" (none)
+    span: float | None          # free span of the bridge in mm, None unless kind == "bridge"
+    axis: np.ndarray | None     # bridging direction (unit XY vector) for a bridge
+
+
+def ceilings(model: LoadedModel) -> list[Ceiling]:
+    return cached(model, "ceilings", lambda: _ceilings(model))
+
+
+def _ceilings(model: LoadedModel) -> list[Ceiling]:
+    mesh = model.mesh
+    mask = (overhang_angle(model) >= CEILING_MIN_DEG) & ~on_plate(model)
+    # A fillet's last sliver before it meets a wall is nearly flat too; that belongs to rule 03, not here
+    for cyl in cylinders(model):
+        mask[cyl.tris] = False
+    adj, adj_edges, faces, V = mesh.face_adjacency, mesh.face_adjacency_edges, mesh.faces, mesh.vertices
+    out: list[Ceiling] = []
+    for tris in connected_regions(model, mask):
+        area = float(mesh.area_faces[tris].sum())
+        if area < 1.0:
+            continue
+        inset = np.zeros(len(faces), dtype=bool)
+        inset[tris] = True
+        a_in, b_in = inset[adj[:, 0]], inset[adj[:, 1]]
+        rows = np.flatnonzero(a_in ^ b_in)
+        if len(rows) == 0 or float(mesh.face_adjacency_angles[rows].max()) < math.radians(30):
+            continue        # bounded only by gentle bends: part of a curved surface, not a ceiling
+        other = np.where(a_in[rows], adj[rows, 1], adj[rows, 0])
+        edges = adj_edges[rows]
+        of = faces[other]
+        in_edge = (of[:, :, None] == edges[:, None, :]).any(axis=2)
+        third = of[~in_edge] if (~in_edge).sum(axis=1).min(initial=1) == 1 else None
+        z_ceiling = float(V[faces[tris]][:, :, 2].mean())
+        segs = V[edges]
+        if third is not None and len(third) == len(rows):
+            goes_down = V[third, 2] < z_ceiling - 0.02
+        else:
+            goes_down = np.zeros(len(rows), dtype=bool)
+        anchored, free = segs[goes_down], segs[~goes_down]
+
+        centroid = region_centroid(model, tris)
+        pts = V[np.unique(faces[tris])][:, :2]
+        c = pts.mean(axis=0)
+        _, _, vt = np.linalg.svd(pts - c, full_matrices=False)
+        kind, span, axis = ("island" if len(anchored) == 0 else "cantilever"), None, None
+        if len(anchored):
+            mids = anchored.mean(axis=1)[:, :2]
+            for e in vt:
+                proj = (pts - c) @ e
+                lo, hi = float(proj.min()), float(proj.max())
+                ext = hi - lo
+                if ext < 1e-6:
+                    continue
+                pm = (mids - c) @ e
+                low, high = pm < lo + 0.2 * ext, pm > hi - 0.2 * ext
+                if low.any() and high.any():
+                    s = max(float(pm[high].min() - pm[low].max()), 0.0)
+                    if span is None or s < span:
+                        kind, span, axis = "bridge", s, e
+        out.append(Ceiling(tris, z_ceiling, area, centroid, anchored, free, kind, span, axis))
+    out.sort(key=lambda cl: -cl.area)
+    return out
+
+
+# ------------------------------------------------------------- cylinders ----
+@dataclass
+class Cylinder:
+    tris: np.ndarray
+    axis: np.ndarray            # unit direction
+    center: np.ndarray          # a point on the axis (mid-length)
+    radius: float
+    concave: bool               # normals point at the axis: a hole or an internal fillet
+    coverage_deg: float         # how much of the circle the patch covers
+    length: float               # extent along the axis
+    area: float
+    source: str                 # "brep" or "fit"
+
+    @property
+    def diameter(self) -> float:
+        return 2.0 * self.radius
+
+    @property
+    def horizontal(self) -> bool:
+        return abs(float(self.axis[2])) < math.sin(math.radians(5))
+
+    @property
+    def vertical(self) -> bool:
+        return abs(float(self.axis[2])) > math.cos(math.radians(5))
+
+    @property
+    def is_hole(self) -> bool:
+        return self.concave and self.coverage_deg >= 300.0
+
+
+def cylinders(model: LoadedModel) -> list[Cylinder]:
+    return cached(model, "cylinders", lambda: (_cylinders_brep(model) if model.kind == "brep" else _cylinders_mesh(model)))
+
+
+def _perp_basis(axis: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    helper = np.array([1.0, 0.0, 0.0]) if abs(axis[0]) < 0.9 else np.array([0.0, 1.0, 0.0])
+    e1 = np.cross(axis, helper)
+    e1 /= np.linalg.norm(e1)
+    e2 = np.cross(axis, e1)
+    return e1, e2
+
+
+def _describe_patch(mesh: trimesh.Trimesh, tris: np.ndarray, axis: np.ndarray, center: np.ndarray, radius: float, source: str) -> Cylinder:
+    """Fill in concavity, coverage and length for a patch with a known axis and radius."""
+    e1, e2 = _perp_basis(axis)
+    cen = mesh.triangles_center[tris]
+    nrm = mesh.face_normals[tris]
+    w = mesh.area_faces[tris]
+    rel = cen - center
+    radial = rel - np.outer(rel @ axis, axis)
+    concave = float(np.average(np.einsum("ij,ij->i", radial, nrm), weights=w)) < 0
+    ang = np.degrees(np.arctan2(radial @ e2, radial @ e1))
+    bins = np.unique(np.floor((ang + 180.0) / 10.0).astype(int))
+    coverage = float(len(bins) * 10.0)
+    vproj = mesh.vertices[np.unique(mesh.faces[tris])] @ axis
+    length = float(vproj.max() - vproj.min())
+    mid = center + axis * float(((rel @ axis).min() + (rel @ axis).max()) / 2)
+    return Cylinder(tris, axis, mid, float(radius), bool(concave), coverage, length, float(w.sum()), source)
+
+
+def _cylinders_brep(model: LoadedModel) -> list[Cylinder]:
+    mesh = model.mesh
+    assert model.face_ids is not None
+    groups: dict[tuple, list[int]] = {}
+    for fid, info in model.faces.items():
+        if info.surface != "cylinder" or info.axis is None or info.radius is None:
+            continue
+        ax = info.axis / np.linalg.norm(info.axis)
+        if ax[np.argmax(np.abs(ax))] < 0:
+            ax = -ax
+        foot = info.location - ax * float(info.location @ ax)      # closest point of the axis to the origin
+        key = (round(float(info.radius), 3), *np.round(ax, 3), *np.round(foot, 2))
+        groups.setdefault(key, []).append(fid)
+    out: list[Cylinder] = []
+    for key, fids in groups.items():
+        tris = np.flatnonzero(np.isin(model.face_ids, fids))
+        if len(tris) == 0:
+            continue
+        radius = key[0]
+        axis = np.array(key[1:4], dtype=float)
+        axis /= np.linalg.norm(axis)
+        center = np.array(key[4:7], dtype=float)
+        out.append(_describe_patch(mesh, tris, axis, center, radius, "brep"))
+    out.sort(key=lambda c: -c.area)
+    return out
+
+
+def fit_cylinder(mesh: trimesh.Trimesh, tris: np.ndarray):
+    """Least-squares cylinder through a patch. Returns (axis, center, radius, axis_resid, radial_resid) or None."""
+    if len(tris) < 6:
+        return None
+    N = mesh.face_normals[tris]
+    w = np.sqrt(mesh.area_faces[tris])
+    _, s, vt = np.linalg.svd(N * w[:, None], full_matrices=False)
+    axis = vt[-1]
+    axis_resid = float(np.average(np.abs(N @ axis), weights=w))
+    e1, e2 = _perp_basis(axis)
+    C = mesh.triangles_center[tris]
+    P = np.column_stack([C @ e1, C @ e2])
+    A = np.column_stack([P[:, 0], P[:, 1], np.ones(len(P))])
+    b = -(P[:, 0] ** 2 + P[:, 1] ** 2)
+    try:
+        sol, *_ = np.linalg.lstsq(A * w[:, None], b * w, rcond=None)
+    except np.linalg.LinAlgError:
+        return None
+    cx, cy = -sol[0] / 2, -sol[1] / 2
+    r2 = cx * cx + cy * cy - sol[2]
+    if r2 <= 1e-9:
+        return None
+    r = math.sqrt(r2)
+    d = np.hypot(P[:, 0] - cx, P[:, 1] - cy)
+    radial_resid = float(np.average(np.abs(d - r), weights=w)) / r
+    center = cx * e1 + cy * e2 + axis * float(np.mean(C @ axis))
+    return axis, center, r, axis_resid, radial_resid
+
+
+def _cylinders_mesh(model: LoadedModel) -> list[Cylinder]:
+    mesh = model.mesh
+    adj = mesh.face_adjacency
+    ang = mesh.face_adjacency_angles
+    curved = (ang > math.radians(0.5)) & (ang < math.radians(40))
+    flat = ang <= math.radians(0.5)
+    cand = np.zeros(len(mesh.faces), dtype=bool)
+    cand[adj[curved].ravel()] = True
+    out: list[Cylinder] = []
+    for tris in connected_regions(model, cand, edge_ok=curved | flat):
+        if len(tris) < 8:
+            continue
+        fit = fit_cylinder(mesh, tris)
+        if fit is None:
+            continue
+        axis, center, r, a_res, r_res = fit
+        # prune triangles that do not belong to this cylinder (planar run-ons, tangent neighbours) and refit
+        ok = True
+        for _ in range(2):
+            rel = mesh.triangles_center[tris] - center
+            radial = rel - np.outer(rel @ axis, axis)
+            dist = np.linalg.norm(radial, axis=1)
+            nrm = mesh.face_normals[tris]
+            align = np.abs(np.einsum("ij,ij->i", radial, nrm)) / np.maximum(dist, 1e-9)
+            keep = (np.abs(nrm @ axis) < 0.2) & (np.abs(dist - r) < 0.08 * r + 0.05) & (align > 0.95)
+            if keep.sum() < 6:
+                ok = False
+                break
+            tris = tris[keep]
+            fit = fit_cylinder(mesh, tris)
+            if fit is None:
+                ok = False
+                break
+            axis, center, r, a_res, r_res = fit
+        if not ok or a_res > 0.15 or r_res > 0.08 or r < 0.5:
+            continue
+        cyl = _describe_patch(mesh, tris, axis, center, r, "fit")
+        if cyl.coverage_deg < 60:
+            continue
+        out.append(cyl)
+    out.sort(key=lambda c: -c.area)
+    return out
+
+
+# ------------------------------------------------------------------ rays ----
+def _ray_sample(model: LoadedModel) -> np.ndarray:
+    """Indices of the faces we cast rays from: all of them, or an area-weighted sample for big meshes."""
+    def f():
+        n = len(model.mesh.faces)
+        if n <= MAX_RAYS:
+            return np.arange(n)
+        rng = np.random.default_rng(42)
+        p = model.mesh.area_faces / model.mesh.area_faces.sum()
+        return np.unique(rng.choice(n, size=MAX_RAYS, replace=False, p=p))
+    return cached(model, "ray_sample", f)
+
+
+def thickness(model: LoadedModel) -> np.ndarray:
+    """Per face: distance from the face straight inwards to the opposite surface (nan where unknown)."""
+    def f():
+        mesh = model.mesh
+        idx = _ray_sample(model)
+        n = mesh.face_normals[idx]
+        origins = mesh.triangles_center[idx] - n * 1e-3
+        t = np.full(len(mesh.faces), np.nan)
+        try:
+            loc, iray, _ = mesh.ray.intersects_location(origins, -n, multiple_hits=False)
+        except Exception:
+            return t
+        if len(iray):
+            d = np.linalg.norm(loc - origins[iray], axis=1)
+            t[idx[iray]] = d
+        return t
+    return cached(model, "thickness", f)
+
+
+def support_landing(model: LoadedModel, tris: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """For each triangle: height of the drop straight down to whatever is below, and whether that is the model.
+
+    Returns (drop_mm, lands_on_model). A drop that hits nothing lands on the plate at Z = 0.
+    """
+    mesh = model.mesh
+    cen = mesh.triangles_center[tris]
+    origins = cen + np.array([0.0, 0.0, -1e-3])
+    dirs = np.tile(np.array([0.0, 0.0, -1.0]), (len(tris), 1))
+    drop = np.maximum(cen[:, 2], 0.0)
+    on_model = np.zeros(len(tris), dtype=bool)
+    try:
+        loc, iray, _ = mesh.ray.intersects_location(origins, dirs, multiple_hits=False)
+    except Exception:
+        return drop, on_model
+    if len(iray):
+        d = origins[iray, 2] - loc[:, 2]
+        hit = d > 0.05
+        drop[iray[hit]] = d[hit]
+        on_model[iray[hit]] = True
+    return drop, on_model
+
+
+# ---------------------------------------------------------- orientations ----
+def candidate_orientations(model: LoadedModel) -> list[tuple[str, np.ndarray]]:
+    """(label, 4x4 rotation) pairs: lay each large convex-hull face down, plus the six axis directions."""
+    def f():
+        mesh = model.mesh
+        dirs: list[tuple[str, np.ndarray]] = []
+        try:
+            hull = mesh.convex_hull
+            key = np.round(hull.face_normals, 2)
+            uniq, inv = np.unique(key, axis=0, return_inverse=True)
+            areas = np.bincount(inv.ravel(), weights=hull.area_faces)
+            order = np.argsort(-areas)[:12]
+            for i in order:
+                n = hull.face_normals[np.flatnonzero(inv.ravel() == i)[0]]
+                n = n / np.linalg.norm(n)
+                k = int(np.argmax(np.abs(n)))
+                tilt = math.degrees(math.acos(min(abs(float(n[k])), 1.0)))
+                facing = ("+" if n[k] > 0 else "-") + "XYZ"[k] + (f" ({tilt:.0f}° off)" if tilt > 2 else "")
+                dirs.append((f"Lay the {facing} face down ({areas[i]:.0f} mm²)", n))
+        except Exception:
+            pass
+        for label, v in (("As loaded", (0, 0, -1)), ("Flip upside down", (0, 0, 1)),
+                         ("Tip onto the -X side", (-1, 0, 0)), ("Tip onto the +X side", (1, 0, 0)),
+                         ("Tip onto the -Y side", (0, -1, 0)), ("Tip onto the +Y side", (0, 1, 0))):
+            dirs.append((label, np.array(v, dtype=float)))
+        out: list[tuple[str, np.ndarray]] = []
+        seen: list[np.ndarray] = []
+        down = np.array([0.0, 0.0, -1.0])
+        for label, d in dirs:
+            if any(float(d @ s) > math.cos(math.radians(3)) for s in seen):
+                continue
+            seen.append(d)
+            if float(d @ down) > 0.99999:
+                R = np.eye(4)
+            elif float(d @ down) < -0.99999:
+                R = trimesh.transformations.rotation_matrix(math.pi, [1, 0, 0])
+            else:
+                R = trimesh.geometry.align_vectors(d, down)
+            out.append((label, np.asarray(R, dtype=float)))
+        return out
+    return cached(model, "orientations", f)

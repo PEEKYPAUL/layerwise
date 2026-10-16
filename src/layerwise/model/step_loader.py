@@ -17,6 +17,11 @@ LINEAR_DEFLECTION = 0.05
 ANGULAR_DEFLECTION = 0.25
 
 
+def _static(cls, name: str):
+    """OCP exposes static methods as Name_s in some builds and Name in others."""
+    return getattr(cls, name + "_s", None) or getattr(cls, name)
+
+
 def _ocp():
     try:
         import OCP  # noqa: F401
@@ -74,10 +79,10 @@ def load_step(path: Path) -> tuple[trimesh.Trimesh, np.ndarray, dict[int, FaceIn
     explorer = o["TopExp_Explorer"](shape, o["TopAbs_FACE"])
     face_index = 0
     while explorer.More():
-        face = o["TopoDS"].Face_s(explorer.Current())
+        face = _static(o["TopoDS"], "Face")(explorer.Current())
         explorer.Next()
         loc = o["TopLoc_Location"]()
-        tri = o["BRep_Tool"].Triangulation_s(face, loc)
+        tri = _static(o["BRep_Tool"], "Triangulation")(face, loc)
         if tri is None:
             face_index += 1
             continue
@@ -127,7 +132,7 @@ def load_step(path: Path) -> tuple[trimesh.Trimesh, np.ndarray, dict[int, FaceIn
         except Exception:
             pass
         props = o["GProp_GProps"]()
-        o["BRepGProp"].SurfaceProperties_s(face, props)
+        _static(o["BRepGProp"], "SurfaceProperties")(face, props)
         info.area = float(props.Mass())
         faces[face_index] = info
 

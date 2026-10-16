@@ -22,6 +22,7 @@ import numpy as np
 
 from layerwise.model import LoadedModel
 from layerwise.rules.base import Finding, PrinterProfile, Rule, RuleResult, Severity, connected_regions
+from layerwise.rules.geometry import ceilings, cylinders
 
 PLATE_TOLERANCE_MM = 0.05     # a face this close to Z = 0 counts as on the plate
 MIN_REPORT_AREA_MM2 = 2.0     # ignore specks smaller than this in the findings list
@@ -61,6 +62,13 @@ class OverhangRule(Rule):
         cats[downward & (angle > safe_deg)] = int(Severity.WARN)
         cats[downward & (angle > limit_deg)] = int(Severity.FAIL)
         cats[on_plate] = int(Severity.NEUTRAL)
+        # Flat undersides are bridges or cantilevers (rule 02) and round holes have their own rule (06):
+        # leave both out here so each problem is reported once, with the right fix
+        for c in ceilings(model):
+            cats[c.tris] = int(Severity.NEUTRAL)
+        for cyl in cylinders(model):
+            if cyl.is_hole or (cyl.concave and (mesh.face_normals[cyl.tris][:, 2] < -1e-4).any()):
+                cats[cyl.tris] = int(Severity.NEUTRAL)      # holes: rule 06; concave fillets facing down: rule 03
 
         areas = mesh.area_faces
         fail_area = float(areas[cats == Severity.FAIL].sum())
@@ -88,10 +96,10 @@ class OverhangRule(Rule):
 
         worst = Severity.FAIL if fail_area > 0 else Severity.WARN if warn_area > 0 else Severity.OK
         if worst == Severity.OK:
-            summary = f"No overhangs past {safe_deg:.0f}° at {profile.layer_label}. Prints support-free."
+            summary = f"No sloped overhangs past {safe_deg:.0f}° at {profile.layer_label}. Flat undersides: rule 02. Holes: rule 06. Fillets: rule 03."
         else:
             summary = (f"{fail_area:.0f} mm² will fail, {warn_area:.0f} mm² will struggle "
-                       f"(limits {safe_deg:.0f}° / {limit_deg:.0f}° at {profile.layer_label}).")
+                       f"(limits {safe_deg:.0f}° / {limit_deg:.0f}° at {profile.layer_label}). Flat undersides: rule 02. Holes: rule 06. Fillets: rule 03.")
         return RuleResult(
             rule_id=self.id, summary=summary, categories=cats, findings=findings, worst=worst,
             extra={"safe_deg": safe_deg, "limit_deg": limit_deg, "fail_area": fail_area, "warn_area": warn_area,

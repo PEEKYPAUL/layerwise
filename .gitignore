@@ -11,4 +11,5 @@ dist/
 *.log
 tests/models/*.stl
 tests/models/*.3mf
+tests/models/*.step
 !tests/models/make_test_models.py
