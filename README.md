@@ -45,6 +45,9 @@ what to change. Windows desktop app in the CDG 3D TECH colours.
   invisible from below so the undersides are easy to inspect (the **Below** button). The plate sizes itself to
   the part: a square 40 mm wider than the part's footprint, so every model lands on a plate with room around it.
   The profile's bed size is only used by rule 10's bed-fit check.
+- **Run Simulation** (bottom of the left pane, F6) switches every check on, runs them behind the progress box and
+  colours the model by the worst result per face. **Wireframe** (under Orientation, W) draws the triangle edges
+  instead of solid faces, still coloured by the checks.
 - **View cube** (top right, as in Fusion 360): the labelled cube follows the camera. Hovering highlights the face,
   edge or corner under the cursor; click it to snap the view that way (a corner gives an isometric view). Click
   and drag on the cube to orbit. The four arrows around it turn the view by 90°, the two curved arrows roll it by

@@ -51,6 +51,8 @@ class MainWindow(QMainWindow):
         self.panel.applyOrientation.connect(self._apply_orientation)
         self.panel.viewRequested.connect(self.viewport.view_from)
         self.panel.themeToggled.connect(self.toggle_theme)
+        self.panel.runRequested.connect(self.run_simulation)
+        self.panel.wireframeToggled.connect(self._on_wireframe)
         self.panel.rotateRequested.connect(self._rotate_step)
         self.panel.modeChanged.connect(self._on_mode)
         self.panel.autoOrientRequested.connect(self._auto_orient)
@@ -136,6 +138,16 @@ class MainWindow(QMainWindow):
         o.addAction(a)
         a = QAction("Reset to as &loaded", self)
         a.triggered.connect(self._reset_orientation)
+        o.addAction(a)
+        o.addSeparator()
+        self.act_wire = QAction("&Wireframe", self)
+        self.act_wire.setCheckable(True)
+        self.act_wire.setShortcut(QKeySequence("W"))
+        self.act_wire.toggled.connect(self.panel.chk_wireframe.setChecked)
+        o.addAction(self.act_wire)
+        a = QAction("Run &simulation", self)
+        a.setShortcut(QKeySequence("F6"))
+        a.triggered.connect(self.run_simulation)
         o.addAction(a)
 
         h = self.menuBar().addMenu("&Help")
@@ -351,6 +363,26 @@ class MainWindow(QMainWindow):
         if self.model is not None:
             self.open_path(self.model.path)
             self.statusBar().showMessage("Back to the orientation the file was loaded in.")
+
+    def _on_wireframe(self, on: bool) -> None:
+        self.viewport.set_wireframe(on)
+        if self.act_wire.isChecked() != on:
+            self.act_wire.blockSignals(True)
+            self.act_wire.setChecked(on)
+            self.act_wire.blockSignals(False)
+
+    # ---- run everything --------------------------------------------------------------------------
+    def run_simulation(self) -> None:
+        """Run Simulation: every check on, colour the model by all checks, run with the progress box."""
+        if self.model is None:
+            QMessageBox.information(self, APP_NAME, "Open a model first.")
+            return
+        self._rerun_timer.stop()
+        self.panel.enable_all_rules()
+        self.panel.select_all_checks()
+        self._run_rules(show_progress=True)
+        self.statusBar().showMessage(
+            f"Simulation complete: {len(self.results)} checks run, coloured by the worst result per face.")
 
     # ---- theme ----------------------------------------------------------------------------------
     def toggle_theme(self) -> None:

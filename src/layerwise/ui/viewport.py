@@ -53,6 +53,7 @@ class Viewport(QWidget):
         self._profile = PrinterProfile()
         self._model: LoadedModel | None = None
         self._mode: str | None = None          # None, "rotate" or "lay"
+        self._wireframe = False
         self._gizmo_rotate = RotateGizmo(self.plotter, lambda: self._model_actor, self.modelRotated.emit,
                                          self.rotationPreview.emit)
         self._gizmo_lay = LayOnFaceGizmo(self.plotter, self.modelRotated.emit)
@@ -86,6 +87,7 @@ class Viewport(QWidget):
             specular=0.25, specular_power=20, ambient=0.25, diffuse=0.8, name="model",
         )
         self._model_actor.SetPickable(True)
+        self._apply_representation()
         self.set_plate(profile, model)
         self.reset_camera()
 
@@ -108,6 +110,7 @@ class Viewport(QWidget):
             self._model_actor = self.plotter.add_mesh(
                 self._poly, color=brand.NEUTRAL, smooth_shading=False, specular=0.25,
                 specular_power=20, ambient=0.25, diffuse=0.8, name="model")
+            self._apply_representation()
             self.plotter.render()
             return
         cats = np.asarray(result.categories, dtype=np.int8)
@@ -119,7 +122,24 @@ class Viewport(QWidget):
         self._model_actor = self.plotter.add_mesh(
             self._poly, scalars="rgb", rgb=True, smooth_shading=False, specular=0.2,
             specular_power=20, ambient=0.3, diffuse=0.8, name="model")
+        self._apply_representation()
         self.plotter.render()
+
+    def set_wireframe(self, on: bool) -> None:
+        """Draw the model as its triangle edges (still coloured per face) or as solid faces."""
+        self._wireframe = bool(on)
+        self._apply_representation()
+        self.plotter.render()
+
+    def _apply_representation(self) -> None:
+        if self._model_actor is None:
+            return
+        prop = self._model_actor.GetProperty()
+        if self._wireframe:
+            prop.SetRepresentationToWireframe()
+            prop.SetLineWidth(1.2)
+        else:
+            prop.SetRepresentationToSurface()
 
     # ---- build plate --------------------------------------------------------------------
     def set_plate(self, profile: PrinterProfile, model: LoadedModel | None = None) -> None:

@@ -71,6 +71,8 @@ class SidePanel(QWidget):
     modeChanged = Signal(str)                # "" (orbit), "rotate" (ring gizmo) or "lay" (lay on face)
     autoOrientRequested = Signal()
     resetOrientationRequested = Signal()
+    runRequested = Signal()                  # Run Simulation: every check on, colour by all checks, run
+    wireframeToggled = Signal(bool)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -285,6 +287,10 @@ class SidePanel(QWidget):
         self.btn_reset.clicked.connect(self.resetOrientationRequested.emit)
         bottom.addWidget(self.btn_reset, 0)
         ol.addLayout(bottom)
+        self.chk_wireframe = QCheckBox("Wireframe")
+        self.chk_wireframe.setToolTip("Draw the model as its triangle edges, still coloured by the checks.")
+        self.chk_wireframe.toggled.connect(self.wireframeToggled.emit)
+        ol.addWidget(self.chk_wireframe)
         lay.addWidget(gb4)
 
         lay.addStretch(1)
@@ -311,6 +317,12 @@ class SidePanel(QWidget):
         self.btn_apply.setVisible(False)
         self.btn_apply.clicked.connect(self._apply_clicked)
         fl.addWidget(self.btn_apply)
+
+        self.btn_run = QPushButton("Run Simulation")
+        self.btn_run.setToolTip("Switch every check on, run them all, and colour the model by the worst result per face.")
+        self.btn_run.setMinimumHeight(36)
+        self.btn_run.clicked.connect(self.runRequested.emit)
+        fl.addWidget(self.btn_run)
 
         credit = QLabel("LayerWise  |  CDG 3D TECH  |  designed by Paul Sharman")
         credit.setObjectName("Sub")
@@ -358,6 +370,22 @@ class SidePanel(QWidget):
     # ---- rules -----------------------------------------------------------------------------
     def _on_rule_toggled(self, rid: str, on: bool) -> None:
         self.ruleToggled.emit(rid, on)
+
+    def enable_all_rules(self) -> None:
+        """Tick every implemented check without firing a re-run per tick."""
+        for cb in self._rule_boxes.values():
+            if cb.isEnabled() and not cb.isChecked():
+                cb.blockSignals(True)
+                cb.setChecked(True)
+                cb.blockSignals(False)
+
+    def select_all_checks(self) -> None:
+        """Colour the model by: All checks, without emitting activeRuleChanged."""
+        idx = self.cmb_active.findData("all")
+        if idx >= 0 and self.cmb_active.currentIndex() != idx:
+            self.cmb_active.blockSignals(True)
+            self.cmb_active.setCurrentIndex(idx)
+            self.cmb_active.blockSignals(False)
 
     def enabled_rules(self) -> list[str]:
         return [rid for rid, cb in self._rule_boxes.items() if cb.isEnabled() and cb.isChecked()]
