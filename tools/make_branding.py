@@ -110,7 +110,8 @@ def draw_lockup(width: int = 1800, dark: bool = False) -> Image.Image:
 
     height = int(width * 0.30)
     big_w, big_h = width * SS, height * SS
-    img = Image.new("RGB", (big_w, big_h), bg)
+    # The dark lockup sits on whatever dark surface the app draws, so it has no background of its own
+    img = Image.new("RGBA", (big_w, big_h), (0, 0, 0, 0) if dark else bg)
     d = ImageDraw.Draw(img)
 
     mark_px = int(big_h * 0.78)
