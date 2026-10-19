@@ -37,7 +37,7 @@ what to change. Windows desktop app in the CDG 3D TECH colours.
 
 ## How it works
 
-- **Left pane:** printer profile (preset, layer height, nozzle, line width, bed size), one toggle per rule with a
+- **Left pane:** printer profile (layer height, nozzle, line width, bed size), one toggle per rule with a
   traffic-light status dot, a "colour the model by" picker, view buttons, and a findings list. Clicking a finding
   flies the camera to it, outlines the triangles involved and draws any helper lines (hole axes, bridge spans,
   support pillars, sharp edges).
@@ -45,6 +45,9 @@ what to change. Windows desktop app in the CDG 3D TECH colours.
   invisible from below so the undersides are easy to inspect (the **Below** button). The plate sizes itself to
   the part: a square 40 mm wider than the part's footprint, so every model lands on a plate with room around it.
   The profile's bed size is only used by rule 10's bed-fit check.
+- **Light and dark themes.** The sun / moon button at the top right of the left pane switches between the paper
+  white CDG look and an OrcaSlicer-like dark theme (same navy / blue / sky accents on dark greys); the choice
+  is remembered. Reports are always rendered in the light palette.
 - **Colour the model by** defaults to **All checks (worst result per face)**: every face takes the worst colour
   any check gave it, and the findings list shows every finding from every check, failures first. Pick a single
   check to see its own colouring and advice. A check with findings but no face colouring (rule 09) keeps the
@@ -96,6 +99,8 @@ run.cmd
 Developer scripts:
 
 - `python tools\make_branding.py` regenerates the logo, lockup and icon.
+- `python tools\make_arrows.py` regenerates the spin-box and dropdown arrow icons in `assets\ui` (Qt drops the
+  native arrows once a border is styled).
 - `python tests\models\make_test_models.py` builds one test part per rule (bracket, bridge, fillet, draft, holes
   as STL and as STEP written through OpenCascade, thin walls).
 - `python tests\check_rules.py [name] [--layer 0.2] [--geometry] [-v]` runs every rule over the test models headless.
@@ -148,13 +153,13 @@ The size is the stack: VTK alone is about 265 MB of DLLs, OpenCascade about 170 
 src/layerwise/
   app.py            entry point, Qt setup, --screenshot flag
   report.py         HTML and PDF report export (inline CSS / QTextDocument, embedded PNG views)
-  brand.py          CDG palette + stylesheet
+  brand.py          CDG palette, light + dark themes, stylesheet builder
   model/            loader.py (all formats -> LoadedModel, transform()), step_loader.py (OpenCascade)
   rules/            base.py (Rule, RuleResult, Finding, PrinterProfile), geometry.py (ceilings, cylinders, rays, hull),
                     r01_overhang.py ... r10_settings.py
   ui/               main_window.py, side_panel.py, viewport.py, gizmos.py (rotate rings, lay on face),
                     transform_panel.py (the floating rotate panel)
-assets/             layerwise.ico + branding/ (SVG + PNG logo and icon)
+assets/             layerwise.ico + branding/ (SVG + PNG logo and icon) + ui/ (arrow icons)
 installer/          layerwise.iss (Inno Setup); layerwise.spec + build.cmd at the root
 tools/              make_branding.py
 tests/              check_rules.py, models/make_test_models.py
