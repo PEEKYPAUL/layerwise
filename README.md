@@ -37,7 +37,8 @@ what to change. Windows desktop app in the CDG 3D TECH colours.
 
 ## How it works
 
-- **Left pane:** printer profile (layer height, nozzle, line width, bed size), one toggle per rule with a
+- **Left pane:** printer profile (layer height, nozzle; the line width is nozzle x 1.125; the printer bed size only
+  feeds the fits-the-bed check), one toggle per rule with a
   traffic-light status dot, a "colour the model by" picker, view buttons, and a findings list. Clicking a finding
   flies the camera to it, outlines the triangles involved and draws any helper lines (hole axes, bridge spans,
   support pillars, sharp edges).

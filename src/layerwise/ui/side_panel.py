@@ -13,6 +13,7 @@ from layerwise.rules import ALL_RULES, Finding, PrinterProfile, RuleResult, Seve
 LAYER_HEIGHTS = [0.05, 0.08, 0.1, 0.12, 0.15, 0.16, 0.2, 0.24, 0.28, 0.3]
 ROTATE_STEPS = [90.0, 45.0, 15.0, 5.0, 1.0]
 NOZZLES = [0.25, 0.4, 0.5, 0.6, 0.8, 1.0]
+LINE_WIDTH_FACTOR = 1.125      # extrusion width as a multiple of the nozzle (0.4 -> 0.45), the slicer default
 
 SEVERITY_COLOUR = {Severity.OK: brand.OK, Severity.WARN: brand.WARN, Severity.FAIL: brand.FAIL, Severity.NEUTRAL: brand.LIGHT_GREY}
 
@@ -176,14 +177,6 @@ class SidePanel(QWidget):
         self.cmb_nozzle.setCurrentIndex(NOZZLES.index(0.4))
         form.addRow("Nozzle", self.cmb_nozzle)
 
-        self.spn_line = QDoubleSpinBox()
-        self.spn_line.setRange(0.1, 2.0)
-        self.spn_line.setSingleStep(0.05)
-        self.spn_line.setDecimals(2)
-        self.spn_line.setSuffix(" mm")
-        self.spn_line.setValue(0.45)
-        form.addRow("Line width", self.spn_line)
-
         bed = QHBoxLayout()
         self.spn_bx, self.spn_by, self.spn_bz = QSpinBox(), QSpinBox(), QSpinBox()
         for s, v in ((self.spn_bx, 250), (self.spn_by, 250), (self.spn_bz, 250)):
@@ -192,7 +185,12 @@ class SidePanel(QWidget):
             s.setValue(v)
             s.setMinimumWidth(64)
             bed.addWidget(s)
-        form.addRow("Bed X / Y / Z", bed)
+        bed_label = QLabel("Printer bed X / Y / Z")
+        bed_label.setToolTip("The printer's limits, used by rule 10's fits-the-bed check. The plate drawn in the "
+                             "viewport follows the part (its footprint plus 40 mm) and is not this size.")
+        for sp in (self.spn_bx, self.spn_by, self.spn_bz):
+            sp.setToolTip(bed_label.toolTip())
+        form.addRow(bed_label, bed)
         lay.addWidget(gb)
 
         self.lbl_thresholds = QLabel("")
@@ -202,7 +200,7 @@ class SidePanel(QWidget):
 
         for w in (self.cmb_layer, self.cmb_nozzle):
             w.currentIndexChanged.connect(self._emit_profile)
-        for w in (self.spn_line, self.spn_bx, self.spn_by, self.spn_bz):
+        for w in (self.spn_bx, self.spn_by, self.spn_bz):
             w.valueChanged.connect(self._emit_profile)
 
         # ---- rules
@@ -385,7 +383,7 @@ class SidePanel(QWidget):
             name=f"{float(self.cmb_nozzle.currentData()):g} mm nozzle, {float(self.cmb_layer.currentData()):g} mm layers",
             nozzle_mm=float(self.cmb_nozzle.currentData()),
             layer_height_mm=float(self.cmb_layer.currentData()),
-            line_width_mm=float(self.spn_line.value()),
+            line_width_mm=round(float(self.cmb_nozzle.currentData()) * LINE_WIDTH_FACTOR, 2),
             bed_x_mm=float(self.spn_bx.value()),
             bed_y_mm=float(self.spn_by.value()),
             bed_z_mm=float(self.spn_bz.value()),
@@ -398,8 +396,8 @@ class SidePanel(QWidget):
         from layerwise.rules.r01_overhang import thresholds
         safe, limit = thresholds(p)
         self.lbl_thresholds.setText(
-            f"At {p.layer_label} layers with a {p.line_width_mm:.2f} mm line: overhangs are clean to {safe:.0f}°, "
-            f"rough to {limit:.0f}°, and fail beyond that.")
+            f"At {p.layer_label} layers from a {p.nozzle_mm:g} mm nozzle ({p.line_width_mm:.2f} mm lines): overhangs are "
+            f"clean to {safe:.0f}°, rough to {limit:.0f}°, and fail beyond that.")
         self.profileChanged.emit(p)
 
     # ---- rules -----------------------------------------------------------------------------
