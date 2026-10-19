@@ -9,12 +9,13 @@ from PySide6.QtCore import QSettings, Qt, QTimer
 from PySide6.QtGui import QAction, QDragEnterEvent, QDropEvent, QKeySequence
 from PySide6.QtWidgets import QApplication, QFileDialog, QMainWindow, QMessageBox, QProgressDialog, QSplitter
 
-from layerwise import APP_NAME, __version__, brand, report
+from layerwise import APP_NAME, __version__, brand, licence, report
 from layerwise.model import LoadedModel, SUPPORTED_EXTENSIONS, load_model
 from layerwise.model.loader import FILE_FILTER
 from layerwise.rules import ALL_RULES, Finding, PrinterProfile, RuleResult
 from layerwise.rules.r09_orientation import best_orientation
 from layerwise.ui.export_dialog import ExportDialog
+from layerwise.ui.licence_dialog import LicenceDialog
 from layerwise.ui.side_panel import SidePanel
 from layerwise.ui.viewport import Viewport
 
@@ -157,6 +158,9 @@ class MainWindow(QMainWindow):
         o.addAction(a)
 
         h = self.menuBar().addMenu("&Help")
+        a = QAction("&Licence...", self)
+        a.triggered.connect(lambda: self.show_licence())
+        h.addAction(a)
         a = QAction("&About LayerWise", self)
         a.triggered.connect(self._about)
         h.addAction(a)
@@ -170,6 +174,8 @@ class MainWindow(QMainWindow):
 
     def open_path(self, path: str | Path) -> None:
         path = Path(path)
+        if not self.licence_ok():
+            return
         if path.suffix.lower() not in SUPPORTED_EXTENSIONS:
             QMessageBox.warning(self, APP_NAME, f"Unsupported file type: {path.suffix}\nSupported: STEP, STL, OBJ, 3MF")
             return
@@ -186,7 +192,7 @@ class MainWindow(QMainWindow):
         self.panel.set_mode("")
         self._sync_transform_panel()
         self.settings.setValue("last_dir", str(path.parent))
-        self.setWindowTitle(f"{APP_NAME} {__version__}  -  {path.name}")
+        self._licence_banner(licence.status())
         self.panel.set_model_text(model.describe() + ("\n" + "\n".join(model.load_notes) if model.load_notes else ""))
         self.viewport.set_model(model, self.panel.profile())
         self._run_rules()
@@ -377,6 +383,33 @@ class MainWindow(QMainWindow):
             self.act_wire.blockSignals(True)
             self.act_wire.setChecked(on)
             self.act_wire.blockSignals(False)
+
+    # ---- licence ---------------------------------------------------------------------------------
+    def licence_ok(self) -> bool:
+        """True when the app may open models; otherwise shows the licence dialog and re-checks."""
+        st = licence.status()
+        if st.allowed:
+            self._licence_banner(st)
+            return True
+        self.show_licence(first_run=st.state == "none")
+        st = licence.status()
+        self._licence_banner(st)
+        return st.allowed
+
+    def show_licence(self, first_run: bool = False) -> None:
+        dlg = LicenceDialog(self, first_run=first_run)
+        dlg.exec()
+        self._licence_banner(licence.status())
+
+    def _licence_banner(self, st: licence.Status) -> None:
+        name = self.model.path.name if self.model else ""
+        tail = f"  -  {name}" if name else ""
+        if st.state == "trial":
+            self.setWindowTitle(f"{APP_NAME} {__version__}  (trial, {st.days_left} day{'s' if st.days_left != 1 else ''} left){tail}")
+        elif st.state == "expired":
+            self.setWindowTitle(f"{APP_NAME} {__version__}  (trial ended, licence needed){tail}")
+        else:
+            self.setWindowTitle(f"{APP_NAME} {__version__}{tail}")
 
     # ---- run everything --------------------------------------------------------------------------
     def run_simulation(self) -> None:

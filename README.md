@@ -120,6 +120,31 @@ PySide6 (window), pyvista / VTK (viewport), trimesh + manifold3d (STL, OBJ, 3MF,
 (ray casting), OpenCascade via `cadquery-ocp` (STEP read and write), numpy / scipy (analysis).
 Packaged with PyInstaller plus Inno Setup (see Packaging).
 
+## Licensing
+
+LayerWise runs as a 14 day trial after the first start, then needs a licence key. The key is an Ed25519 signature
+over the licensee's name, company, machine ID (or `*` for any PC), issue date and optional expiry; the app
+verifies it offline against the public key in `src/layerwise/licence.py`, no server involved. The trial start is
+recorded in the registry and in a hidden file under LocalAppData, tagged with the machine ID, so a reinstall does
+not restart it, and the app refuses to run if the clock has been set back past its last run.
+
+What the customer sees: on first start a box offers **Try free for 14 days** or a key field, with the machine ID
+(`LW-XXXX-XXXX-XXXX`) and a Copy button. During the trial the title bar shows the days left and Help > Licence
+shows the status. When the trial ends, opening a model brings the box back asking them to email
+paul.sharman@cdg.uk.com with the machine ID (the button prefills the email).
+
+Issuing a key (Paul's PC only; the private key lives in `C:\dev\layerwise-keys`, never in the repo):
+
+```bat
+.venv\Scripts\python.exe tools\make_licence.py --name "Jane Smith" --company "Acme Ltd" --machine LW-1A2B-3C4D-5E6F
+.venv\Scripts\python.exe tools\make_licence.py --name "Acme Ltd" --company "Acme Ltd" --machine * --expires 2027-10-19
+.venv\Scripts\python.exe tools\make_licence.py --check LW1-....
+```
+
+Every key is appended to `licences.csv` beside the private key. Keys start with `LW1-` and are about 240
+characters; customers paste them or load a `.lwlic` file. `run.cmd model.stl --no-licence-check` skips the gate
+for smoke tests.
+
 ## Packaging
 
 `build.cmd` makes the one-folder app with PyInstaller and, when Inno Setup 6 is installed, the installer.

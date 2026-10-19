@@ -40,6 +40,13 @@ def main(argv: list[str] | None = None) -> int:
     win = MainWindow()
     win.show()
 
+    # Licence: first run offers the trial, an ended trial asks for a key; "--no-licence-check" skips it for tests
+    if "--no-licence-check" not in argv:
+        from layerwise import licence
+        st = licence.status()
+        if st.state != "licensed":
+            win.show_licence(first_run=st.state == "none")
+
     # Optional: a model path on the command line
     for arg in argv[1:]:
         if not arg.startswith("-"):
