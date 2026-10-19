@@ -207,6 +207,18 @@ tests/              check_rules.py, models/make_test_models.py
 docs/screenshots/
 ```
 
+## Status and next steps
+
+As of 19/10/2026 (master 16f9d99 plus this note): all ten checks, the orientation tools, reports, themes, view cube,
+hover tips, licensing and the Licence Maker are built and verified headless on the generated test parts, and the
+installer runs from its folder on the build PC. Not yet done:
+
+- The installer has not been run end to end on a clean PC (expect a SmartScreen warning; nothing is code-signed).
+- No real customer STEP or STL file has been through it yet; large meshes are untested (the ray-cast checks sample at
+  40k faces).
+- OBJ and 3MF loading is untested with real files. Rule 09 has no load-direction input.
+- Paul's own PC holds a dev licence; customer keys come from the Licence Maker (see Licensing).
+
 ## Credits
 
 Designed by Paul Sharman for CDG 3D TECH. Colours and type follow the CDG site (navy `#142A79`, blue `#547FBC`,
