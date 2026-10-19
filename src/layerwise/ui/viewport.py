@@ -11,6 +11,7 @@ from layerwise import brand
 from layerwise.model import LoadedModel
 from layerwise.rules import PrinterProfile, RuleResult, Severity
 from layerwise.ui.gizmos import LayOnFaceGizmo, RotateGizmo
+from layerwise.ui.transform_panel import TransformPanel
 
 SEVERITY_RGB = {
     int(Severity.NEUTRAL): brand.hex_to_rgb01(brand.NEUTRAL),
@@ -27,7 +28,8 @@ PLATE_MARGIN_MM = 40.0
 
 
 class Viewport(QWidget):
-    modelRotated = Signal(object)   # 4x4 numpy matrix: the user turned the part with a gizmo
+    modelRotated = Signal(object)     # 4x4 numpy matrix: the user turned the part with a gizmo
+    rotationPreview = Signal(object)  # 4x4 numpy matrix: live while a ring is being dragged
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -50,8 +52,14 @@ class Viewport(QWidget):
         self._profile = PrinterProfile()
         self._model: LoadedModel | None = None
         self._mode: str | None = None          # None, "rotate" or "lay"
-        self._gizmo_rotate = RotateGizmo(self.plotter, lambda: self._model_actor, self.modelRotated.emit)
+        self._gizmo_rotate = RotateGizmo(self.plotter, lambda: self._model_actor, self.modelRotated.emit,
+                                         self.rotationPreview.emit)
         self._gizmo_lay = LayOnFaceGizmo(self.plotter, self.modelRotated.emit)
+        # Orca-style transform panel floating over the top-left corner, shown while the rotate gizmo is on
+        self.transform_panel = TransformPanel(self)
+        self.transform_panel.move(12, 12)
+        self.transform_panel.hide()
+        self.transform_panel.raise_()
 
     # ---- model ------------------------------------------------------------------------
     def set_model(self, model: LoadedModel | None, profile: PrinterProfile) -> None:
@@ -218,6 +226,8 @@ class Viewport(QWidget):
         self._gizmo_rotate.detach()
         self._gizmo_lay.detach()
         self._mode = mode if self._model is not None else None
+        self.transform_panel.setVisible(self._mode == "rotate")
+        self.transform_panel.raise_()
         self._build_gizmo()
 
     def mode(self) -> str | None:

@@ -25,6 +25,7 @@ from layerwise import brand
 
 AXIS_COLOUR = {0: (0.80, 0.12, 0.12), 1: (0.10, 0.65, 0.10), 2: (0.15, 0.32, 0.90)}
 AXIS_HOVER = {0: (1.00, 0.40, 0.40), 1: (0.40, 1.00, 0.40), 2: (0.45, 0.60, 1.00)}
+DRAG = (0.16, 0.20, 0.32)       # Orca draws the active ring, scale and spokes white; on our light background navy reads
 GREY = (0.6, 0.6, 0.6)
 
 # OrcaSlicer GLGizmoRotate constants
@@ -97,6 +98,10 @@ class _Gizmo:
             self.plotter.remove_actor(a, render=False)
         self._actors.clear()
         self._picker.InitializePickList()
+        tip = getattr(self, "_tip", None)
+        if tip is not None:
+            self.plotter.remove_actor(tip, render=False)
+            self._tip = None
         self.plotter.render()
 
     def set_visible(self, on: bool) -> None:
@@ -163,9 +168,11 @@ class _Gizmo:
 
 # ======================================================================================================
 class RotateGizmo(_Gizmo):
-    def __init__(self, plotter, get_model_actor, on_rotated) -> None:
+    def __init__(self, plotter, get_model_actor, on_rotated, on_preview=None) -> None:
         super().__init__(plotter, on_rotated)
         self.get_model_actor = get_model_actor
+        self.on_preview = on_preview          # called with the live 4x4 while dragging
+        self._tip = None
         self.centre = np.zeros(3)
         self.radius = 10.0
         self._hover: int | None = None
@@ -204,6 +211,16 @@ class RotateGizmo(_Gizmo):
             ticks = pv.line_segments_from_points(np.asarray(seg))
             t = self._add(f"ticks{i}", ticks, color=AXIS_COLOUR[i], line_width=1.5, lighting=False)
             t.SetVisibility(False)
+            # Snap spokes: the eight 45 degree directions, drawn from R/3 to 2R/3 (the coarse snap band)
+            seg = []
+            for k in range(SNAP_REGIONS):
+                a = 2 * math.pi * k / SNAP_REGIONS
+                d = np.cos(a) * e1 + np.sin(a) * e2
+                seg.append(c + R / 3.0 * d)
+                seg.append(c + 2.0 * R / 3.0 * d)
+            sp = self._add(f"spokes{i}", pv.line_segments_from_points(np.asarray(seg)), color=AXIS_COLOUR[i],
+                           line_width=1.2, lighting=False)
+            sp.SetVisibility(False)
         self.plotter.render()
 
     # ---- geometry -----------------------------------------------------------------------------
@@ -230,20 +247,29 @@ class RotateGizmo(_Gizmo):
             return int(name[-1])
         return None
 
-    def _set_hover(self, i: int | None) -> None:
-        if i == self._hover:
-            return
+    def _style(self, i: int | None, dragging: bool = False) -> None:
+        """Ring i hovered (brighter) or dragged (white scale, spokes and ring; the grabber keeps its colour)."""
         for j in range(3):
-            col = AXIS_HOVER[j] if j == i else AXIS_COLOUR[j]
-            for prefix in ("ring", "grab", "ticks"):
+            active = j == i
+            ring_col = (DRAG if dragging else AXIS_HOVER[j]) if active else AXIS_COLOUR[j]
+            for prefix in ("ring", "ticks", "spokes"):
                 a = self._actors.get(f"{prefix}{j}")
                 if a is not None:
-                    a.GetProperty().SetColor(*col)
-            t = self._actors.get(f"ticks{j}")
-            if t is not None:
-                t.SetVisibility(j == i)
+                    a.GetProperty().SetColor(*ring_col)
+            g = self._actors.get(f"grab{j}")
+            if g is not None:
+                g.GetProperty().SetColor(*(AXIS_HOVER[j] if active else AXIS_COLOUR[j]))
+            for prefix in ("ticks", "spokes"):
+                a = self._actors.get(f"{prefix}{j}")
+                if a is not None:
+                    a.SetVisibility(active)
         self._hover = i
         self.plotter.render()
+
+    def _set_hover(self, i: int | None) -> None:
+        if i == self._hover or self._drag is not None:
+            return
+        self._style(i)
 
     def on_press(self) -> bool:
         i = self._axis_of(self.pick())
@@ -253,7 +279,7 @@ class RotateGizmo(_Gizmo):
         self._drag = i
         self._start_theta = math.atan2(y, x)
         self._angle = 0.0
-        self._set_hover(i)
+        self._style(i, dragging=True)
         return True
 
     def on_move(self) -> bool:
@@ -263,7 +289,7 @@ class RotateGizmo(_Gizmo):
         i = self._drag
         x, y = self._local(i)
         theta = math.atan2(y, x) - self._start_theta
-        theta = (theta + math.pi) % (2 * math.pi) - math.pi          # wrap to (-pi, pi]
+        theta = theta % (2 * math.pi)                                 # 0 to 360, as Orca shows it
         dist = math.hypot(x, y)
         R = self.radius
         if R / 3.0 <= dist <= 2.0 * R / 3.0:
@@ -281,10 +307,28 @@ class RotateGizmo(_Gizmo):
         if grab is not None:
             grab.user_matrix = M
         self._draw_arc(i, theta)
-        self.plotter.add_text(f"{'XYZ'[i]}  {math.degrees(theta):+.0f}°", position="upper_right", font_size=11,
-                              color=brand.NAVY, name="gizmo_angle", shadow=False)
+        self._show_tip(f"{'XYZ'[i]}: {math.degrees(theta):.2f}")
+        if self.on_preview is not None:
+            self.on_preview(M)
         self.plotter.render()
         return True
+
+    def _show_tip(self, text: str) -> None:
+        """A small value box that follows the cursor (Orca shows "X: 225.00" next to the mouse)."""
+        x, y = self.mouse()
+        if self._tip is None:
+            self._tip = self.plotter.add_text(text, position=(x + 16, y - 30), font_size=9, color="white",
+                                              name="gizmo_tip", shadow=False)
+            tp = self._tip.GetTextProperty()
+            tp.SetBackgroundColor(0.16, 0.18, 0.22)
+            tp.SetBackgroundOpacity(0.9)
+            tp.SetFrame(True)
+            tp.SetFrameColor(0.16, 0.18, 0.22)
+            tp.SetFrameWidth(4)
+            tp.SetFontFamilyToArial()
+        else:
+            self._tip.SetInput(text)
+            self._tip.SetPosition(x + 16, y - 30)
 
     def on_release(self) -> bool:
         if self._drag is None:
@@ -299,8 +343,10 @@ class RotateGizmo(_Gizmo):
             grab.user_matrix = np.eye(4)
         self._remove("arc")
         self._remove("spoke")
-        self.plotter.remove_actor("gizmo_angle", render=False)
-        self._set_hover(self._axis_of(self.pick()))
+        if self._tip is not None:
+            self.plotter.remove_actor(self._tip, render=False)
+            self._tip = None
+        self._style(self._axis_of(self.pick()))
         self.plotter.render()
         if abs(angle) > 1e-9:
             self.on_rotated(self._rotation(i, angle))
@@ -314,7 +360,7 @@ class RotateGizmo(_Gizmo):
         n = max(int(abs(theta) / (2 * math.pi) * ANGLE_RESOLUTION * 2), 2)
         a = np.linspace(0.0, theta, n)
         pts = c + R * (np.outer(np.cos(a), e1) + np.outer(np.sin(a), e2))
-        self._add("arc", pv.lines_from_points(pts), color=AXIS_HOVER[i], line_width=2.5, lighting=False)
+        self._add("arc", pv.lines_from_points(pts), color=AXIS_COLOUR[i], line_width=2.5, lighting=False)
         end = c + R * (math.cos(theta) * e1 + math.sin(theta) * e2)
         self._add("spoke", pv.line_segments_from_points(np.array([c, c + R * e1, c, end])), color=GREY,
                   line_width=1.0, lighting=False)

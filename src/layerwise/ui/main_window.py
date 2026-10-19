@@ -29,6 +29,7 @@ class MainWindow(QMainWindow):
         self.model: LoadedModel | None = None
         self.results: dict[str, RuleResult] = {}
         self.combined: RuleResult | None = None      # worst result of every check per face
+        self.cum_rotation = np.eye(3)                # rotation applied since the file was loaded
         self._rules = {r.id: r for r in ALL_RULES}
 
         self.panel = SidePanel()
@@ -53,6 +54,12 @@ class MainWindow(QMainWindow):
         self.panel.autoOrientRequested.connect(self._auto_orient)
         self.panel.resetOrientationRequested.connect(self._reset_orientation)
         self.viewport.modelRotated.connect(self._on_model_rotated)
+        self.viewport.rotationPreview.connect(self._on_rotation_preview)
+        tp = self.viewport.transform_panel
+        tp.rotateRelative.connect(self._rotate_step)
+        tp.rotateAbsolute.connect(self._rotate_absolute)
+        tp.resetAbsolute.connect(self._rotate_to_loaded)
+        tp.done.connect(lambda: self.panel.set_mode(""))
 
         self._build_menu()
         self.statusBar().showMessage("Ready. Open a model to start.")
@@ -155,7 +162,9 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, APP_NAME, f"Could not load {path.name}:\n\n{exc}")
             return
         self.model = model
+        self.cum_rotation = np.eye(3)
         self.panel.set_mode("")
+        self._sync_transform_panel()
         self.settings.setValue("last_dir", str(path.parent))
         self.setWindowTitle(f"{APP_NAME} {__version__}  -  {path.name}")
         self.panel.set_model_text(model.describe() + ("\n" + "\n".join(model.load_notes) if model.load_notes else ""))
@@ -198,7 +207,10 @@ class MainWindow(QMainWindow):
 
     def _on_active_rule(self, rid: str) -> None:
         self.viewport.clear_highlight()
-        self.viewport.colour_by(self._result_for(rid))
+        r = self._result_for(rid)
+        if r is not None and r.categories is None:
+            r = self.combined          # e.g. rule 09 has findings but no face colouring: keep the model coloured
+        self.viewport.colour_by(r)
         self.panel._refresh_list()
 
     def _on_finding(self, f: Finding) -> None:
@@ -209,13 +221,56 @@ class MainWindow(QMainWindow):
         """Rotate/move the mesh, re-seat it on the plate, redraw, and re-run every check."""
         if self.model is None:
             return
+        matrix = np.asarray(matrix, dtype=float)
         self.model.transform(matrix)
+        self.cum_rotation = matrix[:3, :3] @ self.cum_rotation
         if keep_camera:
             self.viewport.refresh_model(self.model)
         else:
             self.viewport.set_model(self.model, self.panel.profile())
         self._run_rules()
+        self._sync_transform_panel()
         self.statusBar().showMessage(message)
+
+    def _sync_transform_panel(self, rotation: np.ndarray | None = None) -> None:
+        """Show the rotation since load as static XYZ Euler angles, plus the current size."""
+        tp = self.viewport.transform_panel
+        if self.model is None:
+            tp.set_absolute(0.0, 0.0, 0.0)
+            tp.set_size(0.0, 0.0, 0.0)
+            return
+        R4 = np.eye(4)
+        R4[:3, :3] = self.cum_rotation if rotation is None else rotation
+        ax, ay, az = (float(np.degrees(a)) for a in tf.euler_from_matrix(R4, "sxyz"))
+        tp.set_absolute(ax, ay, az)
+        tp.set_size(*(float(v) for v in self.model.size))
+
+    def _rotate_absolute(self, x: float, y: float, z: float) -> None:
+        """Rotate so the rotation since load becomes the given XYZ Euler angles."""
+        if self.model is None:
+            return
+        target = tf.euler_matrix(np.radians(x), np.radians(y), np.radians(z), "sxyz")[:3, :3]
+        delta = target @ self.cum_rotation.T
+        M = np.eye(4)
+        M[:3, :3] = delta
+        centre = self.model.bounds.mean(axis=0)
+        M[:3, 3] = centre - delta @ centre
+        self._apply_transform(M, f"Rotated to {x:g}°, {y:g}°, {z:g}° from as loaded; checks re-run.", keep_camera=True)
+
+    def _rotate_to_loaded(self) -> None:
+        """Undo every rotation since load, in place (the file is not reloaded)."""
+        if self.model is None or np.allclose(self.cum_rotation, np.eye(3)):
+            return
+        delta = self.cum_rotation.T
+        M = np.eye(4)
+        M[:3, :3] = delta
+        centre = self.model.bounds.mean(axis=0)
+        M[:3, 3] = centre - delta @ centre
+        self._apply_transform(M, "Back to the orientation the file was loaded in; checks re-run.", keep_camera=True)
+
+    def _on_rotation_preview(self, matrix) -> None:
+        R = np.asarray(matrix, dtype=float)[:3, :3] @ self.cum_rotation
+        self._sync_transform_panel(R)
 
     def _apply_orientation(self, rotation) -> None:
         self._apply_transform(rotation, "Model re-oriented and re-seated on the plate; all checks re-run.")

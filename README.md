@@ -47,11 +47,16 @@ what to change. Windows desktop app in the CDG 3D TECH colours.
   The profile's bed size is only used by rule 10's bed-fit check.
 - **Colour the model by** defaults to **All checks (worst result per face)**: every face takes the worst colour
   any check gave it, and the findings list shows every finding from every check, failures first. Pick a single
-  check to see its own colouring and advice.
+  check to see its own colouring and advice. A check with findings but no face colouring (rule 09) keeps the
+  all-checks colouring on the model.
 - **Orientation group**, OrcaSlicer style. **Rotate (R)** puts three rings around the part (X red, Y green,
-  Z blue); drag a ring to turn the part about that axis. Tick marks every 5° appear on the ring you hover, the
-  angle snaps to 5° steps while the cursor is on the ring band and to 45° steps inside it, and the angle is
-  shown while you drag. Releasing re-seats the part on the plate and re-runs every check. **Lay on face (F)**
+  Z blue); drag a ring to turn the part about that axis. Tick marks every 5° and the eight 45° snap spokes
+  appear on the ring you hover, the angle snaps to 5° steps while the cursor is on the ring band and to 45°
+  steps inside it (on the spokes), and a value box follows the cursor with the angle. Releasing re-seats the
+  part on the plate and re-runs every check. While Rotate is on, a transform panel floats at the top-left of
+  the viewer, as in Orca: **Rotate (relative)** applies what you type and clears, **Rotate (absolute)** shows
+  the rotation since the file was loaded (world XYZ) and accepts a target, the arrows reset each row, Size is
+  the current bounding box, and Done leaves the mode. **Lay on face (F)**
   draws the flat faces of the part's convex hull as translucent patches; hover one and click it to put that face
   on the plate. The X / Y / Z step buttons turn it by 90, 45, 15, 5 or 1 degrees, **Auto-orient for printing**
   (Ctrl+R) applies the orientation rule 09 scores best (least support, then lowest), and **Reset** goes back to
@@ -145,7 +150,8 @@ src/layerwise/
   model/            loader.py (all formats -> LoadedModel, transform()), step_loader.py (OpenCascade)
   rules/            base.py (Rule, RuleResult, Finding, PrinterProfile), geometry.py (ceilings, cylinders, rays, hull),
                     r01_overhang.py ... r10_settings.py
-  ui/               main_window.py, side_panel.py, viewport.py, gizmos.py (rotate rings, lay on face)
+  ui/               main_window.py, side_panel.py, viewport.py, gizmos.py (rotate rings, lay on face),
+                    transform_panel.py (the floating rotate panel)
 assets/             layerwise.ico + branding/ (SVG + PNG logo and icon)
 installer/          layerwise.iss (Inno Setup); layerwise.spec + build.cmd at the root
 tools/              make_branding.py
