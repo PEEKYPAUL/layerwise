@@ -10,9 +10,6 @@ into the customer's email. Verify any key with:  python tools\make_licence.py --
 from __future__ import annotations
 
 import argparse
-import csv
-import os
-import secrets
 import sys
 from datetime import date
 from pathlib import Path
@@ -21,14 +18,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from layerwise import licence  # noqa: E402
 
-DEFAULT_KEY = Path(os.environ.get("LAYERWISE_SIGNING_KEY", r"C:\dev\layerwise-keys\layerwise_signing.key"))
-
-
-def load_private_key(path: Path):
-    from cryptography.hazmat.primitives import serialization
-    if not path.exists():
-        sys.exit(f"Private signing key not found at {path}. Set LAYERWISE_SIGNING_KEY or put it there.")
-    return serialization.load_pem_private_key(path.read_bytes(), password=None)
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import licence_issuer as issuer  # noqa: E402
 
 
 def main() -> None:
@@ -37,8 +28,9 @@ def main() -> None:
     ap.add_argument("--company", default="", help="company (optional)")
     ap.add_argument("--machine", default="", help="machine ID from the customer's licence dialog, or * for any PC")
     ap.add_argument("--expires", default="", help="YYYY-MM-DD, leave out for a perpetual key")
+    ap.add_argument("--notes", default="", help="order / invoice reference for the ledger")
     ap.add_argument("--check", metavar="KEY", help="verify a key against the public key and print its contents")
-    ap.add_argument("--key-file", default=str(DEFAULT_KEY), help="private key path")
+    ap.add_argument("--key-file", default="", help="private key path (default: the usual places)")
     args = ap.parse_args()
 
     if args.check:
@@ -53,30 +45,18 @@ def main() -> None:
 
     if not args.name or not args.machine:
         ap.error("--name and --machine are required (use --machine * for a company-wide key)")
-    if args.expires:
-        date.fromisoformat(args.expires)
-    machine = args.machine.strip().upper() if args.machine.strip() != "*" else "*"
-    if machine != "*" and not (machine.startswith("LW-") and len(machine) == 17):
-        ap.error("--machine must look like LW-XXXX-XXXX-XXXX or be *")
-
-    priv = load_private_key(Path(args.key_file))
-    fields = {"v": "1", "id": secrets.token_hex(4).upper(), "name": args.name, "company": args.company,
-              "machine": machine, "issued": date.today().isoformat(), "expires": args.expires}
-    body = licence.encode_payload(fields)
-    key = licence.pack_key(body, priv.sign(body))
-    licence.verify_key(key, this_machine=machine if machine != "*" else None)   # self-check before handing it out
-
-    ledger = Path(args.key_file).parent / "licences.csv"
-    new = not ledger.exists()
-    with ledger.open("a", newline="", encoding="utf-8") as fh:
-        w = csv.writer(fh)
-        if new:
-            w.writerow(["issued", "id", "name", "company", "machine", "expires", "key"])
-        w.writerow([fields["issued"], fields["id"], args.name, args.company, machine, args.expires or "never", key])
-
-    print(f"Licence {fields['id']} for {args.name} ({args.company or 'no company'}), machine {machine}, "
-          f"expires {args.expires or 'never'}. Logged to {ledger}.\n")
-    print(key)
+    key_path = Path(args.key_file) if args.key_file else issuer.find_private_key()
+    if key_path is None or not key_path.exists():
+        sys.exit("Private signing key not found. Set LAYERWISE_SIGNING_KEY, pass --key-file, or put "
+                 "layerwise_signing.key in C:\\dev\\layerwise-keys.")
+    expires = date.fromisoformat(args.expires) if args.expires else None
+    try:
+        out = issuer.issue(key_path, args.name, args.company, args.machine, expires, args.notes)
+    except (ValueError, licence.LicenceError) as exc:
+        sys.exit(str(exc))
+    print(f"Licence {out.id} for {out.name} ({out.company or 'no company'}), machine {out.machine}, "
+          f"expires {out.expires or 'never'}. Logged to {key_path.parent / issuer.LEDGER_NAME}.\n")
+    print(out.key)
 
 
 if __name__ == "__main__":

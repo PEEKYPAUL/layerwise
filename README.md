@@ -141,6 +141,13 @@ Issuing a key (Paul's PC only; the private key lives in `C:\dev\layerwise-keys`,
 .venv\Scripts\python.exe tools\make_licence.py --check LW1-....
 ```
 
+**Licence Maker** is the easier way: `tools\build_licence_maker.cmd` builds `dist\LicenceMaker\LicenceMaker.exe`
+(PySide6 + cryptography only, about 60 MB, never shipped to customers). Put `layerwise_signing.key` beside it or
+leave it in `C:\dev\layerwise-keys`. Fill in name, company and the customer's machine ID (or tick Any PC), set an
+expiry if you want one, press Generate: the key is on the clipboard, **Copy email text** gives a ready-to-send
+email, **Save as .lwlic** writes a file the customer can load, **Check a key** shows who any key belongs to, and
+the ledger below lists every key issued (click a row to copy it again).
+
 Every key is appended to `licences.csv` beside the private key. Keys start with `LW1-` and are about 240
 characters; customers paste them or load a `.lwlic` file. `run.cmd model.stl --no-licence-check` skips the gate
 for smoke tests.
