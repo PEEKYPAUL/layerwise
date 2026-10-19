@@ -29,6 +29,30 @@ def _dot(colour: str, size: int = 10) -> QPixmap:
     return pm
 
 
+def _export_icon(colour: str = "#FFFFFF", size: int = 22) -> QIcon:
+    """A tray with an arrow rising out of it."""
+    pm = QPixmap(size, size)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    pen = QPen(QColor(colour), 2.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+    p.setPen(pen)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    # tray
+    path = QPainterPath()
+    path.moveTo(4, 12)
+    path.lineTo(4, 19)
+    path.lineTo(18, 19)
+    path.lineTo(18, 12)
+    p.drawPath(path)
+    # arrow
+    p.drawLine(QPointF(11, 15), QPointF(11, 3))
+    p.drawLine(QPointF(11, 3), QPointF(7, 7))
+    p.drawLine(QPointF(11, 3), QPointF(15, 7))
+    p.end()
+    return QIcon(pm)
+
+
 def _theme_icon(dark: bool, colour: str, size: int = 22) -> QIcon:
     """A sun while the light theme is on (click for dark), a moon while dark is on (click for light)."""
     pm = QPixmap(size, size)
@@ -72,6 +96,7 @@ class SidePanel(QWidget):
     autoOrientRequested = Signal()
     resetOrientationRequested = Signal()
     runRequested = Signal()                  # Run Simulation: every check on, colour by all checks, run
+    exportRequested = Signal()               # the Export report dialog
     wireframeToggled = Signal(bool)
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -318,11 +343,21 @@ class SidePanel(QWidget):
         self.btn_apply.clicked.connect(self._apply_clicked)
         fl.addWidget(self.btn_apply)
 
+        actions = QHBoxLayout()
+        actions.setSpacing(6)
         self.btn_run = QPushButton("Run Simulation")
         self.btn_run.setToolTip("Switch every check on, run them all, and colour the model by the worst result per face.")
         self.btn_run.setMinimumHeight(36)
         self.btn_run.clicked.connect(self.runRequested.emit)
-        fl.addWidget(self.btn_run)
+        actions.addWidget(self.btn_run, 1)
+        self.btn_export = QPushButton()
+        self.btn_export.setIcon(_export_icon())
+        self.btn_export.setIconSize(self.btn_export.iconSize() * 1.3)
+        self.btn_export.setFixedSize(44, 36)
+        self.btn_export.setToolTip("Export the report as PDF or HTML...")
+        self.btn_export.clicked.connect(self.exportRequested.emit)
+        actions.addWidget(self.btn_export, 0)
+        fl.addLayout(actions)
 
         credit = QLabel("LayerWise  |  CDG 3D TECH  |  designed by Paul Sharman")
         credit.setObjectName("Sub")

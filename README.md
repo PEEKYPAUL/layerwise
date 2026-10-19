@@ -46,7 +46,8 @@ what to change. Windows desktop app in the CDG 3D TECH colours.
   the part: a square 40 mm wider than the part's footprint, so every model lands on a plate with room around it.
   The profile's bed size is only used by rule 10's bed-fit check.
 - **Run Simulation** (bottom of the left pane, F6) switches every check on, runs them behind the progress box and
-  colours the model by the worst result per face. **Wireframe** (under Orientation, W) draws the triangle edges
+  colours the model by the worst result per face. The **export button** beside it (File > Export report, Ctrl+E)
+  asks for PDF or HTML and where to save, and opens the report when done. **Wireframe** (under Orientation, W) draws the triangle edges
   instead of solid faces, still coloured by the checks.
 - **View cube** (top right, as in Fusion 360): the labelled cube follows the camera. Hovering highlights the face,
   edge or corner under the cursor; click it to snap the view that way (a corner gives an isometric view). Click

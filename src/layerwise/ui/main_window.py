@@ -14,6 +14,7 @@ from layerwise.model import LoadedModel, SUPPORTED_EXTENSIONS, load_model
 from layerwise.model.loader import FILE_FILTER
 from layerwise.rules import ALL_RULES, Finding, PrinterProfile, RuleResult
 from layerwise.rules.r09_orientation import best_orientation
+from layerwise.ui.export_dialog import ExportDialog
 from layerwise.ui.side_panel import SidePanel
 from layerwise.ui.viewport import Viewport
 
@@ -52,6 +53,7 @@ class MainWindow(QMainWindow):
         self.panel.viewRequested.connect(self.viewport.view_from)
         self.panel.themeToggled.connect(self.toggle_theme)
         self.panel.runRequested.connect(self.run_simulation)
+        self.panel.exportRequested.connect(self.export_dialog)
         self.panel.wireframeToggled.connect(self._on_wireframe)
         self.panel.rotateRequested.connect(self._rotate_step)
         self.panel.modeChanged.connect(self._on_mode)
@@ -91,8 +93,12 @@ class MainWindow(QMainWindow):
         a = QAction("Save &screenshot...", self)
         a.triggered.connect(self._screenshot)
         m.addAction(a)
-        a = QAction("Export &report (HTML)...", self)
+        a = QAction("&Export report...", self)
         a.setShortcut(QKeySequence("Ctrl+E"))
+        a.setToolTip("Choose PDF or HTML and where to save it.")
+        a.triggered.connect(lambda: self.export_dialog())
+        m.addAction(a)
+        a = QAction("Export report (&HTML)...", self)
         a.setToolTip("Write a self-contained HTML report with the findings and two views of the model.")
         a.triggered.connect(lambda: self.export_report())
         m.addAction(a)
@@ -465,6 +471,25 @@ class MainWindow(QMainWindow):
             return None
         self.statusBar().showMessage(f"PDF report saved to {path}")
         return path
+
+    def export_dialog(self) -> Path | None:
+        """The Export button: pick PDF or HTML and a location, write it, optionally open it."""
+        if self.model is None:
+            QMessageBox.information(self, APP_NAME, "Open a model first.")
+            return None
+        last = str(self.settings.value("export_format", "pdf"))
+        dlg = ExportDialog({"pdf": report.default_pdf_path(self.model), "html": report.default_path(self.model)},
+                           self, initial=last if last in ("pdf", "html") else "pdf")
+        if dlg.exec() != ExportDialog.DialogCode.Accepted:
+            return None
+        fmt, path = dlg.format(), dlg.chosen_path()
+        self.settings.setValue("export_format", fmt)
+        written = self.export_pdf(path) if fmt == "pdf" else self.export_report(path)
+        if written is not None and dlg.open_after.isChecked():
+            from PySide6.QtCore import QUrl
+            from PySide6.QtGui import QDesktopServices
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(written)))
+        return written
 
     def _capturing(self, coloured_by: str):
         """Context manager: yields capture(rule_id, views) -> screenshots, and puts the viewport back afterwards."""
