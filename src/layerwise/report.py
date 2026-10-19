@@ -63,6 +63,40 @@ def worst_coloured_rule(results: dict[str, RuleResult]) -> str:
     return best
 
 
+def combined_result(results: dict[str, RuleResult]) -> RuleResult | None:
+    """One result that paints every face by the worst thing any check found on it, with all findings listed
+    (failures first). None when no check produced per-face categories."""
+    from dataclasses import replace
+    cats = None
+    for r in results.values():
+        if r.categories is None:
+            continue
+        c = np.asarray(r.categories, dtype=np.int8)
+        cats = c.copy() if cats is None else np.maximum(cats, c)
+    if cats is None:
+        return None
+    findings = []
+    for rid, r in sorted(results.items()):
+        for f in r.findings:
+            findings.append(replace(f, title=f"{rid}  {f.title}"))
+    findings.sort(key=lambda f: -int(f.severity))
+    n_fail, n_warn = int((cats == Severity.FAIL).sum()), int((cats == Severity.WARN).sum())
+    worst = Severity(int(cats.max())) if cats.max() >= 0 else Severity.OK
+    checks = len([r for r in results.values() if r.categories is not None])
+    summary = (f"Worst result of {checks} face-colouring checks on each face: {n_fail} triangles fail, {n_warn} struggle. "
+               f"Pick a single check above to see its own colouring and advice.")
+    return RuleResult(rule_id="all", summary=summary, categories=cats, findings=findings, worst=worst)
+
+
+def coloured_label(coloured_by: str, rules: list[Rule]) -> str:
+    if coloured_by == "all":
+        return "all checks (worst result per face)"
+    for r in rules:
+        if r.id == coloured_by:
+            return f"{r.id} {r.title}"
+    return ""
+
+
 def png_bytes(plotter, crop_to: np.ndarray | None = None, margin: float = 0.18, aspect: float = 4 / 3) -> bytes:
     """Render the plotter and return the frame as PNG bytes.
 
@@ -228,9 +262,7 @@ def build_report(model: LoadedModel, profile: PrinterProfile, results: dict[str,
     clean = sum(1 for r in results.values() if r.worst == Severity.OK)
     verdict, verdict_colour = _verdict(results)
     src = "STEP (B-rep)" if model.kind == "brep" else model.path.suffix.upper().lstrip(".")
-    coloured_title = ""
-    if coloured_by and coloured_by in rule_by_id:
-        coloured_title = f"{coloured_by} {rule_by_id[coloured_by].title}"
+    coloured_title = coloured_label(coloured_by, rules)
 
     parts: list[str] = []
     parts.append(f"""<!DOCTYPE html>
@@ -387,7 +419,7 @@ def build_pdf(path: str | Path, model: LoadedModel, profile: PrinterProfile, res
     clean = sum(1 for r in results.values() if r.worst == Severity.OK)
     verdict, verdict_colour = _verdict(results)
     src = "STEP (B-rep)" if model.kind == "brep" else model.path.suffix.upper().lstrip(".")
-    coloured_title = f"{coloured_by} {rule_by_id[coloured_by].title}" if coloured_by in rule_by_id else ""
+    coloured_title = coloured_label(coloured_by, rules)
 
     doc = QTextDocument()
     doc.setDefaultFont(QFont("Segoe UI", 9))
@@ -475,7 +507,7 @@ def build_pdf(path: str | Path, model: LoadedModel, profile: PrinterProfile, res
   <td width="{W - 345}"><span {h2}>WHAT PASSES AND WHAT FAILS</span>
     <table width="100%" cellpadding="3" cellspacing="0">{"".join(rows)}</table></td>
   <td width="335" align="center">{iso_cell}<br>
-    <span style="font-size:8pt; color:{grey}">Isometric{(", coloured by rule " + _e(coloured_by)) if coloured_title else ""}</span></td>
+    <span style="font-size:8pt; color:{grey}">Isometric{(", coloured by " + ("all checks" if coloured_by == "all" else "rule " + _e(coloured_by))) if coloured_title else ""}</span></td>
 </tr>
 </table>
 """)

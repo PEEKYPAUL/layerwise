@@ -28,6 +28,7 @@ class MainWindow(QMainWindow):
 
         self.model: LoadedModel | None = None
         self.results: dict[str, RuleResult] = {}
+        self.combined: RuleResult | None = None      # worst result of every check per face
         self._rules = {r.id: r for r in ALL_RULES}
 
         self.panel = SidePanel()
@@ -48,7 +49,7 @@ class MainWindow(QMainWindow):
         self.panel.applyOrientation.connect(self._apply_orientation)
         self.panel.viewRequested.connect(self.viewport.view_from)
         self.panel.rotateRequested.connect(self._rotate_step)
-        self.panel.dragRotateToggled.connect(self._on_drag_rotate)
+        self.panel.modeChanged.connect(self._on_mode)
         self.panel.autoOrientRequested.connect(self._auto_orient)
         self.panel.resetOrientationRequested.connect(self._reset_orientation)
         self.viewport.modelRotated.connect(self._on_model_rotated)
@@ -110,11 +111,16 @@ class MainWindow(QMainWindow):
         v.addAction(a)
 
         o = self.menuBar().addMenu("&Orientation")
-        self.act_drag = QAction("&Drag to rotate the part", self)
-        self.act_drag.setCheckable(True)
-        self.act_drag.setShortcut(QKeySequence("R"))
-        self.act_drag.toggled.connect(self.panel.set_drag_rotate)
-        o.addAction(self.act_drag)
+        self.act_rotate = QAction("&Rotate with the rings", self)
+        self.act_rotate.setCheckable(True)
+        self.act_rotate.setShortcut(QKeySequence("R"))
+        self.act_rotate.toggled.connect(lambda on: self.panel.set_mode("rotate" if on else ""))
+        o.addAction(self.act_rotate)
+        self.act_lay = QAction("Lay on &face", self)
+        self.act_lay.setCheckable(True)
+        self.act_lay.setShortcut(QKeySequence("F"))
+        self.act_lay.toggled.connect(lambda on: self.panel.set_mode("lay" if on else ""))
+        o.addAction(self.act_lay)
         a = QAction("&Auto-orient for printing", self)
         a.setShortcut(QKeySequence("Ctrl+R"))
         a.triggered.connect(self._auto_orient)
@@ -149,7 +155,7 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, APP_NAME, f"Could not load {path.name}:\n\n{exc}")
             return
         self.model = model
-        self.panel.set_drag_rotate(False)
+        self.panel.set_mode("")
         self.settings.setValue("last_dir", str(path.parent))
         self.setWindowTitle(f"{APP_NAME} {__version__}  -  {path.name}")
         self.panel.set_model_text(model.describe() + ("\n" + "\n".join(model.load_notes) if model.load_notes else ""))
@@ -176,7 +182,8 @@ class MainWindow(QMainWindow):
                 self.results[rid] = rule.run(self.model, profile)
             except Exception as exc:
                 self.results[rid] = RuleResult(rule_id=rid, summary=f"Check failed: {exc}")
-        self.panel.set_results(self.results)
+        self.combined = report.combined_result(self.results)
+        self.panel.set_results(self.results, self.combined)
         self._on_active_rule(self.panel.active_rule())
         worst = [r for r in self.results.values() if r.categories is not None]
         fails = sum(1 for r in worst if r.worst == 2)
@@ -184,9 +191,14 @@ class MainWindow(QMainWindow):
             f"{self.model.describe().replace(chr(10), '  |  ')}   |   {len(self.results)} check(s) run, {fails} failing   |   "
             f"{profile.layer_label} layers, {profile.nozzle_mm:g} mm nozzle")
 
+    def _result_for(self, rid: str) -> RuleResult | None:
+        if rid == "all":
+            return self.combined
+        return self.results.get(rid) if rid else None
+
     def _on_active_rule(self, rid: str) -> None:
         self.viewport.clear_highlight()
-        self.viewport.colour_by(self.results.get(rid) if rid else None)
+        self.viewport.colour_by(self._result_for(rid))
         self.panel._refresh_list()
 
     def _on_finding(self, f: Finding) -> None:
@@ -217,15 +229,19 @@ class MainWindow(QMainWindow):
         R = tf.rotation_matrix(np.radians(degrees), direction, point=centre)
         self._apply_transform(R, f"Rotated {degrees:+g}° about {axis.upper()}; checks re-run.", keep_camera=True)
 
-    def _on_drag_rotate(self, on: bool) -> None:
-        self.viewport.set_rotate_mode(on)
-        if self.act_drag.isChecked() != on:
-            self.act_drag.blockSignals(True)
-            self.act_drag.setChecked(on)
-            self.act_drag.blockSignals(False)
-        self.statusBar().showMessage(
-            "Drag to rotate the part. Release to re-seat it and re-run the checks. Press R or the button to go back to orbiting the view."
-            if on else "Left-drag orbits the view again.")
+    def _on_mode(self, mode: str) -> None:
+        self.viewport.set_mode(mode or None)
+        for act, name in ((self.act_rotate, "rotate"), (self.act_lay, "lay")):
+            act.blockSignals(True)
+            act.setChecked(mode == name)
+            act.blockSignals(False)
+        if mode == "rotate":
+            msg = "Drag a ring to turn the part about that axis (5° steps on the ring, 45° inside it). R or the button to finish."
+        elif mode == "lay":
+            msg = "Click a highlighted face to lay it on the plate. F or the button to finish."
+        else:
+            msg = "Left-drag orbits the view."
+        self.statusBar().showMessage(msg)
 
     def _on_model_rotated(self, matrix) -> None:
         self._apply_transform(np.asarray(matrix, dtype=float), "Part rotated and re-seated on the plate; checks re-run.",
@@ -271,7 +287,7 @@ class MainWindow(QMainWindow):
         path = Path(path)
         self.statusBar().showMessage("Rendering report views...")
         self.repaint()
-        coloured_by = report.worst_coloured_rule(self.results)
+        coloured_by = "all" if self.combined is not None else ""
         with self._capturing(coloured_by) as capture:
             shots = capture(coloured_by, report.VIEWS_HTML)
         doc = report.build_report(self.model, self.panel.profile(), self.results, ALL_RULES, shots, coloured_by)
@@ -298,7 +314,7 @@ class MainWindow(QMainWindow):
         path = Path(path)
         self.statusBar().showMessage("Rendering report views...")
         self.repaint()
-        coloured_by = report.worst_coloured_rule(self.results)
+        coloured_by = "all" if self.combined is not None else ""
         with self._capturing(coloured_by) as capture:
             views = capture(coloured_by, report.VIEWS_PDF)
             rule_views = {rid: capture(rid, report.VIEWS_RULE)
@@ -322,10 +338,11 @@ class MainWindow(QMainWindow):
             camera_before = plotter.camera_position
             active = self.panel.active_rule()
             self.viewport.clear_highlight()
+            self.viewport.gizmos_visible(False)
 
             def capture(rid: str, views) -> list[report.Screenshot]:
-                self.viewport.colour_by(self.results.get(rid) if rid else None)
-                tag = f" coloured by rule {rid}" if rid else ""
+                self.viewport.colour_by(self._result_for(rid))
+                tag = (" coloured by all checks" if rid == "all" else f" coloured by rule {rid}") if rid else ""
                 shots: list[report.Screenshot] = []
                 for key, label in views:
                     self.viewport.view_from(key)
@@ -335,7 +352,8 @@ class MainWindow(QMainWindow):
             try:
                 yield capture
             finally:
-                self.viewport.colour_by(self.results.get(active) if active else None)
+                self.viewport.colour_by(self._result_for(active))
+                self.viewport.gizmos_visible(True)
                 plotter.camera_position = camera_before
                 plotter.render()
         return _ctx()

@@ -45,10 +45,17 @@ what to change. Windows desktop app in the CDG 3D TECH colours.
   invisible from below so the undersides are easy to inspect (the **Below** button). The plate sizes itself to
   the part: a square 40 mm wider than the part's footprint, so every model lands on a plate with room around it.
   The profile's bed size is only used by rule 10's bed-fit check.
-- **Orientation group:** **Drag to rotate the part** (or press R) switches left-drag from orbiting the camera to
-  turning the part; each release re-seats it on the plate and re-runs every check. The X / Y / Z buttons step it
-  by 90, 45, 15, 5 or 1 degrees, **Auto-orient for printing** (Ctrl+R) applies the orientation rule 09 scores
-  best (least support, then lowest), and **Reset** goes back to the as-loaded pose.
+- **Colour the model by** defaults to **All checks (worst result per face)**: every face takes the worst colour
+  any check gave it, and the findings list shows every finding from every check, failures first. Pick a single
+  check to see its own colouring and advice.
+- **Orientation group**, OrcaSlicer style. **Rotate (R)** puts three rings around the part (X red, Y green,
+  Z blue); drag a ring to turn the part about that axis. Tick marks every 5° appear on the ring you hover, the
+  angle snaps to 5° steps while the cursor is on the ring band and to 45° steps inside it, and the angle is
+  shown while you drag. Releasing re-seats the part on the plate and re-runs every check. **Lay on face (F)**
+  draws the flat faces of the part's convex hull as translucent patches; hover one and click it to put that face
+  on the plate. The X / Y / Z step buttons turn it by 90, 45, 15, 5 or 1 degrees, **Auto-orient for printing**
+  (Ctrl+R) applies the orientation rule 09 scores best (least support, then lowest), and **Reset** goes back to
+  the as-loaded pose.
 - **File > Export report (HTML)** (Ctrl+E) writes a single self-contained HTML file next to the model
   (`<model>_layerwise_report.html`): logo, model and printer details, a failing / struggling / clean summary,
   isometric and from-below views coloured by the worst rule, then every rule's summary and findings. Nothing to
@@ -138,7 +145,7 @@ src/layerwise/
   model/            loader.py (all formats -> LoadedModel, transform()), step_loader.py (OpenCascade)
   rules/            base.py (Rule, RuleResult, Finding, PrinterProfile), geometry.py (ceilings, cylinders, rays, hull),
                     r01_overhang.py ... r10_settings.py
-  ui/               main_window.py, side_panel.py, viewport.py
+  ui/               main_window.py, side_panel.py, viewport.py, gizmos.py (rotate rings, lay on face)
 assets/             layerwise.ico + branding/ (SVG + PNG logo and icon)
 installer/          layerwise.iss (Inno Setup); layerwise.spec + build.cmd at the root
 tools/              make_branding.py

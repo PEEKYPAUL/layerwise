@@ -50,7 +50,7 @@ class SidePanel(QWidget):
     openRequested = Signal()
     viewRequested = Signal(str)
     rotateRequested = Signal(str, float)     # axis "x"/"y"/"z", degrees (signed)
-    dragRotateToggled = Signal(bool)         # left-drag turns the part instead of the camera
+    modeChanged = Signal(str)                # "" (orbit), "rotate" (ring gizmo) or "lay" (lay on face)
     autoOrientRequested = Signal()
     resetOrientationRequested = Signal()
 
@@ -62,6 +62,7 @@ class SidePanel(QWidget):
         self._rule_boxes: dict[str, QCheckBox] = {}
         self._rule_status: dict[str, QLabel] = {}
         self._results: dict[str, RuleResult] = {}
+        self._combined: RuleResult | None = None
         self._updating = False
 
         outer = QVBoxLayout(self)
@@ -183,10 +184,11 @@ class SidePanel(QWidget):
         cl = QVBoxLayout(gb3)
         self.cmb_active = QComboBox()
         self.cmb_active.addItem("Plain model", "")
+        self.cmb_active.addItem("All checks (worst result per face)", "all")
         for rule in ALL_RULES:
             if rule.implemented:
                 self.cmb_active.addItem(f"{rule.id}  {rule.title}", rule.id)
-        self.cmb_active.setCurrentIndex(1 if self.cmb_active.count() > 1 else 0)
+        self.cmb_active.setCurrentIndex(1)
         self.cmb_active.currentIndexChanged.connect(lambda _i: self.activeRuleChanged.emit(self.cmb_active.currentData()))
         cl.addWidget(self.cmb_active)
         legend = QHBoxLayout()
@@ -215,14 +217,25 @@ class SidePanel(QWidget):
         gb4 = QGroupBox("ORIENTATION")
         ol = QVBoxLayout(gb4)
         ol.setSpacing(6)
+        modes = QHBoxLayout()
+        self.btn_rotate = QPushButton("Rotate  (R)")
+        self.btn_rotate.setObjectName("Secondary")
+        self.btn_rotate.setCheckable(True)
+        self.btn_rotate.setToolTip("Three rings around the part: drag a ring to turn it about that axis. Snaps to 5° on "
+                                   "the ring and to 45° inside it. Releasing re-seats the part and re-runs the checks.")
+        self.btn_lay = QPushButton("Lay on face  (F)")
+        self.btn_lay.setObjectName("Secondary")
+        self.btn_lay.setCheckable(True)
+        self.btn_lay.setToolTip("Shows the flat faces of the part. Click one to put it on the build plate.")
+        self.btn_rotate.toggled.connect(lambda on: self._mode_toggled("rotate", on))
+        self.btn_lay.toggled.connect(lambda on: self._mode_toggled("lay", on))
+        modes.addWidget(self.btn_rotate, 1)
+        modes.addWidget(self.btn_lay, 1)
+        ol.addLayout(modes)
         top = QHBoxLayout()
-        self.btn_drag = QPushButton("Drag to rotate the part")
-        self.btn_drag.setObjectName("Secondary")
-        self.btn_drag.setCheckable(True)
-        self.btn_drag.setToolTip("While on, left-drag turns the part instead of the camera. Every drag re-seats it on "
-                                 "the plate and re-runs the checks. Turn it off to orbit the view again.")
-        self.btn_drag.toggled.connect(self.dragRotateToggled.emit)
-        top.addWidget(self.btn_drag, 1)
+        self.lbl_step = QLabel("Step buttons")
+        self.lbl_step.setObjectName("Sub")
+        top.addWidget(self.lbl_step, 1)
         self.cmb_step = QComboBox()
         for d in ROTATE_STEPS:
             self.cmb_step.addItem(f"{d:g}°", d)
@@ -336,11 +349,20 @@ class SidePanel(QWidget):
     def set_model_text(self, text: str) -> None:
         self.lbl_model.setText(text)
 
-    def set_drag_rotate(self, on: bool) -> None:
-        self.btn_drag.setChecked(on)
+    def set_mode(self, mode: str) -> None:
+        """"" / "rotate" / "lay": sets the toggle buttons without emitting twice."""
+        for btn, name in ((self.btn_rotate, "rotate"), (self.btn_lay, "lay")):
+            btn.blockSignals(True)
+            btn.setChecked(mode == name)
+            btn.blockSignals(False)
+        self.modeChanged.emit(mode)
 
-    def set_results(self, results: dict[str, RuleResult]) -> None:
+    def _mode_toggled(self, name: str, on: bool) -> None:
+        self.set_mode(name if on else "")
+
+    def set_results(self, results: dict[str, RuleResult], combined: RuleResult | None = None) -> None:
         self._results = results
+        self._combined = combined
         for rid, status in self._rule_status.items():
             r = results.get(rid)
             if r is None:
@@ -358,7 +380,7 @@ class SidePanel(QWidget):
         self.lst.blockSignals(False)
         self.btn_apply.setVisible(False)
         rid = self.active_rule()
-        r = self._results.get(rid) if rid else None
+        r = self._combined if rid == "all" else (self._results.get(rid) if rid else None)
         if r is None:
             self.lbl_summary.setText("Pick a check above to list its findings." if self._results else "Run a check to see results.")
             return

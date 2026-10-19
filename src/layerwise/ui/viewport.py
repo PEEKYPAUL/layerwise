@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QWidget
 from layerwise import brand
 from layerwise.model import LoadedModel
 from layerwise.rules import PrinterProfile, RuleResult, Severity
+from layerwise.ui.gizmos import LayOnFaceGizmo, RotateGizmo
 
 SEVERITY_RGB = {
     int(Severity.NEUTRAL): brand.hex_to_rgb01(brand.NEUTRAL),
@@ -26,7 +27,7 @@ PLATE_MARGIN_MM = 40.0
 
 
 class Viewport(QWidget):
-    modelRotated = Signal(object)   # 4x4 numpy matrix: the user dragged the part (mouse-rotate mode)
+    modelRotated = Signal(object)   # 4x4 numpy matrix: the user turned the part with a gizmo
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -47,12 +48,16 @@ class Viewport(QWidget):
         self._poly: pv.PolyData | None = None
         self._bounds = None
         self._profile = PrinterProfile()
-        self._rotate_mode = False
-        self._actor_style = None
+        self._model: LoadedModel | None = None
+        self._mode: str | None = None          # None, "rotate" or "lay"
+        self._gizmo_rotate = RotateGizmo(self.plotter, lambda: self._model_actor, self.modelRotated.emit)
+        self._gizmo_lay = LayOnFaceGizmo(self.plotter, self.modelRotated.emit)
 
     # ---- model ------------------------------------------------------------------------
     def set_model(self, model: LoadedModel | None, profile: PrinterProfile) -> None:
         self._profile = profile
+        self.set_mode(None)
+        self._model = model
         self.clear_highlight()
         if self._model_actor is not None:
             self.plotter.remove_actor(self._model_actor, render=False)
@@ -77,9 +82,11 @@ class Viewport(QWidget):
         """The mesh moved (a rotation was applied): update the points in place and keep the camera."""
         if self._poly is None or model is None:
             return
+        self._model = model
         self._bounds = model.bounds
         self._poly.points = np.asarray(model.mesh.vertices, dtype=np.float64)
         self.set_plate(self._profile, model)
+        self._build_gizmo()
 
     def colour_by(self, result: RuleResult | None) -> None:
         """Paint the model by a rule's per-triangle categories, or back to neutral."""
@@ -203,44 +210,31 @@ class Viewport(QWidget):
     def screenshot(self, path: str) -> None:
         self.plotter.screenshot(path)
 
-    # ---- rotate the part with the mouse ---------------------------------------------------
-    def set_rotate_mode(self, on: bool) -> None:
-        """On: left-drag turns the part instead of the camera (VTK's trackball-actor style). Each drag ends
-        with the part's new pose handed out through modelRotated so the mesh takes it and the rules re-run."""
-        if on == self._rotate_mode:
+    # ---- gizmos --------------------------------------------------------------------------
+    def set_mode(self, mode: str | None) -> None:
+        """None: plain orbiting. "rotate": the three-ring rotate gizmo. "lay": click a flat face to seat it."""
+        if mode == self._mode:
             return
-        self._rotate_mode = on
-        if on:
-            self.plotter.enable_trackball_actor_style()
-            style = self.plotter.iren.interactor.GetInteractorStyle()
-            style.AddObserver("EndInteractionEvent", self._on_drag_end)
-            self._actor_style = style
-        else:
-            self._actor_style = None
-            self.plotter.enable_trackball_style()
-        self.plotter.render()
+        self._gizmo_rotate.detach()
+        self._gizmo_lay.detach()
+        self._mode = mode if self._model is not None else None
+        self._build_gizmo()
 
-    def rotate_mode(self) -> bool:
-        return self._rotate_mode
+    def mode(self) -> str | None:
+        return self._mode
 
-    def _on_drag_end(self, *_args) -> None:
-        if self._model_actor is None:
+    def _build_gizmo(self) -> None:
+        if self._model is None or self._mode is None:
             return
-        m = self._model_actor.GetMatrix()
-        M = np.array([[m.GetElement(i, j) for j in range(4)] for i in range(4)], dtype=float)
-        if np.allclose(M, np.eye(4), atol=1e-9):
-            return
-        # Drop any scale a right-button drag added: nearest pure rotation, translation kept
-        u, _sv, vt = np.linalg.svd(M[:3, :3])
-        R = u @ vt
-        if np.linalg.det(R) < 0:
-            u[:, -1] *= -1
-            R = u @ vt
-        M[:3, :3] = R
-        # Reset the actor's pose; the mesh itself takes the transform
-        self._model_actor.SetUserMatrix(None)
-        self._model_actor.SetPosition(0.0, 0.0, 0.0)
-        self._model_actor.SetOrientation(0.0, 0.0, 0.0)
-        self._model_actor.SetScale(1.0, 1.0, 1.0)
-        self._model_actor.SetOrigin(0.0, 0.0, 0.0)
-        self.modelRotated.emit(M)
+        if self._mode == "rotate":
+            self._gizmo_rotate.attach()
+            self._gizmo_rotate.build(self._model.bounds)
+        elif self._mode == "lay":
+            self._gizmo_lay.attach()
+            self._gizmo_lay.build(self._model.mesh)
+
+    def gizmos_visible(self, on: bool) -> None:
+        """Hide the gizmo actors (report captures) and show them again afterwards."""
+        for g in (self._gizmo_rotate, self._gizmo_lay):
+            if g.active:
+                g.set_visible(on)
