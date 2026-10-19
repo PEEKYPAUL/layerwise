@@ -69,12 +69,16 @@ class Viewport(QWidget):
         self._tip_picker = vtkCellPicker()
         self._tip_picker.SetTolerance(0.0005)
         self._tip_picker.PickFromListOn()
+        # Passive observers: VTK calls them even while the camera style holds the event focus during a
+        # drag, which is the only way to see the button release that ends an orbit.
         iren = self.plotter.iren.interactor
-        iren.AddObserver("MouseMoveEvent", self._tip_move, 0.5)
+        tags = [iren.AddObserver("MouseMoveEvent", self._tip_move, 0.5)]
         for ev in ("LeftButtonPressEvent", "MiddleButtonPressEvent", "RightButtonPressEvent"):
-            iren.AddObserver(ev, self._tip_suspend, 0.5)
+            tags.append(iren.AddObserver(ev, self._tip_suspend, 0.5))
         for ev in ("LeftButtonReleaseEvent", "MiddleButtonReleaseEvent", "RightButtonReleaseEvent", "LeaveEvent"):
-            iren.AddObserver(ev, self._tip_resume, 0.5)
+            tags.append(iren.AddObserver(ev, self._tip_resume, 0.5))
+        for tag in tags:
+            iren.GetCommand(tag).SetPassiveObserver(True)
         self._gizmo_rotate = RotateGizmo(self.plotter, lambda: self._model_actor, self.modelRotated.emit,
                                          self.rotationPreview.emit)
         self._gizmo_lay = LayOnFaceGizmo(self.plotter, self.modelRotated.emit)
