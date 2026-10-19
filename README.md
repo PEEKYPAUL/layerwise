@@ -45,8 +45,10 @@ what to change. Windows desktop app in the CDG 3D TECH colours.
   invisible from below so the undersides are easy to inspect (the **Below** button). The plate sizes itself to
   the part: a square 40 mm wider than the part's footprint, so every model lands on a plate with room around it.
   The profile's bed size is only used by rule 10's bed-fit check.
-- **View cube** (top right, as in Fusion 360): the labelled cube follows the camera; click a face, an edge or a
-  corner to snap the view that way (a corner gives an isometric view). Home resets the camera.
+- **View cube** (top right, as in Fusion 360): the labelled cube follows the camera. Hovering highlights the face,
+  edge or corner under the cursor; click it to snap the view that way (a corner gives an isometric view). Click
+  and drag on the cube to orbit. The four arrows around it turn the view by 90°, the two curved arrows roll it by
+  90°, and the house goes home (isometric, framed on the model; the Home key does the same).
 - **Light and dark themes.** The sun / moon button at the top right of the left pane switches between the paper
   white CDG look and an OrcaSlicer-like dark theme (same navy / blue / sky accents on dark greys); the choice
   is remembered. Reports are always rendered in the light palette.

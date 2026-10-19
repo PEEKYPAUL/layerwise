@@ -57,7 +57,7 @@ class Viewport(QWidget):
                                          self.rotationPreview.emit)
         self._gizmo_lay = LayOnFaceGizmo(self.plotter, self.modelRotated.emit)
         # Fusion-style view cube, top right: click a face, edge or corner to snap the camera
-        self.viewcube = ViewCube(self.plotter, self.view_direction)
+        self.viewcube = ViewCube(self.plotter, self.view_direction, self.reset_camera)
         # Orca-style transform panel floating over the top-left corner, shown while the rotate gizmo is on
         self.transform_panel = TransformPanel(self)
         self.transform_panel.move(12, 12)
