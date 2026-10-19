@@ -30,7 +30,7 @@ what to change. Windows desktop app in the CDG 3D TECH colours.
 | 04 | Where fillets win, 0.4 mm edge break | Advisory. Lists sharp convex edge chains by length, bottom edges separately (elephant's foot). Never fails a part. |
 | 05 | Draft angles, leave them out | Planar walls tilted 0.5° to 6° from vertical with some height to them. Reports the top/bottom size difference. |
 | 06 | Horizontal holes, reshape them | Recognises round holes (B-rep faces in STEP, least-squares cylinder fits in meshes). Horizontal ones are amber up to Ø8, red above. Vertical ones listed as OK. |
-| 07 | Recessed holes, two 0.2 mm steps | A flat ceiling whose boundary touches a vertical hole is a downward counterbore shoulder. Explains the two-step bridge. |
+| 07 | Recessed holes, two 0.2 mm steps | A flat ceiling whose boundary touches a vertical hole is a downward counterbore shoulder: it sags into the hole, so it fails until the two-step bridge is modelled. |
 | 08 | Custom supports, 0.2 mm breakaway gap | Groups everything 01, 02 and 03 failed into support regions, drops a ray to see what each stands on (plate: clean, part: scars), estimates the volume, draws the pillars. |
 | 09 | Orientation decides strength | Scores laying each large hull face down plus the six axes by support area and height. Pick one and click **Apply this orientation**; every check re-runs. |
 | 10 | The 4-5-5 rule, settings finish the job | Ray-casts the local thickness from every face: walls in extrusion lines, floors and roofs in layers. Bed-fit check and the settings card (4 · 5 · 5 · 30% strong, 2 · 5 · 3 · 5% prototype). |
@@ -45,6 +45,8 @@ what to change. Windows desktop app in the CDG 3D TECH colours.
   invisible from below so the undersides are easy to inspect (the **Below** button). The plate sizes itself to
   the part: a square 40 mm wider than the part's footprint, so every model lands on a plate with room around it.
   The profile's bed size is only used by rule 10's bed-fit check.
+- **View cube** (top right, as in Fusion 360): the labelled cube follows the camera; click a face, an edge or a
+  corner to snap the view that way (a corner gives an isometric view). Home resets the camera.
 - **Light and dark themes.** The sun / moon button at the top right of the left pane switches between the paper
   white CDG look and an OrcaSlicer-like dark theme (same navy / blue / sky accents on dark greys); the choice
   is remembered. Reports are always rendered in the light palette.
@@ -158,7 +160,7 @@ src/layerwise/
   rules/            base.py (Rule, RuleResult, Finding, PrinterProfile), geometry.py (ceilings, cylinders, rays, hull),
                     r01_overhang.py ... r10_settings.py
   ui/               main_window.py, side_panel.py, viewport.py, gizmos.py (rotate rings, lay on face),
-                    transform_panel.py (the floating rotate panel)
+                    transform_panel.py (the floating rotate panel), viewcube.py (Fusion-style view cube)
 assets/             layerwise.ico + branding/ (SVG + PNG logo and icon) + ui/ (arrow icons)
 installer/          layerwise.iss (Inno Setup); layerwise.spec + build.cmd at the root
 tools/              make_branding.py

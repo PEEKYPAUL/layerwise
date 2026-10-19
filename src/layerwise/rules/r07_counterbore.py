@@ -1,9 +1,10 @@
 """Rule 07: recessed holes, two 0.2 mm steps.
 
 A counterbore that opens downwards leaves a flat ring (the shoulder) hanging over the smaller hole.
-That ring is a bridge across a circle, so the hole above lands on sagging lines. The fix is in the
-model: bridge the counterbore with one 0.2 mm layer across one way, then a second 0.2 mm layer
-across the other way, so the hole starts on solid material. Zero support.
+That ring is a bridge across a circle, so the hole above lands on sagging lines: a FAIL until the
+model is fixed. The fix is in the model: bridge the counterbore with one 0.2 mm layer across one
+way, then a second 0.2 mm layer across the other way, so the hole starts on solid material. Zero
+support.
 
 Detection: a flat ceiling whose boundary touches a vertical round hole.
 """
@@ -50,9 +51,9 @@ class CounterboreRule(Rule):
             bore = max(below, key=lambda h: h.radius) if below else None
             lh = profile.layer_height_mm
             bore_txt = f"Ø{bore.diameter:.1f} x {bore.length:.1f} mm deep counterbore" if bore else "recess"
-            cats[cl.tris] = int(Severity.WARN)
+            cats[cl.tris] = int(Severity.FAIL)
             findings.append(Finding(
-                Severity.WARN,
+                Severity.FAIL,
                 f"Counterbore shoulder over a Ø{small.diameter:.1f} hole",
                 f"The {bore_txt} opens downwards, so its {cl.area:.0f} mm² shoulder at Z {cl.z:.1f} is a circular bridge and the "
                 f"Ø{small.diameter:.1f} hole above it starts on sagging lines. Model two steps: a {lh:g} mm layer bridging one way "
@@ -61,6 +62,7 @@ class CounterboreRule(Rule):
                 centroid=cl.centroid, triangles=np.concatenate([cl.tris, small.tris]), area_mm2=cl.area))
 
         worst = worst_of(cats)
-        summary = (f"{len(findings)} counterbore(s) open downwards. Model the two {profile.layer_height_mm:g} mm bridging steps."
+        summary = (f"{len(findings)} counterbore(s) open downwards: the shoulder sags into the hole. Model the two "
+                   f"{profile.layer_height_mm:g} mm bridging steps."
                    if findings else f"{len(holes)} vertical hole(s), no downward-facing counterbore shoulders. Fine.")
         return RuleResult(rule_id=self.id, summary=summary, categories=cats, findings=findings, worst=worst)

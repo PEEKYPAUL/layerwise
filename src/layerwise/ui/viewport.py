@@ -12,6 +12,7 @@ from layerwise.model import LoadedModel
 from layerwise.rules import PrinterProfile, RuleResult, Severity
 from layerwise.ui.gizmos import LayOnFaceGizmo, RotateGizmo
 from layerwise.ui.transform_panel import TransformPanel
+from layerwise.ui.viewcube import ViewCube
 
 SEVERITY_RGB = {
     int(Severity.NEUTRAL): brand.hex_to_rgb01(brand.NEUTRAL),
@@ -55,6 +56,8 @@ class Viewport(QWidget):
         self._gizmo_rotate = RotateGizmo(self.plotter, lambda: self._model_actor, self.modelRotated.emit,
                                          self.rotationPreview.emit)
         self._gizmo_lay = LayOnFaceGizmo(self.plotter, self.modelRotated.emit)
+        # Fusion-style view cube, top right: click a face, edge or corner to snap the camera
+        self.viewcube = ViewCube(self.plotter, self.view_direction)
         # Orca-style transform panel floating over the top-left corner, shown while the rotate gizmo is on
         self.transform_panel = TransformPanel(self)
         self.transform_panel.move(12, 12)
@@ -199,6 +202,12 @@ class Viewport(QWidget):
         self._frame()
         self.plotter.render()
 
+    def view_direction(self, direction, viewup=(0.0, 0.0, 1.0)) -> None:
+        """Look at the model from `direction` (the camera sits on that side), framed on the model."""
+        self.plotter.view_vector(tuple(float(v) for v in direction), viewup=tuple(float(v) for v in viewup))
+        self._frame()
+        self.plotter.render()
+
     def view_from(self, which: str) -> None:
         views = {
             "iso": self.plotter.view_isometric,
@@ -249,10 +258,12 @@ class Viewport(QWidget):
         self.set_plate(self._profile, self._model)
         self.colour_by(current_result)
         self.transform_panel.setStyleSheet(brand.STYLESHEET)
+        self.viewcube.apply_theme()
         self.plotter.render()
 
     def gizmos_visible(self, on: bool) -> None:
-        """Hide the gizmo actors (report captures) and show them again afterwards."""
+        """Hide the gizmo actors and the view cube (report captures) and show them again afterwards."""
         for g in (self._gizmo_rotate, self._gizmo_lay):
             if g.active:
                 g.set_visible(on)
+        self.viewcube.set_visible(on)
