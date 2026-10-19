@@ -56,7 +56,9 @@ what to change. Windows desktop app in the CDG 3D TECH colours.
   part on the plate and re-runs every check. While Rotate is on, a transform panel floats at the top-left of
   the viewer, as in Orca: **Rotate (relative)** applies what you type and clears, **Rotate (absolute)** shows
   the rotation since the file was loaded (world XYZ) and accepts a target, the arrows reset each row, Size is
-  the current bounding box, and Done leaves the mode. **Lay on face (F)**
+  the current bounding box, and Done leaves the mode and re-runs every check behind a "Reapplying DfAM checks"
+  progress box (the same box appears on its own whenever a re-run takes more than about half a second).
+  **Lay on face (F)**
   draws the flat faces of the part's convex hull as translucent patches; hover one and click it to put that face
   on the plate. The X / Y / Z step buttons turn it by 90, 45, 15, 5 or 1 degrees, **Auto-orient for printing**
   (Ctrl+R) applies the orientation rule 09 scores best (least support, then lowest), and **Reset** goes back to

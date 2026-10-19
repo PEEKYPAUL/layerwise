@@ -141,5 +141,16 @@ QScrollBar:vertical {{ width: 10px; background: {PANEL}; }}
 QScrollBar::handle:vertical {{ background: {LIGHT_GREY}; border-radius: 5px; min-height: 30px; }}
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
 QToolTip {{ background: {NAVY}; color: {PAPER}; border: none; padding: 4px 8px; }}
+QProgressDialog {{ background: {PAPER}; }}
+QProgressDialog QLabel {{ color: {NAVY}; font-family: {HEADING_FONT}; font-weight: 700; padding: 6px 4px 2px 4px; }}
+QProgressBar {{
+    border: 1px solid {TRACK};
+    border-radius: 4px;
+    background: {PANEL};
+    text-align: center;
+    color: {GREY};
+    min-height: 18px;
+}}
+QProgressBar::chunk {{ background: {BLUE}; border-radius: 3px; }}
 QSplitter::handle {{ background: {TRACK}; width: 3px; }}
 """

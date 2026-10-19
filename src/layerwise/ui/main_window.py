@@ -7,7 +7,7 @@ import numpy as np
 import trimesh.transformations as tf
 from PySide6.QtCore import QSettings, Qt, QTimer
 from PySide6.QtGui import QAction, QDragEnterEvent, QDropEvent, QKeySequence
-from PySide6.QtWidgets import QFileDialog, QMainWindow, QMessageBox, QSplitter
+from PySide6.QtWidgets import QApplication, QFileDialog, QMainWindow, QMessageBox, QProgressDialog, QSplitter
 
 from layerwise import APP_NAME, __version__, report
 from layerwise.model import LoadedModel, SUPPORTED_EXTENSIONS, load_model
@@ -30,6 +30,7 @@ class MainWindow(QMainWindow):
         self.results: dict[str, RuleResult] = {}
         self.combined: RuleResult | None = None      # worst result of every check per face
         self.cum_rotation = np.eye(3)                # rotation applied since the file was loaded
+        self._running_rules = False
         self._rules = {r.id: r for r in ALL_RULES}
 
         self.panel = SidePanel()
@@ -59,7 +60,7 @@ class MainWindow(QMainWindow):
         tp.rotateRelative.connect(self._rotate_step)
         tp.rotateAbsolute.connect(self._rotate_absolute)
         tp.resetAbsolute.connect(self._rotate_to_loaded)
-        tp.done.connect(lambda: self.panel.set_mode(""))
+        tp.done.connect(self._finish_rotate)
 
         self._build_menu()
         self.statusBar().showMessage("Ready. Open a model to start.")
@@ -180,17 +181,38 @@ class MainWindow(QMainWindow):
         if self.model is not None:
             self._rerun_timer.start()
 
-    def _run_rules(self) -> None:
-        if self.model is None:
+    def _run_rules(self, show_progress: bool = False) -> None:
+        """Run every enabled check. A "Reapplying DfAM checks" box with a bar appears straight away when
+        `show_progress` is set, otherwise only when the checks take longer than about half a second."""
+        if self.model is None or self._running_rules:
             return
+        self._running_rules = True
         profile = self.panel.profile()
-        self.results = {}
-        for rid in self.panel.enabled_rules():
-            rule = self._rules[rid]
-            try:
-                self.results[rid] = rule.run(self.model, profile)
-            except Exception as exc:
-                self.results[rid] = RuleResult(rule_id=rid, summary=f"Check failed: {exc}")
+        rids = self.panel.enabled_rules()
+        dlg = QProgressDialog("Reapplying DfAM checks...", "", 0, len(rids) + 1, self)
+        dlg.setWindowTitle(APP_NAME)
+        dlg.setCancelButton(None)
+        dlg.setWindowModality(Qt.WindowModality.WindowModal)
+        dlg.setMinimumDuration(0 if show_progress else 600)
+        dlg.setMinimumWidth(380)
+        dlg.setAutoClose(False)
+        dlg.setAutoReset(False)
+        try:
+            self.results = {}
+            for i, rid in enumerate(rids):
+                rule = self._rules[rid]
+                dlg.setLabelText(f"Reapplying DfAM checks...   {rid}  {rule.title}")
+                dlg.setValue(i)
+                QApplication.processEvents()
+                try:
+                    self.results[rid] = rule.run(self.model, profile)
+                except Exception as exc:
+                    self.results[rid] = RuleResult(rule_id=rid, summary=f"Check failed: {exc}")
+            dlg.setLabelText("Colouring the model...")
+            dlg.setValue(len(rids))
+            QApplication.processEvents()
+        finally:
+            self._running_rules = False
         self.combined = report.combined_result(self.results)
         self.panel.set_results(self.results, self.combined)
         self._on_active_rule(self.panel.active_rule())
@@ -199,6 +221,10 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(
             f"{self.model.describe().replace(chr(10), '  |  ')}   |   {len(self.results)} check(s) run, {fails} failing   |   "
             f"{profile.layer_label} layers, {profile.nozzle_mm:g} mm nozzle")
+        dlg.setValue(len(rids) + 1)
+        dlg.close()
+        dlg.deleteLater()
+        self.viewport.plotter.render()
 
     def _result_for(self, rid: str) -> RuleResult | None:
         if rid == "all":
@@ -267,6 +293,13 @@ class MainWindow(QMainWindow):
         centre = self.model.bounds.mean(axis=0)
         M[:3, 3] = centre - delta @ centre
         self._apply_transform(M, "Back to the orientation the file was loaded in; checks re-run.", keep_camera=True)
+
+    def _finish_rotate(self) -> None:
+        """Done on the transform panel: leave rotate mode, then re-run every check with the progress box so
+        the colouring is certainly fresh for the final orientation."""
+        self.panel.set_mode("")
+        self._run_rules(show_progress=True)
+        self.statusBar().showMessage("Orientation applied; every check re-run.")
 
     def _on_rotation_preview(self, matrix) -> None:
         R = np.asarray(matrix, dtype=float)[:3, :3] @ self.cum_rotation
