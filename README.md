@@ -44,6 +44,8 @@ what to change. Windows desktop app in the CDG 3D TECH colours.
 - **Right pane:** the model on a build plate, coloured green / amber / red by the selected rule. The plate is
   invisible from below so the undersides are easy to inspect (the **Below** button). The plate sizes itself to
   the part: a square 40 mm wider than the part's footprint, so every model lands on a plate with room around it.
+- **Hover the model** and a small box by the cursor names every check that struggles or fails on that face, with
+  the finding it belongs to (nothing shows on clean faces).
 - **Run Simulation** (bottom of the left pane, F6) switches every check on, runs them behind the progress box and
   colours the model by the worst result per face. The **export button** beside it (File > Export report, Ctrl+E)
   asks for PDF or HTML and where to save, and opens the report when done. **Wireframe** (under Orientation, W) draws the triangle edges

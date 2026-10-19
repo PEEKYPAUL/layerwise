@@ -1,8 +1,11 @@
 """The right-hand 3D view: a pyvista/VTK interactor showing the model, a build plate, and rule colouring."""
 from __future__ import annotations
 
+import time
+
 import numpy as np
 import pyvista as pv
+from vtkmodules.vtkRenderingCore import vtkCellPicker
 from pyvistaqt import QtInteractor
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QWidget
@@ -54,6 +57,24 @@ class Viewport(QWidget):
         self._model: LoadedModel | None = None
         self._mode: str | None = None          # None, "rotate" or "lay"
         self._wireframe = False
+        # Hover tip: what the checks say about the face under the cursor
+        self._results: dict[str, RuleResult] = {}
+        self._titles: dict[str, str] = {}
+        self._owners: dict[str, np.ndarray] = {}
+        self._tip = None
+        self._tip_face = -1
+        self._tip_last = (-10, -10)
+        self._tip_time = 0.0
+        self._tip_suspended = False
+        self._tip_picker = vtkCellPicker()
+        self._tip_picker.SetTolerance(0.0005)
+        self._tip_picker.PickFromListOn()
+        iren = self.plotter.iren.interactor
+        iren.AddObserver("MouseMoveEvent", self._tip_move, 0.5)
+        for ev in ("LeftButtonPressEvent", "MiddleButtonPressEvent", "RightButtonPressEvent"):
+            iren.AddObserver(ev, self._tip_suspend, 0.5)
+        for ev in ("LeftButtonReleaseEvent", "MiddleButtonReleaseEvent", "RightButtonReleaseEvent", "LeaveEvent"):
+            iren.AddObserver(ev, self._tip_resume, 0.5)
         self._gizmo_rotate = RotateGizmo(self.plotter, lambda: self._model_actor, self.modelRotated.emit,
                                          self.rotationPreview.emit)
         self._gizmo_lay = LayOnFaceGizmo(self.plotter, self.modelRotated.emit)
@@ -124,6 +145,117 @@ class Viewport(QWidget):
             specular_power=20, ambient=0.3, diffuse=0.8, name="model")
         self._apply_representation()
         self.plotter.render()
+
+    # ---- hover tip ------------------------------------------------------------------------
+    def set_results(self, results: dict[str, RuleResult], titles: dict[str, str]) -> None:
+        """Results to look up under the cursor; per rule, which finding (index) owns each triangle."""
+        self._results = results
+        self._titles = titles
+        self._owners = {}
+        n = len(self._poly.faces) // 4 if self._poly is not None else 0
+        for rid, r in results.items():
+            if r.categories is None or not r.findings:
+                continue
+            owner = np.full(n, -1, dtype=np.int64)
+            for i, f in enumerate(r.findings):
+                if f.triangles is not None and len(f.triangles):
+                    tris = np.asarray(f.triangles, dtype=np.int64)
+                    tris = tris[(tris >= 0) & (tris < n)]
+                    owner[tris] = np.where(owner[tris] < 0, i, owner[tris])
+            self._owners[rid] = owner
+        self._hide_tip()
+
+    def _tip_suspend(self, *_args) -> None:
+        self._tip_suspended = True
+        self._hide_tip()
+
+    def _tip_resume(self, obj, event) -> None:
+        self._tip_suspended = False
+        if event == "LeaveEvent":
+            self._hide_tip()
+
+    def _tip_move(self, *_args) -> None:
+        if self._tip_suspended or self._model_actor is None or not self._results:
+            return
+        x, y = self.plotter.iren.interactor.GetEventPosition()
+        now = time.perf_counter()
+        if abs(x - self._tip_last[0]) < 2 and abs(y - self._tip_last[1]) < 2:
+            return
+        if now - self._tip_time < 0.03:
+            return
+        self._tip_last, self._tip_time = (x, y), now
+        self._tip_picker.InitializePickList()
+        self._tip_picker.AddPickList(self._model_actor)
+        face = self._tip_picker.GetCellId() if self._tip_picker.Pick(x, y, 0, self.plotter.renderer) else -1
+        if face < 0:
+            if self._tip is not None:
+                self._hide_tip()
+                self.plotter.render()
+            return
+        if face == self._tip_face and self._tip is not None:
+            self._tip.SetPosition(*self._tip_pos(x, y))
+            self.plotter.render()
+            return
+        text = self._tip_text(int(face))
+        self._tip_face = int(face)
+        if not text:
+            if self._tip is not None:
+                self._hide_tip()
+                self.plotter.render()
+            return
+        self._show_tip(text, x, y)
+        self.plotter.render()
+
+    def _tip_text(self, face: int) -> str:
+        """One line per check that struggles or fails on this face, with the finding it belongs to."""
+        lines = []
+        for rid in sorted(self._results):
+            r = self._results[rid]
+            if r.categories is None or face >= len(r.categories):
+                continue
+            sev = int(r.categories[face])
+            if sev < int(Severity.WARN):
+                continue
+            label = "FAILS" if sev == int(Severity.FAIL) else "STRUGGLES"
+            line = f"{rid}  {self._titles.get(rid, '')}:  {label}"
+            owner = self._owners.get(rid)
+            if owner is not None and 0 <= owner[face] < len(r.findings):
+                line += "\n      " + r.findings[int(owner[face])].title
+            lines.append(line)
+        return "\n".join(lines)
+
+    def _tip_pos(self, x: int, y: int) -> tuple[int, int]:
+        w, _h = self.plotter.render_window.GetSize()
+        if self._tip is not None:
+            tp = self._tip.GetTextProperty()
+            if x > w * 0.58:
+                tp.SetJustificationToRight()
+                return x - 16, y + 18
+            tp.SetJustificationToLeft()
+        return x + 16, y + 18
+
+    def _show_tip(self, text: str, x: int, y: int) -> None:
+        if self._tip is None:
+            self._tip = self.plotter.add_text(text, position=(x + 16, y + 18), font_size=9, color="white",
+                                              name="hover_tip", shadow=False)
+            tp = self._tip.GetTextProperty()
+            tp.SetBackgroundColor(0.16, 0.18, 0.22)
+            tp.SetBackgroundOpacity(0.92)
+            tp.SetFrame(True)
+            tp.SetFrameColor(0.16, 0.18, 0.22)
+            tp.SetFrameWidth(5)
+            tp.SetFontFamilyToArial()
+            tp.SetLineSpacing(1.25)
+        else:
+            self._tip.SetInput(text)
+        self._tip.SetPosition(*self._tip_pos(x, y))
+        self._tip.SetVisibility(True)
+
+    def _hide_tip(self) -> None:
+        self._tip_face = -1
+        if self._tip is not None:
+            self.plotter.remove_actor(self._tip, render=False)
+            self._tip = None
 
     def set_wireframe(self, on: bool) -> None:
         """Draw the model as its triangle edges (still coloured per face) or as solid faces."""
@@ -287,3 +419,5 @@ class Viewport(QWidget):
             if g.active:
                 g.set_visible(on)
         self.viewcube.set_visible(on)
+        if not on:
+            self._hide_tip()

@@ -234,6 +234,7 @@ class MainWindow(QMainWindow):
             self._running_rules = False
         self.combined = report.combined_result(self.results)
         self.panel.set_results(self.results, self.combined)
+        self.viewport.set_results(self.results, {r.id: r.title for r in ALL_RULES})
         self._on_active_rule(self.panel.active_rule())
         worst = [r for r in self.results.values() if r.categories is not None]
         fails = sum(1 for r in worst if r.worst == 2)
