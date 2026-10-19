@@ -41,6 +41,7 @@ datas = [
     (str(ROOT / "assets" / "branding" / "layerwise-logo.png"), str(Path("assets") / "branding")),
     (str(ROOT / "assets" / "branding" / "layerwise-logo-dark.png"), str(Path("assets") / "branding")),
     (str(ROOT / "assets" / "branding" / "layerwise-icon-256.png"), str(Path("assets") / "branding")),
+    (str(ROOT / "assets" / "ui"), str(Path("assets") / "ui")),
 ]
 
 # ---- hidden imports ------------------------------------------------------------------------------

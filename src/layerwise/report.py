@@ -16,6 +16,9 @@ from pathlib import Path
 import numpy as np
 
 from layerwise import APP_NAME, __version__, brand
+
+# Reports are paper: always the light palette whatever theme the app is showing
+L = brand.THEMES["light"]
 from layerwise.model import LoadedModel
 from layerwise.rules import PrinterProfile, Rule, RuleResult, Severity
 
@@ -23,7 +26,7 @@ SEVERITY_COLOUR = {
     Severity.OK: brand.OK,
     Severity.WARN: brand.WARN,
     Severity.FAIL: brand.FAIL,
-    Severity.NEUTRAL: brand.LIGHT_GREY,
+    Severity.NEUTRAL: L["LIGHT_GREY"],
 }
 SEVERITY_LABEL = {Severity.OK: "OK", Severity.WARN: "Struggles", Severity.FAIL: "Fails", Severity.NEUTRAL: "n/a"}
 
@@ -180,9 +183,9 @@ def _dot(sev: Severity) -> str:
 def _css() -> str:
     return f"""
     :root {{
-      --navy: {brand.NAVY}; --blue: {brand.BLUE}; --sky: {brand.SKY}; --grey: {brand.GREY};
-      --light: {brand.LIGHT_GREY}; --track: {brand.TRACK}; --panel: {brand.PANEL}; --paper: {brand.PAPER};
-      --ok: {brand.OK}; --warn: {brand.WARN}; --fail: {brand.FAIL}; --neutral: {brand.NEUTRAL};
+      --navy: {brand.NAVY}; --blue: {brand.BLUE}; --sky: {brand.SKY}; --grey: {L["GREY"]};
+      --light: {L["LIGHT_GREY"]}; --track: {L["TRACK"]}; --panel: {L["PANEL"]}; --paper: {L["PAPER"]};
+      --ok: {brand.OK}; --warn: {brand.WARN}; --fail: {brand.FAIL}; --neutral: {L["NEUTRAL"]};
     }}
     * {{ box-sizing: border-box; }}
     body {{
@@ -304,7 +307,6 @@ def build_report(model: LoadedModel, profile: PrinterProfile, results: dict[str,
   <div class="card">
     <h2>Printer profile</h2>
     <dl>
-      <dt>Printer</dt><dd>{_e(profile.name)}</dd>
       <dt>Nozzle</dt><dd>{profile.nozzle_mm:g} mm</dd>
       <dt>Layer height</dt><dd>{profile.layer_height_mm:g} mm</dd>
       <dt>Line width</dt><dd>{profile.line_width_mm:.2f} mm</dd>
@@ -348,7 +350,7 @@ def build_report(model: LoadedModel, profile: PrinterProfile, results: dict[str,
             state = "Not run" if rule.implemented else "Not available"
             parts.append(f"""
 <section class="rule">
-  <h3><span class="id">{_e(rule.id)}</span>{_e(rule.title)}<span class="state" style="color:{brand.LIGHT_GREY}">{state}</span></h3>
+  <h3><span class="id">{_e(rule.id)}</span>{_e(rule.title)}<span class="state" style="color:{L["LIGHT_GREY"]}">{state}</span></h3>
   <p class="short">{_e(rule.short)}</p>
 </section>""")
             continue
@@ -431,7 +433,7 @@ def build_pdf(path: str | Path, model: LoadedModel, profile: PrinterProfile, res
         return _img_tag(name, png, width)
 
     W = PDF_CONTENT_W
-    navy, grey, light, track, panel = brand.NAVY, brand.GREY, brand.LIGHT_GREY, brand.TRACK, brand.PANEL
+    navy, grey, light, track, panel = brand.NAVY, L["GREY"], L["LIGHT_GREY"], L["TRACK"], L["PANEL"]
     h2 = f'style="color:{navy}; font-size:10pt; font-weight:bold"'
     parts: list[str] = []
 
@@ -466,7 +468,6 @@ def build_pdf(path: str | Path, model: LoadedModel, profile: PrinterProfile, res
   </td>
   <td width="33%" bgcolor="{panel}">
     <span {h2}>PRINTER PROFILE</span><br>
-    <span style="color:{light}">Printer</span> &nbsp;{_e(profile.name)}<br>
     <span style="color:{light}">Nozzle</span> &nbsp;{profile.nozzle_mm:g} mm<br>
     <span style="color:{light}">Layer height</span> &nbsp;{profile.layer_height_mm:g} mm<br>
     <span style="color:{light}">Line width</span> &nbsp;{profile.line_width_mm:.2f} mm<br>

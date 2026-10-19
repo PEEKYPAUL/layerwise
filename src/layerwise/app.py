@@ -8,7 +8,8 @@ from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
 from layerwise import APP_NAME, __version__
-from layerwise.brand import ICON_PATH, STYLESHEET
+from layerwise import brand
+from layerwise.brand import ICON_PATH
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -28,7 +29,9 @@ def main(argv: list[str] | None = None) -> int:
     app.setApplicationVersion(__version__)
     app.setOrganizationName("CDG 3D TECH")
     app.setStyle("Fusion")
-    app.setStyleSheet(STYLESHEET)
+    from PySide6.QtCore import QSettings
+    brand.set_theme(str(QSettings("CDG 3D TECH", APP_NAME).value("theme", "light")))
+    app.setStyleSheet(brand.STYLESHEET)
     if ICON_PATH.exists():
         app.setWindowIcon(QIcon(str(ICON_PATH)))
 

@@ -9,8 +9,6 @@ from __future__ import annotations
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QDoubleSpinBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QToolButton, QWidget
 
-from layerwise import brand
-
 AXIS_COLOURS = ("#C8322D", "#2E8B57", "#2B5FD9")
 
 
@@ -23,12 +21,6 @@ class TransformPanel(QFrame):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("TransformPanel")
-        self.setStyleSheet(f"""
-            QFrame#TransformPanel {{ background: rgba(255, 255, 255, 235); border: 1px solid {brand.TRACK}; border-radius: 6px; }}
-            QLabel {{ background: transparent; }}
-            QToolButton {{ border: none; color: {brand.BLUE}; font-size: 14pt; background: transparent; }}
-            QToolButton:hover {{ color: {brand.NAVY}; }}
-        """)
         self._updating = False
         g = QGridLayout(self)
         g.setContentsMargins(12, 8, 12, 8)

@@ -25,7 +25,6 @@ from layerwise import brand
 
 AXIS_COLOUR = {0: (0.80, 0.12, 0.12), 1: (0.10, 0.65, 0.10), 2: (0.15, 0.32, 0.90)}
 AXIS_HOVER = {0: (1.00, 0.40, 0.40), 1: (0.40, 1.00, 0.40), 2: (0.45, 0.60, 1.00)}
-DRAG = (0.16, 0.20, 0.32)       # Orca draws the active ring, scale and spokes white; on our light background navy reads
 GREY = (0.6, 0.6, 0.6)
 
 # OrcaSlicer GLGizmoRotate constants
@@ -251,7 +250,8 @@ class RotateGizmo(_Gizmo):
         """Ring i hovered (brighter) or dragged (white scale, spokes and ring; the grabber keeps its colour)."""
         for j in range(3):
             active = j == i
-            ring_col = (DRAG if dragging else AXIS_HOVER[j]) if active else AXIS_COLOUR[j]
+            drag_col = brand.hex_to_rgb01(brand.GIZMO_DRAG)    # white on the dark theme as Orca, navy on the light one
+            ring_col = (drag_col if dragging else AXIS_HOVER[j]) if active else AXIS_COLOUR[j]
             for prefix in ("ring", "ticks", "spokes"):
                 a = self._actors.get(f"{prefix}{j}")
                 if a is not None:

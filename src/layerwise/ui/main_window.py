@@ -9,7 +9,7 @@ from PySide6.QtCore import QSettings, Qt, QTimer
 from PySide6.QtGui import QAction, QDragEnterEvent, QDropEvent, QKeySequence
 from PySide6.QtWidgets import QApplication, QFileDialog, QMainWindow, QMessageBox, QProgressDialog, QSplitter
 
-from layerwise import APP_NAME, __version__, report
+from layerwise import APP_NAME, __version__, brand, report
 from layerwise.model import LoadedModel, SUPPORTED_EXTENSIONS, load_model
 from layerwise.model.loader import FILE_FILTER
 from layerwise.rules import ALL_RULES, Finding, PrinterProfile, RuleResult
@@ -50,6 +50,7 @@ class MainWindow(QMainWindow):
         self.panel.findingSelected.connect(self._on_finding)
         self.panel.applyOrientation.connect(self._apply_orientation)
         self.panel.viewRequested.connect(self.viewport.view_from)
+        self.panel.themeToggled.connect(self.toggle_theme)
         self.panel.rotateRequested.connect(self._rotate_step)
         self.panel.modeChanged.connect(self._on_mode)
         self.panel.autoOrientRequested.connect(self._auto_orient)
@@ -350,6 +351,23 @@ class MainWindow(QMainWindow):
         if self.model is not None:
             self.open_path(self.model.path)
             self.statusBar().showMessage("Back to the orientation the file was loaded in.")
+
+    # ---- theme ----------------------------------------------------------------------------------
+    def toggle_theme(self) -> None:
+        self.set_theme("dark" if brand.CURRENT == "light" else "light")
+
+    def set_theme(self, name: str) -> None:
+        """Switch light/dark everywhere and remember it (QSettings "theme")."""
+        brand.set_theme(name)
+        self.settings.setValue("theme", name)
+        QApplication.instance().setStyleSheet(brand.STYLESHEET)
+        self.panel.apply_theme()
+        rid = self.panel.active_rule()
+        r = self._result_for(rid)
+        if r is not None and r.categories is None:
+            r = self.combined
+        self.viewport.apply_theme(r)
+        self.statusBar().showMessage(f"{'Dark' if name == 'dark' else 'Light'} theme.")
 
     # ---- misc -----------------------------------------------------------------------------------
     def _screenshot(self) -> None:

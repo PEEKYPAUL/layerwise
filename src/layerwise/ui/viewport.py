@@ -34,9 +34,9 @@ class Viewport(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.plotter = QtInteractor(self)
-        self.plotter.set_background(brand.PAPER, top="#EEF2F8")
+        self.plotter.set_background(brand.VIEW_BOTTOM, top=brand.VIEW_TOP)
         self.plotter.enable_anti_aliasing("msaa")
-        self.plotter.add_axes(line_width=2, color=brand.GREY)
+        self._axes = self.plotter.add_axes(line_width=2, color=brand.GREY)
         from PySide6.QtWidgets import QVBoxLayout
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -135,13 +135,13 @@ class Viewport(QWidget):
             side = max(10.0 * np.ceil(side / 10.0), 20.0)   # whole grid squares
             bx = by = side
         plate = pv.Plane(center=(cx, cy, -0.05), direction=(0, 0, 1), i_size=bx, j_size=by, i_resolution=1, j_resolution=1)
-        self._plate_actor = self.plotter.add_mesh(plate, color="#D9DEE8", opacity=0.9, name="plate", lighting=False,
+        self._plate_actor = self.plotter.add_mesh(plate, color=brand.PLATE, opacity=0.9, name="plate", lighting=False,
                                                   culling="back")
         step = 10.0
         nx, ny = max(int(bx // step), 1), max(int(by // step), 1)
         grid = pv.Plane(center=(cx, cy, 0.0), direction=(0, 0, 1), i_size=bx, j_size=by, i_resolution=nx, j_resolution=ny)
         self._plate_grid_actor = self.plotter.add_mesh(
-            grid, style="wireframe", color=brand.LIGHT_GREY, line_width=1, opacity=0.6, name="plate_grid", lighting=False,
+            grid, style="wireframe", color=brand.GRID, line_width=1, opacity=0.6, name="plate_grid", lighting=False,
             culling="back")
         for a in (self._plate_actor, self._plate_grid_actor):
             a.SetPickable(False)
@@ -156,13 +156,13 @@ class Viewport(QWidget):
         if triangles is not None and len(triangles) > 0:
             sub = self._poly.extract_cells(np.asarray(triangles, dtype=np.int64))
             self._highlight_actor = self.plotter.add_mesh(
-                sub, style="wireframe", color=brand.NAVY, line_width=3, name="highlight", lighting=False)
+                sub, style="wireframe", color=brand.HIGHLIGHT, line_width=3, name="highlight", lighting=False)
             self._highlight_actor.SetPickable(False)
         if lines is not None and len(lines) > 0:
             pts = np.asarray(lines, dtype=float).reshape(-1, 3)
             seg = pv.line_segments_from_points(pts)
             self._lines_actor = self.plotter.add_mesh(
-                seg, color=brand.NAVY, line_width=4, name="finding_lines", lighting=False, render_lines_as_tubes=True)
+                seg, color=brand.HIGHLIGHT, line_width=4, name="finding_lines", lighting=False, render_lines_as_tubes=True)
             self._lines_actor.SetPickable(False)
         if centroid is not None:
             self.fly_to(centroid)
@@ -242,6 +242,14 @@ class Viewport(QWidget):
         elif self._mode == "lay":
             self._gizmo_lay.attach()
             self._gizmo_lay.build(self._model.mesh)
+
+    def apply_theme(self, current_result: RuleResult | None = None) -> None:
+        """Re-read the brand colours: background, plate, grid, the neutral model colour, the transform panel."""
+        self.plotter.set_background(brand.VIEW_BOTTOM, top=brand.VIEW_TOP)
+        self.set_plate(self._profile, self._model)
+        self.colour_by(current_result)
+        self.transform_panel.setStyleSheet(brand.STYLESHEET)
+        self.plotter.render()
 
     def gizmos_visible(self, on: bool) -> None:
         """Hide the gizmo actors (report captures) and show them again afterwards."""

@@ -1,11 +1,11 @@
 """Left-hand panel: printer profile, rule toggles, and the findings list."""
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QColor, QPixmap
+from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout,
                                QLabel, QListView, QListWidget, QListWidgetItem, QPushButton, QScrollArea, QSizePolicy,
-                               QSpinBox, QSplitter, QVBoxLayout, QWidget)
+                               QSpinBox, QSplitter, QToolButton, QVBoxLayout, QWidget)
 
 from layerwise import brand
 from layerwise.rules import ALL_RULES, Finding, PrinterProfile, RuleResult, Severity
@@ -14,24 +14,12 @@ LAYER_HEIGHTS = [0.05, 0.08, 0.1, 0.12, 0.15, 0.16, 0.2, 0.24, 0.28, 0.3]
 ROTATE_STEPS = [90.0, 45.0, 15.0, 5.0, 1.0]
 NOZZLES = [0.25, 0.4, 0.5, 0.6, 0.8, 1.0]
 
-# A few real machines as starting points; the fields stay editable.
-PRESETS: dict[str, PrinterProfile] = {
-    "Generic 250 mm bed, 0.4 nozzle": PrinterProfile("Generic", 0.4, 0.2, 0.45, 250, 250, 250),
-    "Prusa MK4S": PrinterProfile("Prusa MK4S", 0.4, 0.2, 0.45, 250, 210, 220),
-    "Prusa XL": PrinterProfile("Prusa XL", 0.4, 0.2, 0.45, 360, 360, 360),
-    "Bambu Lab X1C / P1S": PrinterProfile("Bambu X1C", 0.4, 0.2, 0.42, 256, 256, 256),
-    "Voron 2.4 350": PrinterProfile("Voron 2.4", 0.4, 0.2, 0.45, 350, 350, 340),
-    "Voron 2.4 300": PrinterProfile("Voron 2.4", 0.4, 0.2, 0.45, 300, 300, 290),
-    "Micron+ 180": PrinterProfile("Micron+", 0.4, 0.2, 0.45, 180, 180, 165),
-}
-
 SEVERITY_COLOUR = {Severity.OK: brand.OK, Severity.WARN: brand.WARN, Severity.FAIL: brand.FAIL, Severity.NEUTRAL: brand.LIGHT_GREY}
 
 
 def _dot(colour: str, size: int = 10) -> QPixmap:
     pm = QPixmap(size, size)
     pm.fill(Qt.GlobalColor.transparent)
-    from PySide6.QtGui import QPainter
     p = QPainter(pm)
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
     p.setBrush(QColor(colour))
@@ -41,8 +29,38 @@ def _dot(colour: str, size: int = 10) -> QPixmap:
     return pm
 
 
+def _theme_icon(dark: bool, colour: str, size: int = 22) -> QIcon:
+    """A sun while the light theme is on (click for dark), a moon while dark is on (click for light)."""
+    pm = QPixmap(size, size)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    c = QColor(colour)
+    if dark:
+        path = QPainterPath()
+        path.addEllipse(QRectF(4, 3, 15, 15))
+        bite = QPainterPath()
+        bite.addEllipse(QRectF(8.5, 0.5, 14, 14))
+        p.fillPath(path.subtracted(bite), c)
+    else:
+        p.setBrush(c)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.drawEllipse(QPointF(size / 2, size / 2), 4.2, 4.2)
+        pen = QPen(c, 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+        p.setPen(pen)
+        import math
+        for k in range(8):
+            a = math.radians(k * 45)
+            r0, r1 = 6.6, 9.4
+            p.drawLine(QPointF(size / 2 + r0 * math.cos(a), size / 2 + r0 * math.sin(a)),
+                       QPointF(size / 2 + r1 * math.cos(a), size / 2 + r1 * math.sin(a)))
+    p.end()
+    return QIcon(pm)
+
+
 class SidePanel(QWidget):
     profileChanged = Signal(PrinterProfile)
+    themeToggled = Signal()
     ruleToggled = Signal(str, bool)          # rule id, on/off
     activeRuleChanged = Signal(str)          # which rule's colouring to show in the viewport
     findingSelected = Signal(object)         # Finding
@@ -90,12 +108,20 @@ class SidePanel(QWidget):
         vsplit.setStretchFactor(1, 2)
         vsplit.setSizes([560, 300])
 
-        # ---- header
-        logo = QLabel()
-        if brand.LOGO_PATH.exists():
-            pm = QPixmap(str(brand.LOGO_PATH)).scaledToWidth(240, Qt.TransformationMode.SmoothTransformation)
-            logo.setPixmap(pm)
-        lay.addWidget(logo)
+        # ---- header: logo left, the light/dark toggle top right
+        head = QHBoxLayout()
+        self.logo = QLabel()
+        head.addWidget(self.logo, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        head.addStretch(1)
+        self.btn_theme = QToolButton()
+        self.btn_theme.setObjectName("ThemeToggle")
+        self.btn_theme.setAutoRaise(True)
+        self.btn_theme.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_theme.setFixedSize(30, 30)
+        self.btn_theme.clicked.connect(self.themeToggled.emit)
+        head.addWidget(self.btn_theme, 0, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignRight)
+        lay.addLayout(head)
+        self.apply_theme()
 
         self.btn_open = QPushButton("Open model...")
         self.btn_open.clicked.connect(self.openRequested.emit)
@@ -110,11 +136,6 @@ class SidePanel(QWidget):
         form = QFormLayout(gb)
         form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
         form.setHorizontalSpacing(10)
-        self.cmb_preset = QComboBox()
-        self.cmb_preset.addItems(list(PRESETS))
-        self.cmb_preset.currentTextChanged.connect(self._apply_preset)
-        form.addRow("Printer", self.cmb_preset)
-
         self.cmb_layer = QComboBox()
         for h in LAYER_HEIGHTS:
             self.cmb_layer.addItem(f"{h:g} mm", h)
@@ -295,12 +316,26 @@ class SidePanel(QWidget):
         credit.setObjectName("Sub")
         fl.addWidget(credit)
 
-        self._apply_preset(self.cmb_preset.currentText())
+        self._emit_profile()
+
+    # ---- theme -----------------------------------------------------------------------------
+    def apply_theme(self) -> None:
+        """Logo and toggle icon for the current brand theme (called again after a switch)."""
+        if brand.LOGO_PATH.exists():
+            pm = QPixmap(str(brand.LOGO_PATH)).scaledToWidth(240, Qt.TransformationMode.SmoothTransformation)
+            self.logo.setPixmap(pm)
+        dark = brand.CURRENT == "dark"
+        self.btn_theme.setIcon(_theme_icon(dark, brand.HEADING))
+        self.btn_theme.setIconSize(self.btn_theme.size() * 0.75)
+        self.btn_theme.setToolTip("Switch to the light theme" if dark else "Switch to the dark theme")
+        for rid, status in self._rule_status.items():
+            if status.toolTip() in ("Not run yet", "Switched off", "Coming soon"):
+                status.setPixmap(_dot(brand.LIGHT_GREY if self._rule_boxes[rid].isEnabled() else brand.TRACK))
 
     # ---- profile ---------------------------------------------------------------------------
     def profile(self) -> PrinterProfile:
         return PrinterProfile(
-            name=self.cmb_preset.currentText(),
+            name=f"{float(self.cmb_nozzle.currentData()):g} mm nozzle, {float(self.cmb_layer.currentData()):g} mm layers",
             nozzle_mm=float(self.cmb_nozzle.currentData()),
             layer_height_mm=float(self.cmb_layer.currentData()),
             line_width_mm=float(self.spn_line.value()),
@@ -308,22 +343,6 @@ class SidePanel(QWidget):
             bed_y_mm=float(self.spn_by.value()),
             bed_z_mm=float(self.spn_bz.value()),
         )
-
-    def _apply_preset(self, name: str) -> None:
-        p = PRESETS.get(name)
-        if p is None:
-            return
-        self._updating = True
-        try:
-            self.cmb_nozzle.setCurrentIndex(NOZZLES.index(p.nozzle_mm) if p.nozzle_mm in NOZZLES else 1)
-            self.cmb_layer.setCurrentIndex(LAYER_HEIGHTS.index(p.layer_height_mm) if p.layer_height_mm in LAYER_HEIGHTS else 6)
-            self.spn_line.setValue(p.line_width_mm)
-            self.spn_bx.setValue(p.bed_x_mm)
-            self.spn_by.setValue(p.bed_y_mm)
-            self.spn_bz.setValue(p.bed_z_mm)
-        finally:
-            self._updating = False
-        self._emit_profile()
 
     def _emit_profile(self, *_args) -> None:
         if self._updating:
