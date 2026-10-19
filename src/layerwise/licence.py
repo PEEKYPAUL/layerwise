@@ -97,6 +97,9 @@ def unpack_key(key: str) -> tuple[bytes, bytes]:
     text = "".join(ch for ch in text.upper() if ch.isalnum())
     if not text:
         raise LicenceError("No key entered.")
+    if len(text) < 120:
+        raise LicenceError("That looks like only part of the key, or the licence number from the email. The full key "
+                           f"starts with {PREFIX} and is about 240 characters long; paste all of it.")
     try:
         raw = base64.b32decode(text + "=" * (-len(text) % 8))
     except Exception as exc:
