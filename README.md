@@ -33,19 +33,17 @@ what to change. Windows desktop app in the CDG 3D TECH colours.
 | 07 | Recessed holes, two 0.2 mm steps | A flat ceiling whose boundary touches a vertical hole is a downward counterbore shoulder: it sags into the hole, so it fails until the two-step bridge is modelled. |
 | 08 | Custom supports, 0.2 mm breakaway gap | Groups everything 01, 02 and 03 failed into support regions, drops a ray to see what each stands on (plate: clean, part: scars), estimates the volume, draws the pillars. |
 | 09 | Orientation decides strength | Scores laying each large hull face down plus the six axes by support area and height. Pick one and click **Apply this orientation**; every check re-runs. |
-| 10 | The 4-5-5 rule, settings finish the job | Ray-casts the local thickness from every face: walls in extrusion lines, floors and roofs in layers. Bed-fit check and the settings card (4 · 5 · 5 · 30% strong, 2 · 5 · 3 · 5% prototype). |
+| 10 | The 4-5-5 rule, settings finish the job | Ray-casts the local thickness from every face: walls in extrusion lines, floors and roofs in layers. The settings card (4 · 5 · 5 · 30% strong, 2 · 5 · 3 · 5% prototype). |
 
 ## How it works
 
-- **Left pane:** printer profile (layer height, nozzle; the line width is nozzle x 1.125; the printer bed size only
-  feeds the fits-the-bed check), one toggle per rule with a
+- **Left pane:** printer profile (layer height and nozzle; the line width is nozzle x 1.125), one toggle per rule with a
   traffic-light status dot, a "colour the model by" picker, view buttons, and a findings list. Clicking a finding
   flies the camera to it, outlines the triangles involved and draws any helper lines (hole axes, bridge spans,
   support pillars, sharp edges).
 - **Right pane:** the model on a build plate, coloured green / amber / red by the selected rule. The plate is
   invisible from below so the undersides are easy to inspect (the **Below** button). The plate sizes itself to
   the part: a square 40 mm wider than the part's footprint, so every model lands on a plate with room around it.
-  The profile's bed size is only used by rule 10's bed-fit check.
 - **Run Simulation** (bottom of the left pane, F6) switches every check on, runs them behind the progress box and
   colours the model by the worst result per face. The **export button** beside it (File > Export report, Ctrl+E)
   asks for PDF or HTML and where to save, and opens the report when done. **Wireframe** (under Orientation, W) draws the triangle edges

@@ -177,20 +177,6 @@ class SidePanel(QWidget):
         self.cmb_nozzle.setCurrentIndex(NOZZLES.index(0.4))
         form.addRow("Nozzle", self.cmb_nozzle)
 
-        bed = QHBoxLayout()
-        self.spn_bx, self.spn_by, self.spn_bz = QSpinBox(), QSpinBox(), QSpinBox()
-        for s, v in ((self.spn_bx, 250), (self.spn_by, 250), (self.spn_bz, 250)):
-            s.setRange(10, 2000)
-            s.setSingleStep(10)
-            s.setValue(v)
-            s.setMinimumWidth(64)
-            bed.addWidget(s)
-        bed_label = QLabel("Printer bed X / Y / Z")
-        bed_label.setToolTip("The printer's limits, used by rule 10's fits-the-bed check. The plate drawn in the "
-                             "viewport follows the part (its footprint plus 40 mm) and is not this size.")
-        for sp in (self.spn_bx, self.spn_by, self.spn_bz):
-            sp.setToolTip(bed_label.toolTip())
-        form.addRow(bed_label, bed)
         lay.addWidget(gb)
 
         self.lbl_thresholds = QLabel("")
@@ -200,8 +186,6 @@ class SidePanel(QWidget):
 
         for w in (self.cmb_layer, self.cmb_nozzle):
             w.currentIndexChanged.connect(self._emit_profile)
-        for w in (self.spn_bx, self.spn_by, self.spn_bz):
-            w.valueChanged.connect(self._emit_profile)
 
         # ---- rules
         gb2 = QGroupBox("DfAM CHECKS")
@@ -384,9 +368,6 @@ class SidePanel(QWidget):
             nozzle_mm=float(self.cmb_nozzle.currentData()),
             layer_height_mm=float(self.cmb_layer.currentData()),
             line_width_mm=round(float(self.cmb_nozzle.currentData()) * LINE_WIDTH_FACTOR, 2),
-            bed_x_mm=float(self.spn_bx.value()),
-            bed_y_mm=float(self.spn_by.value()),
-            bed_z_mm=float(self.spn_bz.value()),
         )
 
     def _emit_profile(self, *_args) -> None:

@@ -4,7 +4,7 @@ Walls carry the strength in an FDM part, so the model has to leave room for them
 than two extrusion lines prints as one perimeter with gaps, and thinner than three has no room
 for infill between its perimeters. Floors and roofs are measured in layers instead. The rule
 casts a ray straight into the part from every face to measure the local thickness, checks the
-part fits the bed, and ends with the settings card from the sheet.
+and ends with the settings card from the sheet.
 """
 from __future__ import annotations
 
@@ -40,7 +40,7 @@ def _merge_two_sided(findings: list[Finding]) -> list[Finding]:
 class SettingsRule(Rule):
     id = "10"
     title = "The 4-5-5 rule - settings finish the job"
-    short = "Thin-wall map against the nozzle, floor/roof layers, bed fit, and the recommended settings card."
+    short = "Thin-wall map against the nozzle, floor/roof layers, and the recommended settings card."
     implemented = True
 
     def run(self, model: LoadedModel, profile: PrinterProfile) -> RuleResult:
@@ -92,22 +92,6 @@ class SettingsRule(Rule):
         findings = _merge_two_sided(findings)
         findings.sort(key=lambda f: (-int(f.severity), -f.area_mm2))
 
-        # Bed fit
-        ext = mesh.extents
-        bed = np.array([profile.bed_x_mm, profile.bed_y_mm, profile.bed_z_mm])
-        if (ext > bed).any():
-            over = ["XYZ"[i] for i in range(3) if ext[i] > bed[i]]
-            fit = Finding(Severity.FAIL, f"Does not fit the bed in {', '.join(over)}",
-                          f"Part is {ext[0]:.0f} x {ext[1]:.0f} x {ext[2]:.0f} mm; {profile.name} bed is "
-                          f"{bed[0]:.0f} x {bed[1]:.0f} x {bed[2]:.0f} mm. Rotate it, split it, or pick a bigger printer.",
-                          centroid=None)
-        else:
-            spare = bed - ext
-            fit = Finding(Severity.OK, "Fits the bed",
-                          f"{ext[0]:.0f} x {ext[1]:.0f} x {ext[2]:.0f} mm on a {bed[0]:.0f} x {bed[1]:.0f} x {bed[2]:.0f} mm bed, "
-                          f"{spare.min():.0f} mm to spare in the tightest axis.", centroid=None)
-        findings.insert(0, fit)
-
         # Settings card
         tmin_wall = float(np.nanmin(t[known & ~horizontal])) if (known & ~horizontal).any() else float("nan")
         walls_fit = int(math.floor(tmin_wall / lw)) if not math.isnan(tmin_wall) else 0
@@ -120,11 +104,11 @@ class SettingsRule(Rule):
             centroid=None)
         findings.append(card)
 
-        worst = max(worst_of(cats), fit.severity)
+        worst = worst_of(cats)
         n_fail = int((wall_fail | slab_fail).sum() > 0)
         summary = (f"Thin regions found: {float(mesh.area_faces[wall_fail | slab_fail].sum()):.0f} mm² under the minimum, "
                    f"{float(mesh.area_faces[wall_warn | slab_warn].sum()):.0f} mm² marginal. " if n_fail or (wall_warn | slab_warn).any()
                    else "Wall and floor thicknesses are fine. ")
-        summary += "Does not fit the bed." if fit.severity == Severity.FAIL else "Fits the bed."
+        summary += "See the settings card."
         return RuleResult(rule_id=self.id, summary=summary, categories=cats, findings=findings, worst=worst,
                           extra={"t_min_wall": tmin_wall})

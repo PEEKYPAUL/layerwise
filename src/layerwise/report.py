@@ -310,7 +310,6 @@ def build_report(model: LoadedModel, profile: PrinterProfile, results: dict[str,
       <dt>Nozzle</dt><dd>{profile.nozzle_mm:g} mm</dd>
       <dt>Layer height</dt><dd>{profile.layer_height_mm:g} mm</dd>
       <dt>Line width</dt><dd>{profile.line_width_mm:.2f} mm</dd>
-      <dt>Bed</dt><dd>{profile.bed_x_mm:g} x {profile.bed_y_mm:g} x {profile.bed_z_mm:g} mm</dd>
     </dl>
   </div>
   <div class="card">
@@ -471,7 +470,6 @@ def build_pdf(path: str | Path, model: LoadedModel, profile: PrinterProfile, res
     <span style="color:{light}">Nozzle</span> &nbsp;{profile.nozzle_mm:g} mm<br>
     <span style="color:{light}">Layer height</span> &nbsp;{profile.layer_height_mm:g} mm<br>
     <span style="color:{light}">Line width</span> &nbsp;{profile.line_width_mm:.2f} mm<br>
-    <span style="color:{light}">Bed</span> &nbsp;{profile.bed_x_mm:g} x {profile.bed_y_mm:g} x {profile.bed_z_mm:g} mm
   </td>
   <td width="33%" bgcolor="{panel}">
     <span {h2}>READINESS</span><br>
