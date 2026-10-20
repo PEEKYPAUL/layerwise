@@ -219,11 +219,14 @@ build was missing the `embreex` package metadata that its import reads, so trime
 pure-Python ray caster, and the thickness ray cast (rule 10, the first check to cast a ray from every face) ran for
 minutes instead of 0.1 s. 0.1.1 ships the metadata (`copy_metadata("embreex")` in the spec), caps the ray sample at
 2,500 faces whenever embree is missing so the app always finishes, and says so in the model notes. Rule 10 also lists
-the thin spots under 6 mm² as one finding per kind instead of failing the check with nothing to click.
+the thin spots under 6 mm² as one finding per kind instead of failing the check with nothing to click. Paul installed
+0.1.1 over 0.1.0 on the build PC the same morning (the upgrade install went through cleanly) and the part opens with all
+ten checks in a few seconds.
 
 Not yet done:
 
-- The installer has not been run end to end on a clean PC (expect a SmartScreen warning; nothing is code-signed).
+- The installer has not been run end to end on a clean PC (expect a SmartScreen warning; nothing is code-signed);
+  only the upgrade install on the build PC has been tried.
 - One real STL has been through it (above); no real STEP yet, and meshes past 40k faces are untested (the ray-cast
   checks sample at 40k faces).
 - OBJ and 3MF loading is untested with real files. Rule 09 has no load-direction input.
