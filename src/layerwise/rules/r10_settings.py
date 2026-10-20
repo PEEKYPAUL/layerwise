@@ -14,7 +14,7 @@ import numpy as np
 
 from layerwise.model import LoadedModel
 from layerwise.rules.base import Finding, PrinterProfile, Rule, RuleResult, Severity, connected_regions, region_centroid, worst_of
-from layerwise.rules.geometry import thickness
+from layerwise.rules.geometry import cylinders, thickness_in_plane, thickness_vertical
 
 MIN_REGION_MM2 = 6.0
 
@@ -46,26 +46,69 @@ class SettingsRule(Rule):
     def run(self, model: LoadedModel, profile: PrinterProfile) -> RuleResult:
         mesh = model.mesh
         lw, lh = profile.line_width_mm, profile.layer_height_mm
-        t = thickness(model)
-        nz_abs = np.abs(mesh.face_normals[:, 2])
-        horizontal = nz_abs > 0.7                      # floors and roofs: judge in layers
-        known = ~np.isnan(t)
+        # Two measures, as the printer sees them: walls in the layer plane (what the perimeters have to fit
+        # into), floors and roofs straight up or down (how many layers stack). A sloped face can be both.
+        tw = thickness_in_plane(model)
+        tl = thickness_vertical(model)
+        wall_known = ~np.isnan(tw)
+        slab_known = ~np.isnan(tl)
+        known = wall_known | slab_known
 
         cats = np.full(len(mesh.faces), int(Severity.NEUTRAL), dtype=np.int8)
         cats[known] = int(Severity.OK)
         eps = 0.01   # mm: a 1.00 mm floor at 0.2 mm layers is five layers, not 4.999
-        wall_fail = known & ~horizontal & (t < 2 * lw - eps)
-        wall_warn = known & ~horizontal & (t >= 2 * lw - eps) & (t < 3 * lw - eps)
-        slab_fail = known & horizontal & (t < 3 * lh - eps)
-        slab_warn = known & horizontal & (t >= 3 * lh - eps) & (t < 5 * lh - eps)
+        wall_fail = wall_known & (tw < 2 * lw - eps)
+        wall_warn = wall_known & (tw >= 2 * lw - eps) & (tw < 3 * lw - eps)
+        slab_fail = slab_known & (tl < 3 * lh - eps)
+        slab_warn = slab_known & (tl >= 3 * lh - eps) & (tl < 5 * lh - eps)
         cats[wall_warn | slab_warn] = int(Severity.WARN)
         cats[wall_fail | slab_fail] = int(Severity.FAIL)
+        thin_fail_all = wall_fail | slab_fail      # kept for the summary: the lip pass below carves faces out
+        thin_warn_all = wall_warn | slab_warn
+
+        # A hole that breaks out through a sloped face leaves a tapering lip between the hole and the outside.
+        # In the layer plane that lip is a thin wall for a millimetre or so of height. Report it per hole, with
+        # the right advice, instead of as a scatter of thin-wall slivers.
+        lip_faces = np.zeros(len(mesh.faces), dtype=bool)
+        lips: list[Finding] = []
+        thin_wall = wall_fail | wall_warn
+        if thin_wall.any():
+            cen = mesh.triangles_center
+            for cyl in cylinders(model):
+                if not cyl.is_hole:
+                    continue
+                rel = cen - cyl.center
+                along = rel @ cyl.axis
+                radial = np.linalg.norm(rel - np.outer(along, cyl.axis), axis=1)
+                near = thin_wall & ~lip_faces & (radial <= cyl.radius + 3 * lw + 0.2) & (np.abs(along) <= cyl.length / 2 + 1.0)
+                if not near.any():
+                    continue
+                tris = np.flatnonzero(near)
+                area = float(mesh.area_faces[tris].sum())
+                if area < 1.0:
+                    continue
+                lip_faces[tris] = True
+                fail_area = float(mesh.area_faces[tris[wall_fail[tris]]].sum())
+                sev = Severity.FAIL if fail_area >= 1.0 else Severity.WARN
+                tmin = float(np.nanmin(tw[tris]))
+                tmean = float(np.nanmean(tw[tris]))
+                height = float(np.ptp(cen[tris][:, 2]))
+                detail = (f"{area:.0f} mm² between this Ø{cyl.diameter:.1f} mm hole and the sloped face it breaks out through is "
+                          f"under {3 * lw:.1f} mm in the layer plane (thinnest {tmin:.2f} mm, over about {height:.1f} mm of height). "
+                          f"The lip prints as a single perimeter where it is thinnest and is easy to chip or show. Move the hole "
+                          f"inboard, add a boss around it, or accept it as cosmetic.")
+                lips.append(Finding(sev, f"Thin lip where a Ø{cyl.diameter:.1f} hole breaks out ({tmean / lw:.1f} lines)", detail,
+                                    centroid=region_centroid(model, tris), triangles=tris, area_mm2=area,
+                                    extra={"t_min": tmin, "t_mean": tmean}))
+            wall_fail = wall_fail & ~lip_faces
+            wall_warn = wall_warn & ~lip_faces
 
         findings: list[Finding] = []
         specks: list[Finding] = []       # regions too small to list on their own, gathered per kind
         for sev, mask, is_wall in ((Severity.FAIL, wall_fail, True), (Severity.FAIL, slab_fail, False),
                                    (Severity.WARN, wall_warn, True), (Severity.WARN, slab_warn, False)):
             small: list[np.ndarray] = []
+            t = tw if is_wall else tl
             for tris in connected_regions(model, mask):
                 area = float(mesh.area_faces[tris].sum())
                 if area < MIN_REGION_MM2:
@@ -104,12 +147,13 @@ class SettingsRule(Rule):
                 specks.append(Finding(sev, f"Small thin {kind} spots ({len(small)})", detail,
                                       centroid=region_centroid(model, tris), triangles=tris, area_mm2=area,
                                       extra={"t_min": float(np.nanmin(t[tris])), "t_mean": float(np.nanmean(t[tris]))}))
-        findings = _merge_two_sided(findings) + specks
+        findings = _merge_two_sided(findings) + lips + specks
         findings.sort(key=lambda f: (-int(f.severity), -f.area_mm2))
 
         # Settings card
-        tmin_wall = float(np.nanmin(t[known & ~horizontal])) if (known & ~horizontal).any() else float("nan")
-        walls_fit = int(math.floor(tmin_wall / lw)) if not math.isnan(tmin_wall) else 0
+        finite = wall_known & np.isfinite(tw)
+        tmin_wall = float(np.nanmin(tw[finite])) if finite.any() else float("nan")
+        walls_fit = int(math.floor(tmin_wall / lw)) if math.isfinite(tmin_wall) else 0
         card = Finding(
             Severity.OK, "Settings: 4 · 5 · 5 · 30% for strong parts, 2 · 5 · 3 · 5% for quick prototypes",
             f"Walls · top layers · bottom layers · gyroid infill. At {lw:.2f} mm lines and {lh:g} mm layers that is "
@@ -120,9 +164,9 @@ class SettingsRule(Rule):
         findings.append(card)
 
         worst = worst_of(cats)
-        n_fail = int((wall_fail | slab_fail).sum() > 0)
-        summary = (f"Thin regions found: {float(mesh.area_faces[wall_fail | slab_fail].sum()):.0f} mm² under the minimum, "
-                   f"{float(mesh.area_faces[wall_warn | slab_warn].sum()):.0f} mm² marginal. " if n_fail or (wall_warn | slab_warn).any()
+        lip_note = f" {len(lips)} hole lip(s)." if lips else ""
+        summary = (f"Thin regions found: {float(mesh.area_faces[thin_fail_all].sum()):.0f} mm² under the minimum, "
+                   f"{float(mesh.area_faces[thin_warn_all].sum()):.0f} mm² marginal.{lip_note} " if thin_fail_all.any() or thin_warn_all.any()
                    else "Wall and floor thicknesses are fine. ")
         summary += "See the settings card."
         return RuleResult(rule_id=self.id, summary=summary, categories=cats, findings=findings, worst=worst,

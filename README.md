@@ -24,7 +24,7 @@ what to change. Windows desktop app in the CDG 3D TECH colours.
 
 | # | Rule | What LayerWise does |
 |---|------|---------------------|
-| 01 | The 45° rule | Colours every sloped underside green / amber / red. Thresholds follow the layer height (see below). |
+| 01 | The 45° rule | Colours every sloped underside green / amber / red. Thresholds follow the layer height (see below). A chamfer or fillet in the bottom 0.5 mm is the elephant's-foot fix, not an overhang, and stays green. |
 | 02 | Bridging, anchored both ends | Finds flat undersides, walks their boundary to see which edges have material below, and measures the free span. Bridge, cantilever or island. |
 | 03 | Chamfers beat fillets underneath | Finds concave fillets (cylinder patches, torus faces in STEP) and flags the ones that run to horizontal under an overhang. |
 | 04 | Where fillets win, 0.4 mm edge break | Advisory. Lists sharp convex edge chains by length, bottom edges separately (elephant's foot). Never fails a part. |
@@ -33,7 +33,7 @@ what to change. Windows desktop app in the CDG 3D TECH colours.
 | 07 | Recessed holes, two 0.2 mm steps | A flat ceiling whose boundary touches a vertical hole is a downward counterbore shoulder: it sags into the hole, so it fails until the two-step bridge is modelled. |
 | 08 | Custom supports, 0.2 mm breakaway gap | Groups everything 01, 02 and 03 failed into support regions, drops a ray to see what each stands on (plate: clean, part: scars), estimates the volume, draws the pillars. |
 | 09 | Orientation decides strength | Scores laying each large hull face down plus the six axes by support area and height. Pick one and click **Apply this orientation**; every check re-runs. |
-| 10 | The 4-5-5 rule, settings finish the job | Ray-casts the local thickness from every face: walls in extrusion lines, floors and roofs in layers. The settings card (4 · 5 · 5 · 30% strong, 2 · 5 · 3 · 5% prototype). |
+| 10 | The 4-5-5 rule, settings finish the job | Measures thickness the way the printer sees it: walls in the layer plane (a horizontal ray into the part, what the perimeters have to fit into) in extrusion lines, floors and roofs straight up or down in layers; a sloped face gets both and keeps the worse verdict. Six rays per face and the median, so a long STL sliver is judged along its length. A ray that leaves through a surface more than 60° off facing back (a slot wall, a corner, a wedge) has crossed no wall and counts as thick. Thin material around a hole that breaks out through a sloped face is reported as one "thin lip" finding per hole. The settings card (4 · 5 · 5 · 30% strong, 2 · 5 · 3 · 5% prototype). |
 
 ## How it works
 
@@ -222,6 +222,16 @@ minutes instead of 0.1 s. 0.1.1 ships the metadata (`copy_metadata("embreex")` i
 the thin spots under 6 mm² as one finding per kind instead of failing the check with nothing to click. Paul installed
 0.1.1 over 0.1.0 on the build PC the same morning (the upgrade install went through cleanly) and the part opens with all
 ten checks in a few seconds.
+
+0.1.2 (same day, Paul's second look at that part and at a slotted tube): the colouring had three artefacts. Rule 01
+flagged the tiny bottom-edge chamfer (0.1 to 0.3 mm tall) on both parts as a 50 to 67° overhang; it is the
+elephant's-foot fix and is now exempt below 0.5 mm. Rule 10 measured one ray per triangle along the face normal:
+a strip beside the tube's slot read as "0.5 mm thick" because its ray left through the slot wall, the bottom edge of
+the cone read as a thin floor (ray straight down to the plate), and the STL's 0.02 mm wide slivers carried one
+sample's verdict for 10 mm. Thickness is now measured the way the printer sees it (in the layer plane for walls,
+vertically for floors and roofs), from six samples per face with the median, and an exit through a surface more
+than 60° off facing back counts as no wall. What is left on the cone is real: a 0.3 mm ring at the apex and a thin
+lip under each hole that breaks out through the 43° slope, now reported as one finding per hole.
 
 Not yet done:
 

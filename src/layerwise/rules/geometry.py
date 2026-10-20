@@ -18,7 +18,7 @@ from layerwise.rules.base import connected_regions, region_centroid
 PLATE_TOL = 0.05
 CEILING_MIN_DEG = 80.0      # overhang angle (from vertical) at which a face counts as a flat ceiling
 MAX_RAYS = 40000            # cap for the ray-cast analyses; bigger meshes are sampled
-MAX_RAYS_SLOW = 2500        # the cap without embree: trimesh's pure-Python caster takes minutes past this
+MAX_RAYS_SLOW = 1500        # the cap without embree: trimesh's pure-Python caster takes minutes past this
 
 
 def has_embree() -> bool:
@@ -304,22 +304,110 @@ def _ray_sample(model: LoadedModel) -> np.ndarray:
     return cached(model, "ray_sample", f)
 
 
-def thickness(model: LoadedModel) -> np.ndarray:
-    """Per face: distance from the face straight inwards to the opposite surface (nan where unknown)."""
+THICKNESS_SAMPLES = (0.1, 0.3, 0.5, 0.7, 0.9)   # positions along a face's longest edge, plus the centroid
+FACING_BACK = 0.5                                # cos 60°: the far surface has to face back at the ray to be a wall
+LAYER_FACE_NZ = 0.7                              # |nz| above this: a floor or roof, judged in layers as well
+IN_PLANE_MIN_H = 0.3                             # horizontal part of the normal below this: no in-plane direction
+ELEPHANT_FOOT_MM = 0.5                           # bottom-edge chamfers this low are the first layers, not floors
+
+
+def _sample_points(mesh, idx: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Several ray origins per face, spread along its longest edge and nudged towards the opposite vertex.
+    STL exports tessellate curved surfaces into slivers tens of millimetres long and a few hundredths wide;
+    one ray at the centroid would paint the whole sliver with whatever it found there.
+
+    Returns (points, face_of_point)."""
+    tri = mesh.vertices[mesh.faces[idx]]                       # (k, 3, 3)
+    edge = np.linalg.norm(np.roll(tri, -1, axis=1) - tri, axis=2)   # edge i runs from vertex i to i+1
+    longest = edge.argmax(axis=1)
+    k = np.arange(len(idx))
+    u = tri[k, longest]
+    v = tri[k, (longest + 1) % 3]
+    w = tri[k, (longest + 2) % 3]
+    pts = [mesh.triangles_center[idx]]
+    for s in THICKNESS_SAMPLES:
+        pts.append(((1.0 - s) * u + s * v) * 0.94 + w * 0.06)
+    pts = np.concatenate(pts)
+    owner = np.tile(np.arange(len(idx)), len(THICKNESS_SAMPLES) + 1)
+    return pts, owner
+
+
+def _cast_thickness(model: LoadedModel, idx: np.ndarray, dirs: np.ndarray) -> np.ndarray:
+    """Distance from each face in `idx` along its unit direction in `dirs` to the far wall, as the median over
+    several sample points per face (one, the centroid, without embree). A ray that leaves through a surface
+    more than 60° off facing back (a slot wall, a corner, a wedge) has crossed no wall and counts as infinite;
+    nan means nothing was hit at all (an open mesh). Returns an array over ALL faces."""
+    mesh = model.mesh
+    t = np.full(len(mesh.faces), np.nan)
+    if len(idx) == 0:
+        return t
+    if has_embree():
+        pts, owner = _sample_points(mesh, idx)
+    else:
+        pts, owner = mesh.triangles_center[idx], np.arange(len(idx))
+    n_samples = len(pts) // len(idx)
+    n = mesh.face_normals[idx[owner]]
+    d_ray = dirs[owner]
+    origins = pts - n * 1e-3                      # just inside the material; every ray direction points deeper
+    try:
+        loc, iray, itri = mesh.ray.intersects_location(origins, d_ray, multiple_hits=False)
+    except Exception:
+        return t
+    if not len(iray):
+        return t
+    facing = np.einsum("ij,ij->i", mesh.face_normals[itri], d_ray[iray]) >= FACING_BACK
+    d = np.linalg.norm(loc - origins[iray], axis=1)
+    d[~facing] = np.inf
+    samples = np.full((len(idx), n_samples), np.nan)
+    samples[owner[iray], iray // len(idx)] = d
+    import warnings
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)    # all-NaN rows are faces with no wall behind them
+        med = np.nanmedian(samples, axis=1)
+    t[idx] = med
+    return t
+
+
+def thickness_in_plane(model: LoadedModel) -> np.ndarray:
+    """Per face: wall thickness measured in the layer plane, straight into the part along the horizontal
+    part of the inward normal. That is what the perimeters see. nan for faces that are (nearly) horizontal."""
     def f():
         mesh = model.mesh
         idx = _ray_sample(model)
-        n = mesh.face_normals[idx]
-        origins = mesh.triangles_center[idx] - n * 1e-3
-        t = np.full(len(mesh.faces), np.nan)
-        try:
-            loc, iray, _ = mesh.ray.intersects_location(origins, -n, multiple_hits=False)
-        except Exception:
-            return t
-        if len(iray):
-            d = np.linalg.norm(loc - origins[iray], axis=1)
-            t[idx[iray]] = d
-        return t
+        h = -mesh.face_normals[idx][:, :2]
+        hn = np.linalg.norm(h, axis=1)
+        keep = hn >= IN_PLANE_MIN_H
+        dirs = np.zeros((keep.sum(), 3))
+        dirs[:, :2] = h[keep] / hn[keep][:, None]
+        return _cast_thickness(model, idx[keep], dirs)
+    return cached(model, "thickness_in_plane", f)
+
+
+def thickness_vertical(model: LoadedModel) -> np.ndarray:
+    """Per face: floor or roof thickness measured straight up or down through the part, in layers' terms.
+    Only for faces within 45° of horizontal; nan elsewhere."""
+    def f():
+        mesh = model.mesh
+        idx = _ray_sample(model)
+        nz = mesh.face_normals[idx][:, 2]
+        keep = np.abs(nz) > LAYER_FACE_NZ
+        # The bottom-edge chamfer or fillet (elephant's-foot fix) is a sloped downward face a fraction of a
+        # millimetre above the plate; straight up from it is the outer surface, not a floor. Flat faces on
+        # the plate are still floors and still measured.
+        vz_max = mesh.vertices[mesh.faces[idx]][:, :, 2].max(axis=1)
+        foot = (nz < 0) & (nz > -0.95) & (vz_max <= ELEPHANT_FOOT_MM)
+        keep &= ~foot
+        dirs = np.zeros((keep.sum(), 3))
+        dirs[:, 2] = -np.sign(nz[keep])
+        return _cast_thickness(model, idx[keep], dirs)
+    return cached(model, "thickness_vertical", f)
+
+
+def thickness(model: LoadedModel) -> np.ndarray:
+    """Per face: the smaller of the in-plane and the vertical thickness (nan where neither applies)."""
+    def f():
+        with np.errstate(invalid="ignore"):
+            return np.fmin(thickness_in_plane(model), thickness_vertical(model))
     return cached(model, "thickness", f)
 
 

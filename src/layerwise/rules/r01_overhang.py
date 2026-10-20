@@ -25,6 +25,7 @@ from layerwise.rules.base import Finding, PrinterProfile, Rule, RuleResult, Seve
 from layerwise.rules.geometry import ceilings, cylinders
 
 PLATE_TOLERANCE_MM = 0.05     # a face this close to Z = 0 counts as on the plate
+ELEPHANT_FOOT_MM = 0.5        # a chamfer or fillet this low on the bottom edge is the elephant's-foot fix, not an overhang
 MIN_REPORT_AREA_MM2 = 2.0     # ignore specks smaller than this in the findings list
 
 
@@ -55,12 +56,15 @@ class OverhangRule(Rule):
         # Build-plate faces: downward and all three vertices near Z = 0
         vz = mesh.vertices[:, 2][mesh.faces]
         on_plate = downward & (vz.max(axis=1) <= PLATE_TOLERANCE_MM)
+        # The bottom-edge chamfer (0.1 to 0.5 mm) sits inside the squashed first layers and prints as them
+        foot = downward & (vz.max(axis=1) <= ELEPHANT_FOOT_MM)
 
         safe_deg, limit_deg = thresholds(profile)
         cats = np.full(len(mesh.faces), int(Severity.NEUTRAL), dtype=np.int8)
         cats[downward] = int(Severity.OK)
         cats[downward & (angle > safe_deg)] = int(Severity.WARN)
         cats[downward & (angle > limit_deg)] = int(Severity.FAIL)
+        cats[foot] = int(Severity.OK)
         cats[on_plate] = int(Severity.NEUTRAL)
         # Flat undersides are bridges or cantilevers (rule 02) and round holes have their own rule (06):
         # leave both out here so each problem is reported once, with the right fix
