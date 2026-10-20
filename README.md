@@ -233,6 +233,15 @@ vertically for floors and roofs), from six samples per face with the median, and
 than 60° off facing back counts as no wall. What is left on the cone is real: a 0.3 mm ring at the apex and a thin
 lip under each hole that breaks out through the 43° slope, now reported as one finding per hole.
 
+0.1.3 (same day, Paul's call): the 4-5-5 check reads every face of a chunky solid as walls and floors and shows lips
+and corners nobody is going to thicken, so it has left the DfAM list. It sits in its own "Wall and layer thickness"
+group, unticked by default, and Run Simulation leaves it alone. With it off nothing coloured the upward faces of a
+solid, so "All checks" now paints a face green when no check had anything to say about it. Paul also asked for a
+slicer view (walls, top and bottom layers, infill pattern, a Preview G-code button beside Run Simulation); the
+research note recommends driving the installed OrcaSlicer's command line and drawing its G-code in the viewport
+(tested here: Orca 2.4.2 slices the holes test part in 2 s, the G-code carries `; FEATURE:` and `; CHANGE_LAYER`
+tags, a Python parse takes 0.46 s). Not built yet; Paul's decisions are pending.
+
 Not yet done:
 
 - The installer has not been run end to end on a clean PC (expect a SmartScreen warning; nothing is code-signed);

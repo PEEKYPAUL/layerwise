@@ -78,6 +78,8 @@ def combined_result(results: dict[str, RuleResult]) -> RuleResult | None:
         cats = c.copy() if cats is None else np.maximum(cats, c)
     if cats is None:
         return None
+    # A face no check had anything to say about is fine, not "n/a": the model reads green where it is clean
+    cats = np.where(cats < 0, int(Severity.OK), cats).astype(np.int8)
     findings = []
     for rid, r in sorted(results.items()):
         for f in r.findings:

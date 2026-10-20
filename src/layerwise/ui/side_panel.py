@@ -10,6 +10,8 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout
 from layerwise import brand
 from layerwise.rules import ALL_RULES, Finding, PrinterProfile, RuleResult, Severity
 
+OPTIONAL_RULES = ("10",)      # checks that sit outside the DfAM list and are off unless ticked
+
 LAYER_HEIGHTS = [0.05, 0.08, 0.1, 0.12, 0.15, 0.16, 0.2, 0.24, 0.28, 0.3]
 ROTATE_STEPS = [90.0, 45.0, 15.0, 5.0, 1.0]
 NOZZLES = [0.25, 0.4, 0.5, 0.6, 0.8, 1.0]
@@ -191,12 +193,18 @@ class SidePanel(QWidget):
         gb2 = QGroupBox("DfAM CHECKS")
         rl = QVBoxLayout(gb2)
         rl.setSpacing(2)
+        # The thickness check (10) lives outside the DfAM list: it reads every face of a part as walls and
+        # floors, which on a chunky solid shows lips and corners nobody is going to thicken. Opt in per session.
+        gb3 = QGroupBox("WALL AND LAYER THICKNESS")
+        tl = QVBoxLayout(gb3)
+        tl.setSpacing(2)
         for rule in ALL_RULES:
+            optional = rule.id in OPTIONAL_RULES
             row = QHBoxLayout()
             cb = QCheckBox(f"{rule.id}  {rule.title}")
             cb.setToolTip(rule.short if rule.implemented else rule.short + "\n\n(Coming soon)")
             cb.setEnabled(rule.implemented)
-            cb.setChecked(rule.implemented)
+            cb.setChecked(rule.implemented and not optional)
             cb.toggled.connect(lambda on, rid=rule.id: self._on_rule_toggled(rid, on))
             status = QLabel()
             status.setFixedSize(12, 12)
@@ -204,10 +212,16 @@ class SidePanel(QWidget):
             status.setToolTip("Not run yet" if rule.implemented else "Coming soon")
             row.addWidget(cb, 1)
             row.addWidget(status, 0, Qt.AlignmentFlag.AlignVCenter)
-            rl.addLayout(row)
+            (tl if optional else rl).addLayout(row)
             self._rule_boxes[rule.id] = cb
             self._rule_status[rule.id] = status
         lay.addWidget(gb2)
+        note = QLabel("Off by default and not part of Run Simulation: tick it to measure walls in lines and "
+                      "floors and roofs in layers against the 4 · 5 · 5 card.")
+        note.setWordWrap(True)
+        note.setObjectName("hint")
+        tl.addWidget(note)
+        lay.addWidget(gb3)
 
         # ---- show in viewport
         gb3 = QGroupBox("COLOUR THE MODEL BY")
@@ -386,8 +400,10 @@ class SidePanel(QWidget):
         self.ruleToggled.emit(rid, on)
 
     def enable_all_rules(self) -> None:
-        """Tick every implemented check without firing a re-run per tick."""
-        for cb in self._rule_boxes.values():
+        """Tick every implemented DfAM check without firing a re-run per tick (the opt-in ones stay as set)."""
+        for rid, cb in self._rule_boxes.items():
+            if rid in OPTIONAL_RULES:
+                continue
             if cb.isEnabled() and not cb.isChecked():
                 cb.blockSignals(True)
                 cb.setChecked(True)
