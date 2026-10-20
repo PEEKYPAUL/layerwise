@@ -198,8 +198,11 @@ The size is the stack: VTK alone is about 265 MB of DLLs, OpenCascade about 170 
 
 LayerWise does not slice. It drives the OrcaSlicer that is already installed on the PC through its command line
 and reads the G-code Orca writes. Orca is AGPL-3.0, so none of its code is in LayerWise: it runs as a separate
-program, on the user's own copy, and LayerWise stays proprietary. When Orca is missing, Preview G-code offers the
-download link and **Help > Locate OrcaSlicer...** for an unusual install path (remembered in Settings).
+program, on the user's own copy, and LayerWise stays proprietary. The product never names it (Paul, 20/10): every
+user-facing string says "the slicing engine", the status bar says "sliced in 2.7 s", and the reports say "Sliced in".
+When the engine is missing, Preview G-code offers the download link and **Help > Locate the slicing engine...** for
+an unusual install path (remembered in Settings). This README and the code keep the real name so the next developer
+knows what is being driven.
 
 What happens on the button (`src/layerwise/slicer/orca.py`):
 

@@ -100,7 +100,7 @@ class SidePanel(QWidget):
     autoOrientRequested = Signal()
     resetOrientationRequested = Signal()
     runRequested = Signal()
-    previewRequested = Signal()              # Preview G-code: slice with OrcaSlicer and draw the toolpaths
+    previewRequested = Signal()              # Preview G-code: slice the part and draw the toolpaths
     previewSettingsChanged = Signal()                  # Run Simulation: every check on, colour by all checks, run
     exportRequested = Signal()               # the Export report dialog
     wireframeToggled = Signal(bool)
@@ -245,18 +245,18 @@ class SidePanel(QWidget):
             sb.valueChanged.connect(lambda _v: self.previewSettingsChanged.emit())
             return sb
         self.sp_walls = spin(1, 10, 4)
-        self.sp_walls.setToolTip("Perimeter loops per layer (wall_loops in Orca)")
+        self.sp_walls.setToolTip("Perimeter loops per layer")
         self.sp_top = spin(0, 20, 5)
-        self.sp_top.setToolTip("Solid layers on top (top_shell_layers)")
+        self.sp_top.setToolTip("Solid layers on top")
         self.sp_bottom = spin(0, 20, 5)
-        self.sp_bottom.setToolTip("Solid layers underneath (bottom_shell_layers)")
+        self.sp_bottom.setToolTip("Solid layers underneath")
         self.cmb_infill = QComboBox()
         for label, key in INFILL_PATTERNS:
             self.cmb_infill.addItem(label, key)
-        self.cmb_infill.setToolTip("Sparse infill pattern (sparse_infill_pattern)")
+        self.cmb_infill.setToolTip("Sparse infill pattern")
         self.cmb_infill.currentIndexChanged.connect(lambda _i: self.previewSettingsChanged.emit())
         self.sp_density = spin(0, 100, 30, 5, " %")
-        self.sp_density.setToolTip("Sparse infill density (sparse_infill_density)")
+        self.sp_density.setToolTip("Sparse infill density")
         pf.addRow("Walls", self.sp_walls)
         pf.addRow("Top layers", self.sp_top)
         pf.addRow("Bottom layers", self.sp_bottom)
@@ -277,7 +277,7 @@ class SidePanel(QWidget):
             presets.addWidget(b)
         presets.addStretch(1)
         pf.addRow(presets)
-        hint = QLabel("Preview G-code slices the part with OrcaSlicer at these settings and draws the toolpaths.")
+        hint = QLabel("Preview G-code slices the part at these settings and draws the toolpaths, layer by layer.")
         hint.setWordWrap(True)
         hint.setObjectName("hint")
         pf.addRow(hint)
@@ -407,7 +407,7 @@ class SidePanel(QWidget):
         self.btn_run.clicked.connect(self.runRequested.emit)
         actions.addWidget(self.btn_run, 1)
         self.btn_preview = QPushButton("Preview G-code")
-        self.btn_preview.setToolTip("Slice the part with OrcaSlicer at the Print preview settings and draw the toolpaths (F7).")
+        self.btn_preview.setToolTip("Slice the part at the Print preview settings and draw the toolpaths (F7).")
         self.btn_preview.setMinimumHeight(36)
         self.btn_preview.clicked.connect(self.previewRequested.emit)
         actions.addWidget(self.btn_preview, 1)

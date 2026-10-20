@@ -394,7 +394,7 @@ def build_report(model: LoadedModel, profile: PrinterProfile, results: dict[str,
         parts.append(f"""
 <div class="card" style="margin-top:16px">
   <h2>Print preview</h2>
-  <div style="font-size:13px">Sliced by {_e(preview.generator)} in {preview.seconds:.1f} s at {_e(preview.settings)},
+  <div style="font-size:13px">Sliced in {preview.seconds:.1f} s at {_e(preview.settings)},
   {profile.layer_height_mm:g} mm layers, {profile.nozzle_mm:g} mm nozzle: {preview.layers} layers, {preview.moves:,} moves.</div>
   <div class="shots" style="grid-template-columns: 2fr 1fr; align-items:start">
     <figure><img src="data:image/png;base64,{_b64(preview.png)}" alt="G-code preview"><figcaption>Toolpaths by feature</figcaption></figure>
@@ -610,7 +610,7 @@ def build_pdf(path: str | Path, model: LoadedModel, profile: PrinterProfile, res
 <p style="font-size:4pt">&nbsp;</p>
 <table width="100%" cellpadding="6" cellspacing="0" style="border-top: 2px solid {navy}"><tr><td>
 <span {h2}>PRINT PREVIEW</span><br>
-<span style="font-size:8.5pt">Sliced by {_e(preview.generator)} in {preview.seconds:.1f} s at {_e(preview.settings)},
+<span style="font-size:8.5pt">Sliced in {preview.seconds:.1f} s at {_e(preview.settings)},
 {profile.layer_height_mm:g} mm layers, {profile.nozzle_mm:g} mm nozzle: {preview.layers} layers, {preview.moves:,} moves.</span>
 </td></tr></table>
 <table width="100%" cellpadding="4" cellspacing="0"><tr valign="top">

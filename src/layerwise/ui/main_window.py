@@ -22,7 +22,7 @@ from layerwise.ui.viewport import Viewport
 
 
 class _SliceWorker(QThread):
-    """Runs OrcaSlicer off the UI thread; the progress box stays live and Cancel just ignores the result."""
+    """Runs the slicing engine off the UI thread; the progress box stays live and Cancel just ignores the result."""
     done = Signal(object)
     failed = Signal(str)
 
@@ -183,7 +183,7 @@ class MainWindow(QMainWindow):
         o.addAction(a)
         a = QAction("Preview &G-code", self)
         a.setShortcut(QKeySequence("F7"))
-        a.setToolTip("Slice the part with OrcaSlicer at the Print preview settings and draw the toolpaths.")
+        a.setToolTip("Slice the part at the Print preview settings and draw the toolpaths.")
         a.triggered.connect(self.preview_gcode)
         o.addAction(a)
         a = QAction("&Back to the checks", self)
@@ -192,8 +192,8 @@ class MainWindow(QMainWindow):
         o.addAction(a)
 
         h = self.menuBar().addMenu("&Help")
-        a = QAction("Locate &OrcaSlicer...", self)
-        a.setToolTip("Tell LayerWise where orca-slicer.exe is when it is not in the usual place.")
+        a = QAction("Locate the &slicing engine...", self)
+        a.setToolTip("Tell LayerWise where the slicing engine is installed when it is not in the usual place.")
         a.triggered.connect(self.locate_orca)
         h.addAction(a)
         a = QAction("&Licence...", self)
@@ -492,25 +492,25 @@ class MainWindow(QMainWindow):
         return orca.find_orca(str(self.settings.value("orca_path", "")) or None)
 
     def locate_orca(self) -> Path | None:
-        """Help > Locate OrcaSlicer: pick orca-slicer.exe by hand and remember it."""
+        """Help > Locate the slicing engine: pick its program by hand and remember it."""
         start = str(self.orca_exe() or Path.home())
-        path, _ = QFileDialog.getOpenFileName(self, "Locate orca-slicer.exe", start, "OrcaSlicer (orca-slicer.exe);;Programs (*.exe)")
+        path, _ = QFileDialog.getOpenFileName(self, "Locate the slicing engine", start, "Slicing engine (*.exe)")
         if not path:
             return None
         self.settings.setValue("orca_path", path)
-        self.statusBar().showMessage(f"OrcaSlicer: {path}")
+        self.statusBar().showMessage(f"Slicing engine: {path}")
         return Path(path)
 
     def _ask_for_orca(self) -> Path | None:
         box = QMessageBox(self)
         box.setIcon(QMessageBox.Icon.Information)
         box.setWindowTitle(APP_NAME)
-        box.setText("OrcaSlicer was not found on this PC.")
-        box.setInformativeText("Preview G-code slices the part with the OrcaSlicer that is installed here and draws "
-                               "its toolpaths. Install it (free) and try again, or point LayerWise at orca-slicer.exe "
-                               "if it lives somewhere unusual.")
-        b_dl = box.addButton("Download OrcaSlicer", QMessageBox.ButtonRole.ActionRole)
-        b_loc = box.addButton("Locate orca-slicer.exe...", QMessageBox.ButtonRole.ActionRole)
+        box.setText("The slicing engine was not found on this PC.")
+        box.setInformativeText("Preview G-code slices the part with a slicing engine installed on this PC and draws "
+                               "its toolpaths. Install it (free) and try again, or point LayerWise at it if it "
+                               "lives somewhere unusual.")
+        b_dl = box.addButton("Download the slicing engine", QMessageBox.ButtonRole.ActionRole)
+        b_loc = box.addButton("Locate it...", QMessageBox.ButtonRole.ActionRole)
         box.addButton(QMessageBox.StandardButton.Cancel)
         box.exec()
         if box.clickedButton() is b_dl:
@@ -521,7 +521,7 @@ class MainWindow(QMainWindow):
         return None
 
     def preview_gcode(self) -> None:
-        """Preview G-code: slice the current mesh with OrcaSlicer off the UI thread, then draw the toolpaths."""
+        """Preview G-code: slice the current mesh with the engine off the UI thread, then draw the toolpaths."""
         if self.model is None:
             QMessageBox.information(self, APP_NAME, "Open a model first.")
             return
@@ -539,7 +539,7 @@ class MainWindow(QMainWindow):
         if cached is not None:
             self._show_preview(cached)
             return
-        dlg = QProgressDialog("Slicing with OrcaSlicer...", "Cancel", 0, 0, self)
+        dlg = QProgressDialog("Slicing the part...", "Cancel", 0, 0, self)
         dlg.setWindowTitle(APP_NAME)
         dlg.setWindowModality(Qt.WindowModality.WindowModal)
         dlg.setMinimumDuration(0)
@@ -574,8 +574,8 @@ class MainWindow(QMainWindow):
             if cancelled:
                 self.statusBar().showMessage("Preview cancelled.")
                 return
-            self.statusBar().showMessage("OrcaSlicer could not slice the part.")
-            QMessageBox.warning(self, APP_NAME, "OrcaSlicer could not slice the part.\n\n" + message)
+            self.statusBar().showMessage("The part could not be sliced.")
+            QMessageBox.warning(self, APP_NAME, "The part could not be sliced.\n\n" + message)
 
         worker.done.connect(on_done)
         worker.failed.connect(on_failed)
@@ -586,7 +586,7 @@ class MainWindow(QMainWindow):
         self.viewport.show_toolpaths(result.toolpaths)
         tp = result.toolpaths
         self.statusBar().showMessage(
-            f"{self.model.name}   |   sliced by {result.orca_version or 'OrcaSlicer'} in {result.seconds:.1f} s   |   "
+            f"{self.model.name}   |   sliced in {result.seconds:.1f} s   |   "
             f"{tp.n_layers} layers, {len(tp):,} moves   |   {result.settings.label()}   |   "
             f"{result.profile.layer_label} layers, {result.profile.nozzle_mm:g} mm nozzle")
 
@@ -757,7 +757,7 @@ class MainWindow(QMainWindow):
             plotter.render()
         tp = res.toolpaths
         lengths = tp.length_by_feature()
-        return report.PreviewInfo(png=png, settings=res.settings.label(), generator=res.orca_version or "OrcaSlicer",
+        return report.PreviewInfo(png=png, settings=res.settings.label(), generator="",
                                   seconds=res.seconds, layers=tp.n_layers, moves=len(tp), lengths=lengths,
                                   colours={f: gcode.colour_of(f) for f in lengths})
 

@@ -218,19 +218,19 @@ def slice_mesh(exe: Path, mesh, profile: PrinterProfile, settings: PreviewSettin
     try:
         r = subprocess.run(cmd, cwd=str(folder), capture_output=True, text=True, timeout=timeout_s, **kwargs)
     except subprocess.TimeoutExpired as exc:
-        raise OrcaError(f"OrcaSlicer took longer than {timeout_s:.0f} s and was stopped.") from exc
+        raise OrcaError(f"The slicing engine took longer than {timeout_s:.0f} s and was stopped.") from exc
     except OSError as exc:
-        raise OrcaError(f"Could not start OrcaSlicer:\n{exc}") from exc
+        raise OrcaError(f"Could not start the slicing engine:\n{exc}") from exc
     seconds = time.perf_counter() - t0
     if log is not None:
         log(f"orca exit {r.returncode} in {seconds:.1f}s")
     if not out.exists():
         tail = _log_tail(folder, r)
-        raise OrcaError("OrcaSlicer did not produce a slice.\n\n" + tail)
+        raise OrcaError("The slicing engine did not produce a slice.\n\nIt said:\n" + tail)
     with zipfile.ZipFile(out) as z:
         names = [n for n in z.namelist() if n.startswith("Metadata/plate_") and n.endswith(".gcode")]
         if not names:
-            raise OrcaError("OrcaSlicer's output has no G-code in it.")
+            raise OrcaError("The slicing engine's output has no G-code in it.")
         text = z.read(sorted(names)[0]).decode("utf-8", "replace")
     gpath = folder / "plate_1.gcode"
     gpath.write_text(text, encoding="utf-8")
