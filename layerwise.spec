@@ -21,7 +21,7 @@ import os
 from pathlib import Path
 import sysconfig
 
-from PyInstaller.utils.hooks import collect_submodules
+from PyInstaller.utils.hooks import collect_submodules, copy_metadata
 
 ROOT = Path(SPECPATH).resolve()
 SITE = Path(sysconfig.get_paths()["purelib"])
@@ -43,6 +43,10 @@ datas = [
     (str(ROOT / "assets" / "branding" / "layerwise-icon-256.png"), str(Path("assets") / "branding")),
     (str(ROOT / "assets" / "ui"), str(Path("assets") / "ui")),
 ]
+# embreex reads its own version from package metadata at import time. Without the dist-info the import
+# raises, trimesh quietly falls back to its pure-Python ray caster, and the thickness check (rule 10)
+# takes minutes on a real part (found 20/10/2026 on a 35k-triangle STL: "stuck at operation 10").
+datas += copy_metadata("embreex")
 
 # ---- hidden imports ------------------------------------------------------------------------------
 hiddenimports = (

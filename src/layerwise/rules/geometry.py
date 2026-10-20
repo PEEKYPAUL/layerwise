@@ -18,6 +18,18 @@ from layerwise.rules.base import connected_regions, region_centroid
 PLATE_TOL = 0.05
 CEILING_MIN_DEG = 80.0      # overhang angle (from vertical) at which a face counts as a flat ceiling
 MAX_RAYS = 40000            # cap for the ray-cast analyses; bigger meshes are sampled
+MAX_RAYS_SLOW = 2500        # the cap without embree: trimesh's pure-Python caster takes minutes past this
+
+
+def has_embree() -> bool:
+    """Whether trimesh found the embree ray engine (a frozen build missing it must still finish)."""
+    import trimesh.ray
+    return bool(trimesh.ray.has_embree)
+
+
+def ray_cap() -> int:
+    """How many rays the analyses may cast: the full cap with embree, a small sample without it."""
+    return MAX_RAYS if has_embree() else MAX_RAYS_SLOW
 
 
 def cached(model: LoadedModel, key: str, fn):
@@ -283,11 +295,12 @@ def _ray_sample(model: LoadedModel) -> np.ndarray:
     """Indices of the faces we cast rays from: all of them, or an area-weighted sample for big meshes."""
     def f():
         n = len(model.mesh.faces)
-        if n <= MAX_RAYS:
+        cap = ray_cap()
+        if n <= cap:
             return np.arange(n)
         rng = np.random.default_rng(42)
         p = model.mesh.area_faces / model.mesh.area_faces.sum()
-        return np.unique(rng.choice(n, size=MAX_RAYS, replace=False, p=p))
+        return np.unique(rng.choice(n, size=cap, replace=False, p=p))
     return cached(model, "ray_sample", f)
 
 

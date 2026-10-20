@@ -62,11 +62,14 @@ class SettingsRule(Rule):
         cats[wall_fail | slab_fail] = int(Severity.FAIL)
 
         findings: list[Finding] = []
+        specks: list[Finding] = []       # regions too small to list on their own, gathered per kind
         for sev, mask, is_wall in ((Severity.FAIL, wall_fail, True), (Severity.FAIL, slab_fail, False),
                                    (Severity.WARN, wall_warn, True), (Severity.WARN, slab_warn, False)):
+            small: list[np.ndarray] = []
             for tris in connected_regions(model, mask):
                 area = float(mesh.area_faces[tris].sum())
                 if area < MIN_REGION_MM2:
+                    small.append(tris)
                     continue
                 tmin = float(np.nanmin(t[tris]))
                 tmean = float(np.nanmean(t[tris]))
@@ -89,7 +92,19 @@ class SettingsRule(Rule):
                         detail = f"{area:.0f} mm² under five layers at {lh:g} mm: prints, but the 4-5-5 card wants five solid layers top and bottom."
                 findings.append(Finding(sev, title, detail, centroid=region_centroid(model, tris), triangles=tris,
                                         area_mm2=area, extra={"t_min": tmin, "t_mean": tmean}))
-        findings = _merge_two_sided(findings)
+            if small:
+                # The faces are coloured, so the list has to own them too or the check fails with nothing to click
+                tris = np.concatenate(small)
+                area = float(mesh.area_faces[tris].sum())
+                kind = "wall" if is_wall else "floor/roof"
+                want = f"{2 * lw:.1f} mm" if is_wall else f"{3 * lh:.1f} mm"
+                detail = (f"{len(small)} small {kind} spot(s), {area:.1f} mm² in all, each under {MIN_REGION_MM2:g} mm²: "
+                          f"thin edges, tips or facets rather than a wall. Usually harmless; the thin faces are coloured. "
+                          f"Thicken them past {want} if they matter.")
+                specks.append(Finding(sev, f"Small thin {kind} spots ({len(small)})", detail,
+                                      centroid=region_centroid(model, tris), triangles=tris, area_mm2=area,
+                                      extra={"t_min": float(np.nanmin(t[tris])), "t_mean": float(np.nanmean(t[tris]))}))
+        findings = _merge_two_sided(findings) + specks
         findings.sort(key=lambda f: (-int(f.severity), -f.area_mm2))
 
         # Settings card

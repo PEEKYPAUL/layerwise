@@ -11,6 +11,7 @@ from pathlib import Path
 
 import numpy as np
 import trimesh
+import trimesh.ray
 
 SUPPORTED_EXTENSIONS = (".stl", ".obj", ".3mf", ".step", ".stp")
 FILE_FILTER = (
@@ -99,6 +100,8 @@ def _finish(mesh: trimesh.Trimesh, notes: list[str]) -> trimesh.Trimesh:
         trimesh.repair.fix_normals(mesh)
     if not mesh.is_watertight:
         notes.append("Mesh is not watertight; results near open edges are approximate.")
+    if not trimesh.ray.has_embree:
+        notes.append("Fast ray engine (embree) not loaded: thickness and support checks use a sample of the faces.")
     # Rest the model on the plate: translate so min Z = 0 (X/Y left alone so STEP origins are kept)
     zmin = mesh.bounds[0][2]
     if abs(zmin) > 1e-9:

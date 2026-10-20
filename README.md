@@ -162,8 +162,9 @@ When ISCC.exe is missing it says where it looked (`%ProgramFiles(x86)%\Inno Setu
 - `layerwise.spec`: one-folder, windowed (no console), `assets\layerwise.ico` as the exe icon, `assets\` bundled.
   OCP, VTK and embree keep their DLLs in delvewheel `*.libs` folders that PyInstaller does not see, so the spec
   copies those folders in under their own names and the packages' import-time `add_dll_directory` calls find them.
-  OCP's ~320 re-export subpackages are collected whole. Unused Qt modules (WebEngine, Pdf, Qml, Quick, 3D,
-  Charts, Multimedia, designer tooling) are excluded.
+  OCP's ~320 re-export subpackages are collected whole. `embreex` also needs its dist-info (`copy_metadata`): its
+  import reads its own version, and without it trimesh silently loses embree (see Status). Unused Qt modules
+  (WebEngine, Pdf, Qml, Quick, 3D, Charts, Multimedia, designer tooling) are excluded.
 - `installer\layerwise.iss`: installs to `Program Files\LayerWise` (or per-user when the installer is run
   without admin rights), Start Menu shortcut, optional desktop icon, optional "Open with" entries for STEP, STL,
   OBJ and 3MF (never the default handler), uninstaller.
@@ -175,7 +176,7 @@ Measured on the build box on 16/10/2026 (Python 3.12.10, PyInstaller 6.22.3, Inn
 | | |
 |---|---|
 | `dist\LayerWise` on disk | 790 MB (1,093 files) |
-| `LayerWise-Setup-0.1.0.exe` (lzma2/ultra64, solid) | 152 MB |
+| `LayerWise-Setup-<version>.exe` (lzma2/ultra64, solid) | 152 MB |
 | PyInstaller build | about 8 minutes |
 | Inno Setup compile | about 3 minutes |
 | First launch of a fresh build, `dfam_test_holes.step` loaded and all ten checks run | about 8 s to the window |
@@ -209,13 +210,22 @@ docs/screenshots/
 
 ## Status and next steps
 
-As of 19/10/2026 (master 16f9d99 plus this note): all ten checks, the orientation tools, reports, themes, view cube,
-hover tips, licensing and the Licence Maker are built and verified headless on the generated test parts, and the
-installer runs from its folder on the build PC. Not yet done:
+As of 20/10/2026 (0.1.1): all ten checks, the orientation tools, reports, themes, view cube, hover tips, licensing
+and the Licence Maker are built and verified headless on the generated test parts, and the installer runs from its
+folder on the build PC.
+
+First real part (20/10/2026, a 35k-triangle STL): the installed 0.1.0 sat at "operation 10" for ever. The frozen
+build was missing the `embreex` package metadata that its import reads, so trimesh fell back without a word to its
+pure-Python ray caster, and the thickness ray cast (rule 10, the first check to cast a ray from every face) ran for
+minutes instead of 0.1 s. 0.1.1 ships the metadata (`copy_metadata("embreex")` in the spec), caps the ray sample at
+2,500 faces whenever embree is missing so the app always finishes, and says so in the model notes. Rule 10 also lists
+the thin spots under 6 mm² as one finding per kind instead of failing the check with nothing to click.
+
+Not yet done:
 
 - The installer has not been run end to end on a clean PC (expect a SmartScreen warning; nothing is code-signed).
-- No real customer STEP or STL file has been through it yet; large meshes are untested (the ray-cast checks sample at
-  40k faces).
+- One real STL has been through it (above); no real STEP yet, and meshes past 40k faces are untested (the ray-cast
+  checks sample at 40k faces).
 - OBJ and 3MF loading is untested with real files. Rule 09 has no load-direction input.
 - Paul's own PC holds a dev licence; customer keys come from the Licence Maker (see Licensing).
 
