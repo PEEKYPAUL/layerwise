@@ -254,9 +254,9 @@ docs/screenshots/
 
 ## Status and next steps
 
-As of 20/10/2026 (0.1.1): all ten checks, the orientation tools, reports, themes, view cube, hover tips, licensing
-and the Licence Maker are built and verified headless on the generated test parts, and the installer runs from its
-folder on the build PC.
+As of 20/10/2026 (0.2.0, four releases in one day, read down for each): all ten checks, the orientation tools,
+reports, themes, view cube, hover tips, licensing, the Licence Maker and the G-code preview are built and verified
+on the generated test parts and two real ones, and the installer runs from its folder on the build PC.
 
 First real part (20/10/2026, a 35k-triangle STL): the installed 0.1.0 sat at "operation 10" for ever. The frozen
 build was missing the `embreex` package metadata that its import reads, so trimesh fell back without a word to its
