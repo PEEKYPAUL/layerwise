@@ -46,6 +46,11 @@ what to change. Windows desktop app in the CDG 3D TECH colours.
   the part: a square 40 mm wider than the part's footprint, so every model lands on a plate with room around it.
 - **Hover the model** and a small box by the cursor names every check that struggles or fails on that face, with
   the finding it belongs to (nothing shows on clean faces).
+- **Preview G-code** (beside Run Simulation, F7) slices the part with the OrcaSlicer installed on the PC at the
+  **Print preview** settings (walls, top and bottom layers, infill pattern and density, with the two 4-5-5 card
+  presets as one-click chips) and draws the toolpaths over a ghost of the model in Orca's colours. A layer slider
+  on the right edge plays the print from the bed up, the legend bottom-left lists each feature with its length and
+  hides it on a tick, **Back to checks** (or Esc) returns to the DfAM colouring. See "Print preview" below.
 - **Run Simulation** (bottom of the left pane, F6) switches every check on, runs them behind the progress box and
   colours the model by the worst result per face. The **export button** beside it (File > Export report, Ctrl+E)
   asks for PDF or HTML and where to save, and opens the report when done. **Wireframe** (under Orientation, W) draws the triangle edges
@@ -189,6 +194,40 @@ seconds more while Windows reads the VTK and OpenCascade DLLs from disk for the 
 
 The size is the stack: VTK alone is about 265 MB of DLLs, OpenCascade about 170 MB, Qt about 100 MB.
 
+## Print preview (OrcaSlicer)
+
+LayerWise does not slice. It drives the OrcaSlicer that is already installed on the PC through its command line
+and reads the G-code Orca writes. Orca is AGPL-3.0, so none of its code is in LayerWise: it runs as a separate
+program, on the user's own copy, and LayerWise stays proprietary. When Orca is missing, Preview G-code offers the
+download link and **Help > Locate OrcaSlicer...** for an unusual install path (remembered in Settings).
+
+What happens on the button (`src/layerwise/slicer/orca.py`):
+
+1. The current mesh (STL, OBJ, 3MF or the STEP's triangulation, in its current orientation) goes out as an STL to
+   `%LOCALAPPDATA%\LayerWise\orca\<key>\`, the key being a hash of the triangles, the profile and the settings.
+2. Three preset files are written there. The machine preset inherits Orca's own generic `MyKlipper <nozzle> nozzle`
+   printer (vendor Custom, shipped with every Orca) and overrides the nozzle and a `G92 E0` layer change; a
+   home-made printer has no "system name" and fails Orca's compatibility check. The process preset carries the
+   profile's layer height and line width plus the Print preview settings; the filament is a plain PLA.
+3. `orca-slicer.exe --load-settings machine;process --load-filaments filament --slice 0 --export-3mf out.3mf
+   model.stl` runs hidden, in that folder (its working folder must be writable or it exits in silence), off the
+   UI thread behind a progress box. 2 to 10 s on the parts tried so far.
+4. `Metadata/plate_1.gcode` is read out of the 3mf and parsed (`slicer/gcode.py`): Orca tags every block of moves
+   with `; FEATURE: Outer wall` (Bambu flavour) or `;TYPE:Outer wall` (Klipper, Marlin, RRF) and every layer with
+   `; CHANGE_LAYER` / `;LAYER_CHANGE` plus the Z. Every extrusion move becomes a segment with its feature and layer;
+   378,000 segments parse in under a second.
+5. Orca centres the part on its bed, so the toolpaths are shifted back onto the model by the outer-wall extents,
+   then drawn as one line actor coloured per feature (`ui/viewport.py`), the model ghosted at 12% under them. The
+   slider and legend are small Qt panels floating over the viewport (`ui/preview_overlay.py`). The last six
+   slices are cached in memory, so flipping between settings is instant.
+
+The reports include the preview when one is showing: an isometric capture, the settings line and the extrusion
+length per feature.
+
+Colours follow Orca's defaults (outer wall orange, inner wall yellow, sparse infill dark red, internal solid infill
+purple, top surface red, bridges blue, overhang walls bright blue). They are read from Orca's viewer source and
+shift a little between Orca releases.
+
 ## Layout
 
 ```
@@ -199,8 +238,10 @@ src/layerwise/
   model/            loader.py (all formats -> LoadedModel, transform()), step_loader.py (OpenCascade)
   rules/            base.py (Rule, RuleResult, Finding, PrinterProfile), geometry.py (ceilings, cylinders, rays, hull),
                     r01_overhang.py ... r10_settings.py
+  slicer/           orca.py (find and drive orca-slicer.exe, presets, cache key), gcode.py (G-code -> segments per feature)
   ui/               main_window.py, side_panel.py, viewport.py, gizmos.py (rotate rings, lay on face),
-                    transform_panel.py (the floating rotate panel), viewcube.py (Fusion-style view cube)
+                    transform_panel.py (the floating rotate panel), viewcube.py (Fusion-style view cube),
+                    preview_overlay.py (the layer slider and legend of the G-code preview)
 assets/             layerwise.ico + branding/ (SVG + PNG logo and icon) + ui/ (arrow icons)
 installer/          layerwise.iss (Inno Setup); layerwise.spec + build.cmd at the root
 tools/              make_branding.py
@@ -241,6 +282,12 @@ slicer view (walls, top and bottom layers, infill pattern, a Preview G-code butt
 research note recommends driving the installed OrcaSlicer's command line and drawing its G-code in the viewport
 (tested here: Orca 2.4.2 slices the holes test part in 2 s, the G-code carries `; FEATURE:` and `; CHANGE_LAYER`
 tags, a Python parse takes 0.46 s). Not built yet; Paul's decisions are pending.
+
+0.2.0 (20/10/2026 afternoon, Paul: "go with your picks, build it"): the Print preview group and the Preview G-code
+button, driven by the installed OrcaSlicer as described above. Built and tried on the build PC against the holes
+test part (3 s to toolpaths, 378k moves), the Chemical Filter cone (2.6 s, 67k moves) and both report formats, in
+both themes. Not yet tried: a PC without OrcaSlicer (the download / locate dialog is written but only exercised by
+hand once), Orca versions other than 2.4.2, and a part big enough to take Orca past a few seconds.
 
 Not yet done:
 

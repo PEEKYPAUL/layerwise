@@ -32,6 +32,19 @@ SEVERITY_LABEL = {Severity.OK: "OK", Severity.WARN: "Struggles", Severity.FAIL: 
 
 
 @dataclass
+class PreviewInfo:
+    """The G-code preview for the report: one capture plus what Orca was asked for and what it produced."""
+    png: bytes
+    settings: str                      # "4 walls · 5 top · 5 bottom · gyroid 30%"
+    generator: str                     # "OrcaSlicer 2.4.2"
+    seconds: float
+    layers: int
+    moves: int
+    lengths: dict[str, float]          # feature -> mm
+    colours: dict[str, str]            # feature -> hex
+
+
+@dataclass
 class Screenshot:
     caption: str
     png: bytes
@@ -242,7 +255,10 @@ def _css() -> str:
       .page {{ max-width: none; padding: 0; }}
       section.rule, .card, .shots figure {{ break-inside: avoid; }}
     }}
-    """
+    
+table.lengths {{ border-collapse: collapse; font-size: 13px; width: 100%; }}
+table.lengths td {{ padding: 3px 4px; border-bottom: 1px solid #E9EEF6; }}
+"""
 
 
 def _verdict(results: dict[str, RuleResult]) -> tuple[str, str]:
@@ -256,7 +272,7 @@ def _verdict(results: dict[str, RuleResult]) -> tuple[str, str]:
 
 def build_report(model: LoadedModel, profile: PrinterProfile, results: dict[str, RuleResult],
                  rules: list[Rule], screenshots: list[Screenshot] | None = None,
-                 coloured_by: str = "") -> str:
+                 coloured_by: str = "", preview: PreviewInfo | None = None) -> str:
     """Return the complete HTML document as a string."""
     screenshots = screenshots or []
     rule_by_id = {r.id: r for r in rules}
@@ -370,6 +386,23 @@ def build_report(model: LoadedModel, profile: PrinterProfile, results: dict[str,
   <ul class="findings">{items}</ul>
 </section>""")
 
+    # ---- print preview (OrcaSlicer toolpaths)
+    if preview is not None:
+        rows = "".join(f'<tr><td><span class="dot" style="background:{preview.colours.get(f, "#B2B2B2")}"></span>{_e(f)}</td>'
+                       f'<td style="text-align:right">{_fmt_len(mm)}</td></tr>'
+                       for f, mm in sorted(preview.lengths.items(), key=lambda kv: -kv[1]) if mm > 0)
+        parts.append(f"""
+<div class="card" style="margin-top:16px">
+  <h2>Print preview</h2>
+  <div style="font-size:13px">Sliced by {_e(preview.generator)} in {preview.seconds:.1f} s at {_e(preview.settings)},
+  {profile.layer_height_mm:g} mm layers, {profile.nozzle_mm:g} mm nozzle: {preview.layers} layers, {preview.moves:,} moves.</div>
+  <div class="shots" style="grid-template-columns: 2fr 1fr; align-items:start">
+    <figure><img src="data:image/png;base64,{_b64(preview.png)}" alt="G-code preview"><figcaption>Toolpaths by feature</figcaption></figure>
+    <table class="lengths">{rows}</table>
+  </div>
+</div>
+""")
+
     parts.append(f"""
 <footer>{_e(APP_NAME)} {_e(__version__)} &nbsp;|&nbsp; CDG 3D TECH &nbsp;|&nbsp; designed by Paul Sharman &nbsp;|&nbsp;
 Generated {now.strftime('%d/%m/%Y %H:%M')}</footer>
@@ -378,6 +411,10 @@ Generated {now.strftime('%d/%m/%Y %H:%M')}</footer>
 </html>
 """)
     return "".join(parts)
+
+
+def _fmt_len(mm: float) -> str:
+    return f"{mm / 1000:.1f} m" if mm >= 1000 else f"{mm:.0f} mm"
 
 
 def write_report(path: str | Path, document: str) -> Path:
@@ -409,7 +446,7 @@ def _img_tag(name: str, png: bytes, width: int) -> str:
 
 def build_pdf(path: str | Path, model: LoadedModel, profile: PrinterProfile, results: dict[str, RuleResult],
               rules: list[Rule], views: list[Screenshot], rule_views: dict[str, list[Screenshot]],
-              coloured_by: str = "") -> Path:
+              coloured_by: str = "", preview: PreviewInfo | None = None) -> Path:
     from PySide6.QtCore import QMarginsF, QSizeF, QUrl
     from PySide6.QtGui import QFont, QImage, QPageLayout, QPageSize, QPdfWriter, QTextDocument
 
@@ -565,6 +602,22 @@ def build_pdf(path: str | Path, model: LoadedModel, profile: PrinterProfile, res
 </tr>
 </table>""")
 
+    if preview is not None:
+        rows = "".join(f'<tr><td><span style="color:{preview.colours.get(f, "#B2B2B2")}">&#9632;</span> {_e(f)}</td>'
+                       f'<td align="right">{_fmt_len(mm)}</td></tr>'
+                       for f, mm in sorted(preview.lengths.items(), key=lambda kv: -kv[1]) if mm > 0)
+        parts.append(f"""
+<p style="font-size:4pt">&nbsp;</p>
+<table width="100%" cellpadding="6" cellspacing="0" style="border-top: 2px solid {navy}"><tr><td>
+<span {h2}>PRINT PREVIEW</span><br>
+<span style="font-size:8.5pt">Sliced by {_e(preview.generator)} in {preview.seconds:.1f} s at {_e(preview.settings)},
+{profile.layer_height_mm:g} mm layers, {profile.nozzle_mm:g} mm nozzle: {preview.layers} layers, {preview.moves:,} moves.</span>
+</td></tr></table>
+<table width="100%" cellpadding="4" cellspacing="0"><tr valign="top">
+  <td width="62%">{img("preview", preview.png, int(W * 0.60))}</td>
+  <td width="38%"><table cellpadding="3" cellspacing="0" style="font-size:8.5pt">{rows}</table></td>
+</tr></table>
+""")
     parts.append(f'<p style="font-size:7.5pt; color:{light}" align="center">{_e(APP_NAME)} {_e(__version__)} &nbsp;|&nbsp; CDG 3D TECH '
                  f'&nbsp;|&nbsp; designed by Paul Sharman &nbsp;|&nbsp; generated {now.strftime("%d/%m/%Y %H:%M")}</p>')
 

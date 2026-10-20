@@ -250,6 +250,8 @@ QProgressBar {{
 QProgressBar::chunk {{ background: {BLUE}; border-radius: 3px; }}
 QFrame#TransformPanel {{ background: {p['PAPER']}; border: 1px solid {p['TRACK']}; border-radius: 6px; }}
 QFrame#TransformPanel QLabel {{ background: transparent; }}
+QFrame#PreviewPanel {{ background: {p['PAPER']}; border: 1px solid {p['TRACK']}; border-radius: 6px; }}
+QFrame#PreviewPanel QLabel, QFrame#PreviewPanel QCheckBox {{ background: transparent; }}
 QFrame#TransformPanel QToolButton {{ border: none; color: {BLUE}; font-size: 14pt; background: transparent; }}
 QFrame#TransformPanel QToolButton:hover {{ color: {p['HEADING']}; }}
 """

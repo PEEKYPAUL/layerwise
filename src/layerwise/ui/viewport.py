@@ -15,7 +15,9 @@ from layerwise.model import LoadedModel
 from layerwise.rules import PrinterProfile, RuleResult, Severity
 from layerwise.ui.gizmos import LayOnFaceGizmo, RotateGizmo
 from layerwise.ui.transform_panel import TransformPanel
+from layerwise.ui.preview_overlay import LayerSlider, Legend
 from layerwise.ui.viewcube import ViewCube
+from layerwise.slicer import gcode
 
 SEVERITY_RGB = {
     int(Severity.NEUTRAL): brand.hex_to_rgb01(brand.NEUTRAL),
@@ -89,6 +91,17 @@ class Viewport(QWidget):
         self.transform_panel.move(12, 12)
         self.transform_panel.hide()
         self.transform_panel.raise_()
+        # G-code preview: toolpaths from OrcaSlicer, a layer slider on the right, a legend bottom-left
+        self._tp: gcode.Toolpaths | None = None
+        self._tp_actor = None
+        self._tp_hidden: set[str] = set()
+        self._tp_layer = 0
+        self.layer_slider = LayerSlider(self)
+        self.layer_slider.hide()
+        self.layer_slider.layerChanged.connect(self._on_layer)
+        self.legend = Legend(self)
+        self.legend.hide()
+        self.legend.featureToggled.connect(self._on_feature_toggled)
 
     # ---- model ------------------------------------------------------------------------
     def set_model(self, model: LoadedModel | None, profile: PrinterProfile) -> None:
@@ -96,6 +109,7 @@ class Viewport(QWidget):
         self.set_mode(None)
         self._model = model
         self.clear_highlight()
+        self.clear_toolpaths()
         if self._model_actor is not None:
             self.plotter.remove_actor(self._model_actor, render=False)
             self._model_actor = None
@@ -276,6 +290,9 @@ class Viewport(QWidget):
             prop.SetLineWidth(1.2)
         else:
             prop.SetRepresentationToSurface()
+        if self._tp is not None:           # a recolour re-adds the actor: keep it ghosted under the toolpaths
+            prop.SetOpacity(0.12)
+            self._model_actor.SetPickable(False)
 
     # ---- build plate --------------------------------------------------------------------
     def set_plate(self, profile: PrinterProfile, model: LoadedModel | None = None) -> None:
@@ -414,7 +431,11 @@ class Viewport(QWidget):
         self.set_plate(self._profile, self._model)
         self.colour_by(current_result)
         self.transform_panel.setStyleSheet(brand.STYLESHEET)
+        self.layer_slider.setStyleSheet(brand.STYLESHEET)
+        self.legend.setStyleSheet(brand.STYLESHEET)
         self.viewcube.apply_theme()
+        if self._tp is not None:
+            self._ghost(True)
         self.plotter.render()
 
     def gizmos_visible(self, on: bool) -> None:
@@ -425,3 +446,114 @@ class Viewport(QWidget):
         self.viewcube.set_visible(on)
         if not on:
             self._hide_tip()
+
+    # ---- G-code preview ----------------------------------------------------------------------
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._place_overlays()
+
+    def _place_overlays(self) -> None:
+        w, h = self.width(), self.height()
+        top = 180 if w > 700 else 12       # clear the view cube top right
+        self.layer_slider.setGeometry(w - self.layer_slider.width() - 12, top, self.layer_slider.width(), max(120, h - top - 12))
+        self.legend.adjustSize()
+        self.legend.move(12, max(12, h - self.legend.height() - 12))
+
+    def show_toolpaths(self, tp: gcode.Toolpaths) -> None:
+        """Draw Orca's toolpaths over the model (ghosted), with the slider and legend."""
+        self.clear_highlight()
+        self._hide_tip()
+        self._tp = tp
+        self._tp_hidden = set()
+        self._tp_layer = tp.n_layers
+        lengths = tp.length_by_feature()
+        order = [f for f in gcode.FEATURE_ORDER if f in tp.features] + [f for f in tp.features if f not in gcode.FEATURE_ORDER]
+        self.legend.set_features([(f, gcode.colour_of(f), lengths.get(f, 0.0)) for f in order if lengths.get(f, 0.0) > 0])
+        self.layer_slider.set_layers(tp.layer_z)
+        self._ghost(True)
+        self._rebuild_toolpaths()
+        for wdg in (self.layer_slider, self.legend):
+            wdg.setStyleSheet(brand.STYLESHEET)
+            wdg.show()
+            wdg.raise_()
+        self._place_overlays()
+        self.plotter.render()
+
+    def clear_toolpaths(self) -> None:
+        if self._tp is None and self._tp_actor is None:
+            return
+        self._tp = None
+        if self._tp_actor is not None:
+            self.plotter.remove_actor(self._tp_actor, render=False)
+            self._tp_actor = None
+        self.layer_slider.hide()
+        self.legend.hide()
+        self._ghost(False)
+        self.plotter.render()
+
+    @property
+    def previewing(self) -> bool:
+        return self._tp is not None
+
+    def toolpaths_visible(self, on: bool) -> None:
+        """Hide the toolpaths (report captures of the checks) without leaving the preview."""
+        if self._tp_actor is not None:
+            self._tp_actor.SetVisibility(on)
+        if self._model_actor is not None and self._tp is not None:
+            self._model_actor.GetProperty().SetOpacity(0.12 if on else 1.0)
+
+    def _ghost(self, on: bool) -> None:
+        """A faint model under the toolpaths, or the normal solid one."""
+        if self._model_actor is None:
+            return
+        prop = self._model_actor.GetProperty()
+        if on:
+            prop.SetOpacity(0.12)
+            self._model_actor.SetPickable(False)
+        else:
+            prop.SetOpacity(1.0)
+            self._model_actor.SetPickable(True)
+
+    def _on_layer(self, n: int) -> None:
+        self._tp_layer = n
+        if self._tp is not None:
+            self._rebuild_toolpaths()
+            self.plotter.render()
+
+    def _on_feature_toggled(self, name: str, on: bool) -> None:
+        if on:
+            self._tp_hidden.discard(name)
+        else:
+            self._tp_hidden.add(name)
+        if self._tp is not None:
+            self._rebuild_toolpaths()
+            self.plotter.render()
+
+    def _rebuild_toolpaths(self) -> None:
+        """One line-segment actor for everything up to the chosen layer, coloured per feature."""
+        tp = self._tp
+        if tp is None:
+            return
+        keep = tp.layer < self._tp_layer
+        if self._tp_hidden:
+            hidden = np.array([f in self._tp_hidden for f in tp.features], dtype=bool)
+            keep &= ~hidden[tp.feature]
+        if self._tp_actor is not None:
+            self.plotter.remove_actor(self._tp_actor, render=False)
+            self._tp_actor = None
+        n = int(keep.sum())
+        if n == 0:
+            return
+        pts = np.empty((2 * n, 3), dtype=np.float64)
+        pts[0::2] = tp.start[keep]
+        pts[1::2] = tp.end[keep]
+        lines = np.empty((n, 3), dtype=np.int64)
+        lines[:, 0] = 2
+        lines[:, 1] = np.arange(0, 2 * n, 2)
+        lines[:, 2] = lines[:, 1] + 1
+        poly = pv.PolyData(pts, lines=lines.ravel())
+        palette = np.array([brand.hex_to_rgb01(gcode.colour_of(f)) for f in tp.features], dtype=np.float32)
+        poly.cell_data["rgb"] = palette[tp.feature[keep]]
+        self._tp_actor = self.plotter.add_mesh(poly, scalars="rgb", rgb=True, line_width=3, lighting=False,
+                                               render_lines_as_tubes=True, name="toolpaths")
+        self._tp_actor.SetPickable(False)

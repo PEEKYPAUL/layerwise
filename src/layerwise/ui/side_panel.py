@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout
 
 from layerwise import brand
 from layerwise.rules import ALL_RULES, Finding, PrinterProfile, RuleResult, Severity
+from layerwise.slicer.orca import INFILL_PATTERNS, PreviewSettings
 
 OPTIONAL_RULES = ("10",)      # checks that sit outside the DfAM list and are off unless ticked
 
@@ -98,7 +99,9 @@ class SidePanel(QWidget):
     modeChanged = Signal(str)                # "" (orbit), "rotate" (ring gizmo) or "lay" (lay on face)
     autoOrientRequested = Signal()
     resetOrientationRequested = Signal()
-    runRequested = Signal()                  # Run Simulation: every check on, colour by all checks, run
+    runRequested = Signal()
+    previewRequested = Signal()              # Preview G-code: slice with OrcaSlicer and draw the toolpaths
+    previewSettingsChanged = Signal()                  # Run Simulation: every check on, colour by all checks, run
     exportRequested = Signal()               # the Export report dialog
     wireframeToggled = Signal(bool)
 
@@ -223,6 +226,63 @@ class SidePanel(QWidget):
         tl.addWidget(note)
         lay.addWidget(gb3)
 
+        # ---- print preview (what Orca is asked to slice with)
+        gbp = QGroupBox("PRINT PREVIEW")
+        pf = QFormLayout(gbp)
+        pf.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
+        pf.setHorizontalSpacing(10)
+        pf.setVerticalSpacing(4)
+
+        def spin(lo: int, hi: int, val: int, step: int = 1, suffix: str = "") -> QSpinBox:
+            sb = QSpinBox()
+            sb.setRange(lo, hi)
+            sb.setValue(val)
+            sb.setSingleStep(step)
+            if suffix:
+                sb.setSuffix(suffix)
+            sb.setFixedWidth(84)
+            sb.setKeyboardTracking(False)
+            sb.valueChanged.connect(lambda _v: self.previewSettingsChanged.emit())
+            return sb
+        self.sp_walls = spin(1, 10, 4)
+        self.sp_walls.setToolTip("Perimeter loops per layer (wall_loops in Orca)")
+        self.sp_top = spin(0, 20, 5)
+        self.sp_top.setToolTip("Solid layers on top (top_shell_layers)")
+        self.sp_bottom = spin(0, 20, 5)
+        self.sp_bottom.setToolTip("Solid layers underneath (bottom_shell_layers)")
+        self.cmb_infill = QComboBox()
+        for label, key in INFILL_PATTERNS:
+            self.cmb_infill.addItem(label, key)
+        self.cmb_infill.setToolTip("Sparse infill pattern (sparse_infill_pattern)")
+        self.cmb_infill.currentIndexChanged.connect(lambda _i: self.previewSettingsChanged.emit())
+        self.sp_density = spin(0, 100, 30, 5, " %")
+        self.sp_density.setToolTip("Sparse infill density (sparse_infill_density)")
+        pf.addRow("Walls", self.sp_walls)
+        pf.addRow("Top layers", self.sp_top)
+        pf.addRow("Bottom layers", self.sp_bottom)
+        pf.addRow("Infill", self.cmb_infill)
+        pf.addRow("Density", self.sp_density)
+        presets = QHBoxLayout()
+        presets.setSpacing(6)
+        lab = QLabel("Card:")
+        lab.setObjectName("Sub")
+        presets.addWidget(lab)
+        for text, tip, vals in (("4 · 5 · 5 · 30%", "Strong parts: 4 walls, 5 top, 5 bottom, gyroid 30%", (4, 5, 5, "gyroid", 30)),
+                                ("2 · 5 · 3 · 5%", "Quick prototypes: 2 walls, 5 top, 3 bottom, gyroid 5%", (2, 5, 3, "gyroid", 5))):
+            b = QPushButton(text)
+            b.setToolTip(tip)
+            b.setFlat(True)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.clicked.connect(lambda _c, v=vals: self.set_preview_settings(PreviewSettings(*v)))
+            presets.addWidget(b)
+        presets.addStretch(1)
+        pf.addRow(presets)
+        hint = QLabel("Preview G-code slices the part with OrcaSlicer at these settings and draws the toolpaths.")
+        hint.setWordWrap(True)
+        hint.setObjectName("hint")
+        pf.addRow(hint)
+        lay.addWidget(gbp)
+
         # ---- show in viewport
         gb3 = QGroupBox("COLOUR THE MODEL BY")
         cl = QVBoxLayout(gb3)
@@ -346,6 +406,11 @@ class SidePanel(QWidget):
         self.btn_run.setMinimumHeight(36)
         self.btn_run.clicked.connect(self.runRequested.emit)
         actions.addWidget(self.btn_run, 1)
+        self.btn_preview = QPushButton("Preview G-code")
+        self.btn_preview.setToolTip("Slice the part with OrcaSlicer at the Print preview settings and draw the toolpaths (F7).")
+        self.btn_preview.setMinimumHeight(36)
+        self.btn_preview.clicked.connect(self.previewRequested.emit)
+        actions.addWidget(self.btn_preview, 1)
         self.btn_export = QPushButton()
         self.btn_export.setIcon(_export_icon())
         self.btn_export.setIconSize(self.btn_export.iconSize() * 1.3)
@@ -383,6 +448,25 @@ class SidePanel(QWidget):
             layer_height_mm=float(self.cmb_layer.currentData()),
             line_width_mm=round(float(self.cmb_nozzle.currentData()) * LINE_WIDTH_FACTOR, 2),
         )
+
+    def preview_settings(self) -> PreviewSettings:
+        return PreviewSettings(walls=self.sp_walls.value(), top_layers=self.sp_top.value(),
+                               bottom_layers=self.sp_bottom.value(), infill_pattern=str(self.cmb_infill.currentData()),
+                               infill_density=self.sp_density.value())
+
+    def set_preview_settings(self, ps: PreviewSettings) -> None:
+        widgets = (self.sp_walls, self.sp_top, self.sp_bottom, self.cmb_infill, self.sp_density)
+        for w in widgets:
+            w.blockSignals(True)
+        self.sp_walls.setValue(int(ps.walls))
+        self.sp_top.setValue(int(ps.top_layers))
+        self.sp_bottom.setValue(int(ps.bottom_layers))
+        idx = self.cmb_infill.findData(ps.infill_pattern)
+        self.cmb_infill.setCurrentIndex(idx if idx >= 0 else 0)
+        self.sp_density.setValue(int(ps.infill_density))
+        for w in widgets:
+            w.blockSignals(False)
+        self.previewSettingsChanged.emit()
 
     def _emit_profile(self, *_args) -> None:
         if self._updating:
