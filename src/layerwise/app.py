@@ -3,13 +3,26 @@ from __future__ import annotations
 
 import sys
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, QObject, Qt
 from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QAbstractSpinBox, QApplication, QComboBox
 
 from layerwise import APP_NAME, __version__
 from layerwise import brand
 from layerwise.brand import ICON_PATH
+
+
+class _NoWheelOnBoxes(QObject):
+    """The scroll wheel never changes a spin box or a combo box (Paul, 21/10/2026: scrolling the side panel
+    was nudging top / bottom layers on the way past). The event is swallowed here but left *ignored*, which
+    is what makes Qt carry a real wheel on to the parent, so the side panel still scrolls under the box.
+    (Re-sending the event to the parent would not do: Qt never propagates a synthesized wheel event.)"""
+
+    def eventFilter(self, watched, event) -> bool:
+        if event.type() == QEvent.Type.Wheel and isinstance(watched, (QAbstractSpinBox, QComboBox)):
+            event.ignore()
+            return True
+        return super().eventFilter(watched, event)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -34,6 +47,8 @@ def main(argv: list[str] | None = None) -> int:
     app.setStyleSheet(brand.STYLESHEET)
     if ICON_PATH.exists():
         app.setWindowIcon(QIcon(str(ICON_PATH)))
+    wheel_guard = _NoWheelOnBoxes(app)
+    app.installEventFilter(wheel_guard)
 
     from layerwise.ui.main_window import MainWindow   # imported late: VTK is slow to load
 

@@ -208,19 +208,24 @@ What happens on the button (`src/layerwise/slicer/orca.py`):
 
 1. The current mesh (STL, OBJ, 3MF or the STEP's triangulation, in its current orientation) goes out as an STL to
    `%LOCALAPPDATA%\LayerWise\orca\<key>\`, the key being a hash of the triangles, the profile and the settings.
+   It is written already centred on the bed with its floor at Z 0, and the bed in the machine preset is sized to
+   the part (250 mm square or the footprint plus 40 mm, whichever is bigger), so no part is ever refused for size.
 2. Three preset files are written there. The machine preset inherits Orca's own generic `MyKlipper <nozzle> nozzle`
    printer (vendor Custom, shipped with every Orca) and overrides the nozzle and a `G92 E0` layer change; a
    home-made printer has no "system name" and fails Orca's compatibility check. The process preset carries the
    profile's layer height and line width plus the Print preview settings; the filament is a plain PLA.
-3. `orca-slicer.exe --load-settings machine;process --load-filaments filament --slice 0 --export-3mf out.3mf
-   model.stl` runs hidden, in that folder (its working folder must be writable or it exits in silence), off the
-   UI thread behind a progress box. 2 to 10 s on the parts tried so far.
+3. `orca-slicer.exe --load-settings machine;process --load-filaments filament --arrange 0 --orient 0 --slice 0
+   --export-3mf out.3mf model.stl` runs hidden, in that folder (its working folder must be writable or it exits in
+   silence), off the UI thread behind a progress box. 2 to 10 s on the parts tried so far. `--arrange 0` matters:
+   without it Orca's auto-arrange turns a part 90° about Z whenever that packs better (the 0.2.0 preview came back
+   rotated on a real part, 21/10), and the 3mf's `transform` carries the rotation. Orca keeps `--orient 0` by
+   default, but it is spelled out so a later Orca cannot change that.
 4. `Metadata/plate_1.gcode` is read out of the 3mf and parsed (`slicer/gcode.py`): Orca tags every block of moves
    with `; FEATURE: Outer wall` (Bambu flavour) or `;TYPE:Outer wall` (Klipper, Marlin, RRF) and every layer with
    `; CHANGE_LAYER` / `;LAYER_CHANGE` plus the Z. Every extrusion move becomes a segment with its feature and layer;
    378,000 segments parse in under a second.
-5. Orca centres the part on its bed, so the toolpaths are shifted back onto the model by the outer-wall extents,
-   then drawn as one line actor coloured per feature (`ui/viewport.py`), the model ghosted at 12% under them. The
+5. The toolpaths are shifted back onto the model by the outer-wall extents (they come out half a line width inside
+   the mesh), then drawn as one line actor coloured per feature (`ui/viewport.py`), the model ghosted at 12% under them. The
    slider and legend are small Qt panels floating over the viewport (`ui/preview_overlay.py`). The last six
    slices are cached in memory, so flipping between settings is instant.
 
@@ -254,9 +259,9 @@ docs/screenshots/
 
 ## Status and next steps
 
-As of 20/10/2026 (0.2.0, four releases in one day, read down for each): all ten checks, the orientation tools,
-reports, themes, view cube, hover tips, licensing, the Licence Maker and the G-code preview are built and verified
-on the generated test parts and two real ones, and the installer runs from its folder on the build PC.
+As of 21/10/2026 (0.2.1): all ten checks, the orientation tools, reports, themes, view cube, hover tips, licensing,
+the Licence Maker and the G-code preview are built and verified on the generated test parts and three real ones,
+and the installer runs from its folder on the build PC. Read down for each release.
 
 First real part (20/10/2026, a 35k-triangle STL): the installed 0.1.0 sat at "operation 10" for ever. The frozen
 build was missing the `embreex` package metadata that its import reads, so trimesh fell back without a word to its
@@ -291,6 +296,15 @@ button, driven by the installed OrcaSlicer as described above. Built and tried o
 test part (3 s to toolpaths, 378k moves), the Chemical Filter cone (2.6 s, 67k moves) and both report formats, in
 both themes. Not yet tried: a PC without OrcaSlicer (the download / locate dialog is written but only exercised by
 hand once), Orca versions other than 2.4.2, and a part big enough to take Orca past a few seconds.
+
+0.2.1 (21/10/2026, Paul's first go at the preview on his PC, on a real 80k-triangle housing): the toolpaths came
+back turned 90° on the plate, so the ghosted model and the G-code showed as two parts. Orca's auto-arrange was
+rotating the STL to pack it; the part now goes out pre-centred with `--arrange 0 --orient 0` and the preview lands
+on the model (checked headless on that housing: toolpath extents sit half a line width inside the mesh on every
+side). Also from Paul: the scroll wheel was changing top / bottom layers and the combos while he scrolled the side
+panel; an application-wide event filter (`app.py`) now hands every wheel event on a spin box or combo to its
+parent, so the panel scrolls and the boxes keep their values (the layer slider in the preview still answers the
+wheel).
 
 Not yet done:
 

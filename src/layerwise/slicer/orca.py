@@ -126,18 +126,21 @@ def _nearest_generic(nozzle: float) -> float:
     return min(GENERIC_NOZZLES, key=lambda n: abs(n - nozzle))
 
 
-def write_presets(folder: Path, profile: PrinterProfile, settings: PreviewSettings) -> tuple[Path, Path, Path]:
+def write_presets(folder: Path, profile: PrinterProfile, settings: PreviewSettings,
+                  bed_mm: float = 250.0, height_mm: float = 250.0) -> tuple[Path, Path, Path]:
     """Three complete preset files. The machine inherits Orca's generic Klipper printer for the nozzle size
-    (that gives it the system name the compatibility check wants) and overrides what matters here."""
+    (that gives it the system name the compatibility check wants) and overrides what matters here. The bed is
+    square, `bed_mm` a side, and `height_mm` tall: big enough for the part, never a reason to refuse it."""
     folder.mkdir(parents=True, exist_ok=True)
     nozzle = float(profile.nozzle_mm)
     parent = f"MyKlipper {_nearest_generic(nozzle):g} nozzle"
     lw = f"{profile.line_width_mm:g}"
     lh = f"{profile.layer_height_mm:g}"
+    b = f"{bed_mm:g}"
     machine = {
         "type": "machine", "name": "LayerWise printer", "from": "User", "inherits": parent,
         "nozzle_diameter": [f"{nozzle:g}"],
-        "printable_area": ["0x0", "250x0", "250x250", "0x250"], "printable_height": "250",
+        "printable_area": ["0x0", f"{b}x0", f"{b}x{b}", f"0x{b}"], "printable_height": f"{height_mm:g}",
         "layer_change_gcode": "G92 E0", "machine_start_gcode": "G28", "machine_end_gcode": "M104 S0",
         "max_layer_height": [f"{max(0.32, nozzle * 0.8):g}"], "min_layer_height": ["0.04"],
     }
@@ -194,7 +197,9 @@ def slice_mesh(exe: Path, mesh, profile: PrinterProfile, settings: PreviewSettin
                timeout_s: float = 180.0, log=None) -> SliceResult:
     """Export the mesh as STL, slice it with Orca, parse the G-code, and align it with the mesh.
 
-    Orca centres the part on its bed; the toolpaths are shifted back so they lie over the model exactly
+    The part goes to Orca already centred on a bed sized to fit it, with `--arrange 0 --orient 0` so Orca
+    leaves it exactly as oriented (its auto-arrange otherwise turns a part 90° about Z whenever that packs
+    better, found 21/10/2026 on a real part). The toolpaths are then shifted back so they lie over the model
     where it sits in the viewport (outer-wall extents are half a line width inside the mesh's)."""
     folder = work_folder() / mesh_key(mesh, profile, settings)[:16]
     folder.mkdir(parents=True, exist_ok=True)
@@ -203,14 +208,20 @@ def slice_mesh(exe: Path, mesh, profile: PrinterProfile, settings: PreviewSettin
             old.unlink()
         except OSError:
             pass
+    lo, hi = mesh.bounds
+    size = hi - lo
+    bed = float(max(250.0, np.ceil(max(size[0], size[1])) + 40.0))
+    height = float(max(250.0, np.ceil(size[2]) + 20.0))
+    placed = mesh.copy()
+    placed.apply_translation([bed / 2 - (lo[0] + hi[0]) / 2, bed / 2 - (lo[1] + hi[1]) / 2, -lo[2]])
     stl = folder / "model.stl"
-    mesh.export(str(stl))
-    machine, process, filament = write_presets(folder, profile, settings)
+    placed.export(str(stl))
+    machine, process, filament = write_presets(folder, profile, settings, bed_mm=bed, height_mm=height)
     out = folder / "out.3mf"
     if out.exists():
         out.unlink()
     cmd = [str(exe), "--load-settings", f"{machine};{process}", "--load-filaments", str(filament),
-           "--slice", "0", "--export-3mf", out.name, str(stl)]
+           "--arrange", "0", "--orient", "0", "--slice", "0", "--export-3mf", out.name, str(stl)]
     t0 = time.perf_counter()
     kwargs = {}
     if os.name == "nt":
