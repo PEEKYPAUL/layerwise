@@ -66,12 +66,18 @@ class EdgeBreakRule(Rule):
                     title = f"Bottom edge, {chain_len:.0f} mm"
                     detail = ("A 0.4 to 0.6 mm chamfer here prints support-free and hides elephant's foot, "
                               "so the part sits flat and the first layer stops bulging past the wall.")
+                    kind, group = "bottom edge", "{n} bottom edges, {lo:.0f} to {hi:.0f} mm ({total:.0f} mm in all)"
+                    advice = ("A 0.4 to 0.6 mm chamfer on them prints support-free and hides elephant's foot, "
+                              "so the part sits flat and the first layer stops bulging past the wall.")
                 else:
                     title = f"Sharp edge, {chain_len:.0f} mm"
                     detail = ("A 0.4 mm fillet or chamfer prints support-free, stops the edge chipping, and softens "
                               "the layer stair-step. Use it on outer and top edges; leave inner corners sharp or filleted "
                               "as you like, both print.")
-                findings.append(Finding(Severity.OK, title, detail, centroid=centroid, triangles=faces, lines=s, area_mm2=chain_len))
+                    kind, group = "sharp edge", "{n} sharp edges, {lo:.0f} to {hi:.0f} mm ({total:.0f} mm in all)"
+                    advice = detail
+                findings.append(Finding(Severity.OK, title, detail, centroid=centroid, triangles=faces, lines=s, area_mm2=chain_len,
+                                        kind=kind, value=chain_len, group=group, advice=advice))
             findings.sort(key=lambda f: -f.area_mm2)
             findings = findings[:MAX_FINDINGS]
 

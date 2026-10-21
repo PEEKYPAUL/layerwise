@@ -63,15 +63,23 @@ class SupportsRule(Rule):
                 where = (f"{frac_on_part * 100:.0f}% of it stands on the part itself: it will scar the surface underneath and, "
                          f"if it sits inside a pocket, it may be trapped. Add a support blocker there, or model a breakaway "
                          f"body with a {gap:g} mm gap you can snap off, or re-orient (rule 09).")
+                advice = (f"{{area:.0f}} mm² of overhang in {{n}} places, {{total:.1f}} cm³ of support in all, standing mostly on the "
+                          f"part itself: it will scar the surfaces underneath and, inside a pocket, may be trapped. Add support "
+                          f"blockers there, or model breakaway bodies with a {gap:g} mm gap you can snap off, or re-orient (rule 09).")
             else:
                 sev = Severity.WARN
                 where = (f"Stands on the build plate, so it comes away clean. Model it yourself as a solid body with a "
                          f"{gap:g} mm gap to the part rather than letting the slicer fill every recess.")
+                advice = (f"{{area:.0f}} mm² of overhang in {{n}} places, {{total:.1f}} cm³ of support in all, standing on the build "
+                          f"plate, so it comes away clean. Model it yourself as solid bodies with a {gap:g} mm gap to the part "
+                          f"rather than letting the slicer fill every recess.")
             cats[tris] = int(sev)
             findings.append(Finding(
                 sev, f"Support {area:.0f} mm², {height:.0f} mm tall, about {volume / 1000:.1f} cm³",
                 where, centroid=region_centroid(model, tris), triangles=tris, lines=lines, area_mm2=area,
-                extra={"volume_mm3": volume, "on_part": frac_on_part}))
+                extra={"volume_mm3": volume, "on_part": frac_on_part},
+                kind="support region", value=volume / 1000,
+                group="{n} support regions, {lo:.1f} to {hi:.1f} cm³ ({total:.1f} cm³ in all)", advice=advice))
 
         findings.sort(key=lambda f: (-int(f.severity), -f.extra.get("volume_mm3", 0)))
         worst = worst_of(cats)

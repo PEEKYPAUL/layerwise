@@ -38,7 +38,13 @@ class PrinterProfile:
 
 @dataclass
 class Finding:
-    """One thing to tell the user, anchored to a place on the model."""
+    """One thing to tell the user, anchored to a place on the model.
+
+    Findings that share a `kind` and a severity are collated into one entry when a result is built (Paul,
+    21/10/2026: a ring with 42 drafted walls listed the same warning 42 times, in the panel and over pages of
+    the report). `value` is the measurement that differs between them; `group` and `advice` are the collated
+    entry's title and detail, format strings over {n}, {lo}, {hi} (of value), {area} (mm² in all) and {total}
+    (sum of value). A finding with no kind is always listed on its own."""
     severity: Severity
     title: str
     detail: str
@@ -47,6 +53,60 @@ class Finding:
     lines: np.ndarray | None = None             # (n, 2, 3) extra segments drawn when selected
     area_mm2: float = 0.0
     extra: dict = field(default_factory=dict)   # e.g. {"rotation": 4x4} for orientation suggestions
+    kind: str = ""
+    value: float = float("nan")
+    group: str = ""
+    advice: str = ""
+
+
+def collate(findings: list[Finding]) -> list[Finding]:
+    """Fold every run of two or more findings of one kind and severity into a single entry that owns all
+    their triangles and lines, sits where the first of them sat, and carries the count and the range."""
+    groups: dict[tuple[str, int], list[Finding]] = {}
+    for f in findings:
+        if f.kind and "members" not in f.extra:
+            groups.setdefault((f.kind, int(f.severity)), []).append(f)
+    if not any(len(g) > 1 for g in groups.values()):
+        return list(findings)
+    out: list[Finding] = []
+    done: set[tuple[str, int]] = set()
+    for f in findings:
+        key = (f.kind, int(f.severity))
+        members = groups.get(key) if f.kind else None
+        if not members or len(members) < 2:
+            out.append(f)
+        elif key not in done:
+            done.add(key)
+            out.append(_collated(members))
+    return out
+
+
+def _same_range(text: str) -> str:
+    """'5.5° to 5.5° off vertical' reads as 'all 5.5° off vertical' once the range has collapsed."""
+    import re
+    return re.sub(r"(?<![\w.])(\S+) to \1(?![\w.])", r"all \1", text)
+
+
+def _collated(members: list[Finding]) -> Finding:
+    first = members[0]
+    values = [m.value for m in members if m.value == m.value]
+    n = len(members)
+    fields = {"n": n, "lo": min(values) if values else float("nan"), "hi": max(values) if values else float("nan"),
+              "area": float(sum(m.area_mm2 for m in members)), "total": float(sum(values))}
+    title = _same_range((first.group or f"{n} x {first.kind}").format(**fields))
+    detail = _same_range((first.advice or first.detail).format(**fields))
+    tris = [m.triangles for m in members if m.triangles is not None and len(m.triangles)]
+    lines = [m.lines for m in members if m.lines is not None and len(m.lines)]
+    cents = [(m.centroid, max(m.area_mm2, 1e-9)) for m in members if m.centroid is not None]
+    centroid = None
+    if cents:
+        w = np.array([a for _, a in cents])
+        centroid = (np.array([c for c, _ in cents]) * w[:, None]).sum(axis=0) / w.sum()
+    return Finding(first.severity, title, detail, centroid=centroid,
+                   triangles=np.concatenate(tris) if tris else None,
+                   lines=np.vstack(lines) if lines else None,
+                   area_mm2=fields["area"], kind=first.kind, value=fields["lo"],
+                   extra={"members": members, "n": n, "lo": fields["lo"], "hi": fields["hi"]})
 
 
 @dataclass
@@ -57,6 +117,10 @@ class RuleResult:
     findings: list[Finding] = field(default_factory=list)
     worst: Severity = Severity.OK
     extra: dict = field(default_factory=dict)   # rule-specific numbers for the panel
+
+    def __post_init__(self) -> None:
+        # Every producer of a result (the rules, the combined view) gets the collation for free
+        self.findings = collate(self.findings)
 
     @property
     def counts(self) -> dict[Severity, int]:

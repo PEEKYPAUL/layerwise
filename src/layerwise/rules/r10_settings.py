@@ -99,7 +99,13 @@ class SettingsRule(Rule):
                           f"inboard, add a boss around it, or accept it as cosmetic.")
                 lips.append(Finding(sev, f"Thin lip where a Ø{cyl.diameter:.1f} hole breaks out ({tmean / lw:.1f} lines)", detail,
                                     centroid=region_centroid(model, tris), triangles=tris, area_mm2=area,
-                                    extra={"t_min": tmin, "t_mean": tmean}))
+                                    extra={"t_min": tmin, "t_mean": tmean},
+                                    kind="thin lip", value=float(cyl.diameter),
+                                    group="{n} thin lips where Ø{lo:.1f} to Ø{hi:.1f} holes break out",
+                                    advice=(f"{{area:.0f}} mm² in all between these holes and the sloped faces they break out through is "
+                                            f"under {3 * lw:.1f} mm in the layer plane. The lips print as a single perimeter where "
+                                            f"thinnest and are easy to chip or show. Move the holes inboard, add bosses around them, "
+                                            f"or accept them as cosmetic.")))
             wall_fail = wall_fail & ~lip_faces
             wall_warn = wall_warn & ~lip_faces
 
@@ -119,22 +125,33 @@ class SettingsRule(Rule):
                 if is_wall:
                     lines = tmean / lw
                     title = f"Thin wall {tmean:.2f} mm ({lines:.1f} lines)"
+                    kind, group = "thin wall", "{n} thin walls, {lo:.2f} to {hi:.2f} mm"
                     if sev == Severity.FAIL:
                         detail = (f"{area:.0f} mm² of wall thinner than two {lw:.2f} mm lines. It prints as a single perimeter "
                                   f"with gaps or not at all. Make it at least {2 * lw:.1f} mm, ideally {4 * lw:.1f} mm (4 walls).")
+                        advice = (f"{{area:.0f}} mm² of wall in {{n}} places thinner than two {lw:.2f} mm lines. They print as a single "
+                                  f"perimeter with gaps or not at all. Make them at least {2 * lw:.1f} mm, ideally {4 * lw:.1f} mm (4 walls).")
                     else:
                         detail = (f"{area:.0f} mm² of wall between two and three lines: perimeters only, no room for infill. "
                                   f"Fine for a cosmetic wall; a functional one wants {4 * lw:.1f} mm or more.")
+                        advice = (f"{{area:.0f}} mm² of wall in {{n}} places between two and three lines: perimeters only, no room "
+                                  f"for infill. Fine for cosmetic walls; functional ones want {4 * lw:.1f} mm or more.")
                 else:
                     layers = tmean / lh
                     title = f"Thin floor/roof {tmean:.2f} mm ({layers:.1f} layers)"
+                    kind, group = "thin floor/roof", "{n} thin floors/roofs, {lo:.2f} to {hi:.2f} mm"
                     if sev == Severity.FAIL:
                         detail = (f"{area:.0f} mm² less than three layers thick at {lh:g} mm. It will show pillowing or holes. "
                                   f"Make it at least {5 * lh:.1f} mm (5 layers) or print with thinner layers.")
+                        advice = (f"{{area:.0f}} mm² in {{n}} places less than three layers thick at {lh:g} mm. They will show pillowing "
+                                  f"or holes. Make them at least {5 * lh:.1f} mm (5 layers) or print with thinner layers.")
                     else:
                         detail = f"{area:.0f} mm² under five layers at {lh:g} mm: prints, but the 4-5-5 card wants five solid layers top and bottom."
+                        advice = (f"{{area:.0f}} mm² in {{n}} places under five layers at {lh:g} mm: prints, but the 4-5-5 card wants "
+                                  f"five solid layers top and bottom.")
                 findings.append(Finding(sev, title, detail, centroid=region_centroid(model, tris), triangles=tris,
-                                        area_mm2=area, extra={"t_min": tmin, "t_mean": tmean}))
+                                        area_mm2=area, extra={"t_min": tmin, "t_mean": tmean},
+                                        kind=kind, value=tmean, group=group, advice=advice))
             if small:
                 # The faces are coloured, so the list has to own them too or the check fails with nothing to click
                 tris = np.concatenate(small)

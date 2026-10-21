@@ -92,11 +92,19 @@ class OverhangRule(Rule):
                     detail = (f"{area:.0f} mm² leans past {limit_deg:.0f}° at {profile.layer_label} layers. "
                               f"It will droop or fail without support. Chamfer it to {safe_deg:.0f}° or less, "
                               f"re-orient the part, or add a custom support (rule 08).")
+                    kind, group = "overhang", "{n} overhangs, {lo:.0f}° to {hi:.0f}°"
+                    advice = (f"{{area:.0f}} mm² in {{n}} places leans past {limit_deg:.0f}° at {profile.layer_label} layers. "
+                              f"They will droop or fail without support. Chamfer them to {safe_deg:.0f}° or less, "
+                              f"re-orient the part, or add custom supports (rule 08).")
                 else:
                     title = f"Steep overhang {mean:.0f}°"
                     detail = (f"{area:.0f} mm² between {safe_deg:.0f}° and {limit_deg:.0f}°. "
                               f"Prints, but the underside will be rough. A thinner layer or a steeper chamfer cleans it up.")
-                findings.append(Finding(sev, title, detail, centroid=centroid, triangles=region, area_mm2=area))
+                    kind, group = "steep overhang", "{n} steep overhangs, {lo:.0f}° to {hi:.0f}°"
+                    advice = (f"{{area:.0f}} mm² in {{n}} places between {safe_deg:.0f}° and {limit_deg:.0f}°. "
+                              f"They print, but the undersides will be rough. A thinner layer or a steeper chamfer cleans them up.")
+                findings.append(Finding(sev, title, detail, centroid=centroid, triangles=region, area_mm2=area,
+                                        kind=kind, value=mean, group=group, advice=advice))
 
         worst = Severity.FAIL if fail_area > 0 else Severity.WARN if warn_area > 0 else Severity.OK
         if worst == Severity.OK:

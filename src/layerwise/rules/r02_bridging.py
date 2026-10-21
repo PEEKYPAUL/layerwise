@@ -42,6 +42,10 @@ class BridgingRule(Rule):
                     verdict = "Too long to bridge: it will droop or fall. Add a support, a rib, or re-orient."
                 title = f"Bridge {span:.0f} mm, anchored both ends"
                 detail = f"{c.area:.0f} mm² ceiling at Z {c.z:.1f}. Limits {profile.bridge_ok_mm:.0f} / {profile.bridge_limit_mm:.0f} mm. {verdict}"
+                kind, value = "bridge", span
+                group = "{n} bridges, {lo:.0f} to {hi:.0f} mm, anchored both ends"
+                advice = (f"{{area:.0f}} mm² of ceiling in {{n}} places. Limits {profile.bridge_ok_mm:.0f} / "
+                          f"{profile.bridge_limit_mm:.0f} mm. {verdict}")
                 # draw the span through the centroid along the bridging direction
                 if c.axis is not None:
                     ax3 = np.array([c.axis[0], c.axis[1], 0.0])
@@ -56,13 +60,22 @@ class BridgingRule(Rule):
                 detail = (f"{c.area:.0f} mm² ceiling at Z {c.z:.1f} has material under one edge and nothing to pull "
                           f"the line taut against on the other. It will fall. Anchor the far end, chamfer it back to "
                           f"45°, or support it (rule 08).")
+                kind, value = "cantilever", reach
+                group = "{n} cantilevers, {lo:.0f} to {hi:.0f} mm, anchored one side only"
+                advice = ("{area:.0f} mm² of ceiling in {n} places has material under one edge and nothing to pull "
+                          "the line taut against on the other. They will fall. Anchor the far ends, chamfer them back to "
+                          "45°, or support them (rule 08).")
             else:
                 n_fail += 1
                 sev = Severity.FAIL
                 title = "Unsupported ceiling"
                 detail = f"{c.area:.0f} mm² flat underside at Z {c.z:.1f} with no anchored edge at all. It needs support."
+                kind, value = "unsupported ceiling", c.area
+                group = "{n} unsupported ceilings, {lo:.0f} to {hi:.0f} mm²"
+                advice = "{area:.0f} mm² of flat underside in {n} places with no anchored edge at all. They need support."
             cats[c.tris] = int(sev)
-            findings.append(Finding(sev, title, detail, centroid=c.centroid, triangles=c.tris, lines=lines, area_mm2=c.area))
+            findings.append(Finding(sev, title, detail, centroid=c.centroid, triangles=c.tris, lines=lines, area_mm2=c.area,
+                                    kind=kind, value=float(value), group=group, advice=advice))
 
         worst = worst_of(cats)
         if not findings:

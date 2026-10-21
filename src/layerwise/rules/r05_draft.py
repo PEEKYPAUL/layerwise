@@ -56,7 +56,10 @@ class DraftAngleRule(Rule):
                 Severity.WARN, f"Drafted wall, {deg:.1f}° off vertical",
                 f"{area:.0f} mm² over {height:.0f} mm of height, {direction}. Top and bottom differ by {offset:.2f} mm, "
                 f"so a fit is only right at one height and the slope shows as banding. Model it at 90°.",
-                centroid=region_centroid(model, tris), triangles=tris, area_mm2=area, extra={"draft_deg": deg}))
+                centroid=region_centroid(model, tris), triangles=tris, area_mm2=area, extra={"draft_deg": deg},
+                kind="drafted wall", value=deg, group="{n} drafted walls, {lo:.1f}° to {hi:.1f}° off vertical",
+                advice=("{area:.0f} mm² of wall in {n} places leans a little off vertical, so a fit is only right at one "
+                        "height and the slope shows as banding. Model them at 90°.")))
 
         worst = worst_of(cats)
         summary = (f"{len(findings)} drafted wall(s) found. Model them at 90° for crisp faces and true dimensions."

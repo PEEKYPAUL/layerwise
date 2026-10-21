@@ -40,19 +40,27 @@ class HorizontalHoleRule(Rule):
                     sev = Severity.WARN
                     verdict = (f"Small enough that the sag is tolerable (expect it to print about {0.2 + 0.03 * c.diameter:.1f} mm "
                                f"undersize at the top). If it has to be round and true, ream it or teardrop it.")
+                    advice = ("{n} horizontal holes, Ø{lo:.1f} to Ø{hi:.1f}. Small enough that the sag is tolerable (expect them "
+                              "to print a few tenths undersize at the top). Where one has to be round and true, ream it or teardrop it.")
                 else:
                     sev = Severity.FAIL
                     n_bad += 1
                     verdict = (f"The crown is a {c.diameter:.0f} mm circular bridge: it will sag and the hole prints "
                                f"undersize and rough. Teardrop it (45° apex) or diamond it, or orient the hole vertical.")
+                    advice = ("{n} horizontal holes, Ø{lo:.1f} to Ø{hi:.1f}. Each crown is a circular bridge: they will sag and "
+                              "print undersize and rough. Teardrop them (45° apex) or diamond them, or orient the holes vertical.")
                 title = f"Ø{c.diameter:.1f} horizontal hole, axis along {axis_name}"
                 detail = f"{c.length:.0f} mm long. {verdict}"
+                kind, group = "horizontal hole", "{n} horizontal holes, Ø{lo:.1f} to Ø{hi:.1f}"
             else:
                 sev = Severity.OK
                 title = f"Ø{c.diameter:.1f} vertical hole"
                 detail = f"{c.length:.0f} mm deep, axis along {axis_name}. Prints round; expect it slightly undersize, model +0.2 mm for a clearance fit."
+                kind, group = "vertical hole", "{n} vertical holes, Ø{lo:.1f} to Ø{hi:.1f}"
+                advice = "They print round; expect them slightly undersize, model +0.2 mm for a clearance fit."
             cats[c.tris] = int(sev)
-            findings.append(Finding(sev, title, detail, centroid=c.center.copy(), triangles=c.tris, lines=line, area_mm2=c.area))
+            findings.append(Finding(sev, title, detail, centroid=c.center.copy(), triangles=c.tris, lines=line, area_mm2=c.area,
+                                    kind=kind, value=float(c.diameter), group=group, advice=advice))
 
         findings.sort(key=lambda f: (-int(f.severity), -f.area_mm2))
         worst = worst_of(cats)

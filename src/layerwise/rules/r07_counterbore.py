@@ -59,7 +59,13 @@ class CounterboreRule(Rule):
                 f"Ø{small.diameter:.1f} hole above it starts on sagging lines. Model two steps: a {lh:g} mm layer bridging one way "
                 f"leaving a slot the width of the hole, then a {lh:g} mm layer bridging the other way leaving a square, and the "
                 f"round hole lands on solid layers. Zero support. (Or print it the other way up.)",
-                centroid=cl.centroid, triangles=np.concatenate([cl.tris, small.tris]), area_mm2=cl.area))
+                centroid=cl.centroid, triangles=np.concatenate([cl.tris, small.tris]), area_mm2=cl.area,
+                kind="counterbore shoulder", value=float(small.diameter),
+                group="{n} counterbore shoulders, over Ø{lo:.1f} to Ø{hi:.1f} holes",
+                advice=(f"Their counterbores open downwards, so each shoulder ({{area:.0f}} mm² in all) is a circular bridge and the "
+                        f"hole above it starts on sagging lines. Model two steps in each: a {lh:g} mm layer bridging one way "
+                        f"leaving a slot the width of the hole, then a {lh:g} mm layer bridging the other way leaving a square, "
+                        f"and the round hole lands on solid layers. Zero support. (Or print it the other way up.)")))
 
         worst = worst_of(cats)
         summary = (f"{len(findings)} counterbore(s) open downwards: the shoulder sags into the hole. Model the two "

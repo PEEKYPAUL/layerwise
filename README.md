@@ -259,8 +259,8 @@ docs/screenshots/
 
 ## Status and next steps
 
-As of 21/10/2026 (0.2.1): all ten checks, the orientation tools, reports, themes, view cube, hover tips, licensing,
-the Licence Maker and the G-code preview are built and verified on the generated test parts and three real ones,
+As of 21/10/2026 (0.2.2): all ten checks, the orientation tools, reports, themes, view cube, hover tips, licensing,
+the Licence Maker and the G-code preview are built and verified on the generated test parts and four real ones,
 and the installer runs from its folder on the build PC. Read down for each release.
 
 First real part (20/10/2026, a 35k-triangle STL): the installed 0.1.0 sat at "operation 10" for ever. The frozen
@@ -305,6 +305,16 @@ side). Also from Paul: the scroll wheel was changing top / bottom layers and the
 panel; an application-wide event filter (`app.py`) now hands every wheel event on a spin box or combo to its
 parent, so the panel scrolls and the boxes keep their values (the layer slider in the preview still answers the
 wheel).
+
+0.2.2 (21/10/2026, Paul's second round, on a hexagonal ring): the findings list said "Drafted wall, 5.5° off
+vertical" 42 times and the PDF ran to seven pages of it. Findings now collate: each rule tags a finding with a
+`kind` (drafted wall, vertical hole, sharp edge, thin wall, support region, and so on) and the measurement that
+varies, and `RuleResult` folds two or more of one kind and severity into a single entry that carries the count,
+the range ("4 vertical holes, Ø6.0 to Ø12.0", "8 bottom edges, 57 to 226 mm (625 mm in all)", "42 drafted
+walls, all 5.5° off vertical"), the total area and one piece of advice written in the plural (`rules/base.py`,
+`collate`). The collated entry owns every member's triangles and lines, so clicking it outlines all of them, and
+the camera flies to their area-weighted centre. Rule 09's orientation candidates and rule 10's settings card have
+no kind and are never collated. The ring's report went from seven pages to three; the panel shows one line.
 
 Not yet done:
 
