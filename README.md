@@ -40,7 +40,8 @@ what to change. Windows desktop app in the CDG 3D TECH colours.
 - **Left pane:** printer profile (layer height and nozzle; the line width is nozzle x 1.125), one toggle per rule with a
   traffic-light status dot, a "colour the model by" picker, view buttons, and a findings list. Clicking a finding
   flies the camera to it, outlines the triangles involved and draws any helper lines (hole axes, bridge spans,
-  support pillars, sharp edges).
+  support pillars, sharp edges). Findings of one kind collate into a single line with the count and the range
+  ("4 vertical holes, Ø6.0 to Ø12.0", "42 drafted walls, all 5.5° off vertical"); clicking it outlines all of them.
 - **Right pane:** the model on a build plate, coloured green / amber / red by the selected rule. The plate is
   invisible from below so the undersides are easy to inspect (the **Below** button). The plate sizes itself to
   the part: a square 40 mm wider than the part's footprint, so every model lands on a plate with room around it.
