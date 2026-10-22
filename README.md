@@ -284,10 +284,11 @@ docs/screenshots/
 
 ## Status and next steps
 
-As of 22/10/2026 (0.3.0): all ten checks, the orientation tools, reports, themes, view cube, hover tips, licensing,
-the Licence Maker and the G-code preview (with the slicing engine now inside the installer) are built and verified
-on the generated test parts and five real ones, and the installer runs from its folder on the build PC. Read down
-for each release.
+As of 22/10/2026 (0.4.1): all ten checks, the orientation tools, reports, themes, view cube, the hover tips with
+the cheat-sheet pictures, View > UI size, licensing, the Licence Maker and the G-code preview (with the slicing
+engine inside the installer) are built and verified on the eight generated test parts and five real ones, and the
+installer runs from its folder on the build PC. Paul installed 0.4.1 on his PC at the end of the day to test.
+Read down for each release.
 
 First real part (20/10/2026, a 35k-triangle STL): the installed 0.1.0 sat at "operation 10" for ever. The frozen
 build was missing the `embreex` package metadata that its import reads, so trimesh fell back without a word to its
@@ -426,6 +427,10 @@ Not yet done:
   go through the ray-cast checks sampled at 40k faces.
 - A PC where the bundled engine itself crashes has not been seen; the Show details log is what to ask for.
 - OBJ and 3MF loading is untested with real files. Rule 09 has no load-direction input.
+- View > UI size: the scaling and the tip placement were checked at 130% from the venv; the restart that applies
+  a new size has not been exercised end to end (it would have opened a second copy on the build PC).
+- The course deck's extra tips (bridge at 20 mm/s with the fan at 100%, "fillet in XY, chamfer in Z", model holes
+  0.1 to 0.2 mm over) are not in the hover tips yet; Paul's verdict on the first cut decides.
 - Paul's own PC holds a dev licence; customer keys come from the Licence Maker (see Licensing).
 
 ## Credits
