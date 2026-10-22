@@ -206,8 +206,10 @@ class Viewport(QWidget):
         self._tip_picker.InitializePickList()
         self._tip_picker.AddPickList(self._model_actor)
         face = self._tip_picker.GetCellId() if self._tip_picker.Pick(x, y, 0, self.plotter.renderer) else -1
-        # VTK counts y from the bottom of the render window, Qt from the top of the widget that holds it
-        qx, qy = x, self.plotter.interactor.height() - y
+        # VTK counts y from the bottom of the render window in device pixels; Qt from the top of the widget in
+        # logical pixels (the two differ by the screen's pixel ratio, which View > UI size also feeds)
+        ratio = float(self.plotter.interactor.devicePixelRatioF() or 1.0)
+        qx, qy = int(x / ratio), int(self.plotter.interactor.height() - y / ratio)
         if face < 0:
             self._hide_tip()
             return

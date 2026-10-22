@@ -25,8 +25,29 @@ class _NoWheelOnBoxes(QObject):
         return super().eventFilter(watched, event)
 
 
+UI_SCALES = (1.0, 1.15, 1.3, 1.5, 1.75)       # View > UI size; applied through QT_SCALE_FACTOR, so at start-up
+
+
+def ui_scale() -> float:
+    """The saved UI size (View > UI size), 1.0 when unset or nonsense."""
+    from PySide6.QtCore import QSettings
+    try:
+        s = float(QSettings("CDG 3D TECH", APP_NAME).value("ui_scale", 1.0))
+    except (TypeError, ValueError):
+        return 1.0
+    return s if 0.5 <= s <= 3.0 else 1.0
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv if argv is None else argv)
+
+    # View > UI size scales every widget, font and picture (and the 3D view's pixel ratio) through Qt's own
+    # scale factor, which has to be in the environment before the QApplication exists; hence the restart
+    # when it changes (Paul, 22/10/2026). It multiplies the Windows display scaling, it does not replace it.
+    import os
+    scale = ui_scale()
+    if abs(scale - 1.0) > 1e-6:
+        os.environ["QT_SCALE_FACTOR"] = f"{scale:g}"
 
     # Windows: give the process its own taskbar identity so the icon is ours, not python.exe's
     if sys.platform == "win32":

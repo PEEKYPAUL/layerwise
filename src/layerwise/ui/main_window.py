@@ -152,6 +152,22 @@ class MainWindow(QMainWindow):
         a.setShortcut(QKeySequence("Home"))
         a.triggered.connect(self.viewport.reset_camera)
         v.addAction(a)
+        v.addSeparator()
+        # UI size: one radio item per scale; the choice is saved and the app restarts to apply it
+        from layerwise.app import UI_SCALES, ui_scale
+        from PySide6.QtGui import QActionGroup
+        size_menu = v.addMenu("&UI size")
+        self._ui_scale_group = QActionGroup(self)
+        self._ui_scale_group.setExclusive(True)
+        current = ui_scale()
+        for s in UI_SCALES:
+            a = QAction(f"{s * 100:.0f}%" + ("  (default)" if s == 1.0 else ""), self)
+            a.setCheckable(True)
+            a.setChecked(abs(s - current) < 1e-6)
+            a.setData(s)
+            a.triggered.connect(lambda _c, s=s: self._set_ui_scale(s))
+            self._ui_scale_group.addAction(a)
+            size_menu.addAction(a)
 
         o = self.menuBar().addMenu("&Orientation")
         self.act_rotate = QAction("&Rotate with the rings", self)
@@ -729,6 +745,38 @@ class MainWindow(QMainWindow):
         return report.PreviewInfo(png=png, settings=res.settings.label(), generator="",
                                   seconds=res.seconds, layers=tp.n_layers, moves=len(tp), lengths=lengths,
                                   colours={f: gcode.colour_of(f) for f in lengths})
+
+    def _set_ui_scale(self, scale: float) -> None:
+        """View > UI size: save the choice, then restart so Qt's scale factor can take it (it is read before the
+        application exists). The open model is passed to the new process so it comes straight back."""
+        from layerwise.app import ui_scale
+        if abs(scale - ui_scale()) < 1e-6:
+            return
+        box = QMessageBox(QMessageBox.Icon.Question, APP_NAME,
+                          f"LayerWise restarts to show everything at {scale * 100:.0f}%.",
+                          QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel, self)
+        box.setInformativeText("The open model is reloaded after the restart." if self.model is not None else "")
+        if box.exec() != QMessageBox.StandardButton.Ok:
+            for a in self._ui_scale_group.actions():
+                a.setChecked(abs(float(a.data()) - ui_scale()) < 1e-6)
+            return
+        self.settings.setValue("ui_scale", float(scale))
+        self.settings.sync()
+        self._restart()
+
+    def _restart(self) -> None:
+        """Start a fresh copy of the app with the same model and flags, then close this one."""
+        import sys
+        from PySide6.QtCore import QProcess
+        args = [a for a in sys.argv[1:] if a.startswith("-") and a not in ("--screenshot", "--preview")]
+        if self.model is not None and getattr(self.model, "path", None):
+            args.append(str(self.model.path))
+        if getattr(sys, "frozen", False):
+            program, argv = sys.executable, args
+        else:
+            program, argv = sys.executable, ["-m", "layerwise", *args]
+        QProcess.startDetached(program, argv)
+        QApplication.instance().quit()
 
     def _about(self) -> None:
         QMessageBox.about(

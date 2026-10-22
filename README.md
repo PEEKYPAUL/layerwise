@@ -409,6 +409,15 @@ Refresher - 2 Hour PS.pptx" was read for extra wording; its tips (bridge at 20 m
 "fillet in XY, chamfer in Z", model holes 0.1 to 0.2 mm over) are not in the tips yet, pending Paul's feedback
 on the first cut.
 
+0.4.1 (22/10/2026, Paul: "the UI on the images is super small... at least 30% bigger... and an option in View to
+adjust the UI size for everything"): the tip picture is 450 px wide (was 340). **View > UI size** offers 100 /
+115 / 130 / 150 / 175%; the choice is saved (`ui_scale` in QSettings) and the app restarts to apply it, passing
+the open model and flags to the new process (`MainWindow._restart`, `QProcess.startDetached`). It works through
+Qt's own `QT_SCALE_FACTOR`, set in `app.main` before the QApplication exists, which scales every widget, font,
+picture and the 3D view's pixel ratio together and multiplies the Windows display scaling rather than replacing
+it. The hover tip's cursor mapping now divides VTK's device-pixel event position by the widget's pixel ratio
+(VTK's Qt interactor scales mouse events by the screen's ratio, which the scale factor feeds), checked at 130%.
+
 Not yet done:
 
 - The installer has not been run end to end on a clean PC (expect a SmartScreen warning; nothing is code-signed);

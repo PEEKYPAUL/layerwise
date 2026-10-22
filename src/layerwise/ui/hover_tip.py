@@ -15,7 +15,7 @@ from PySide6.QtWidgets import QFrame, QLabel, QVBoxLayout, QWidget
 from layerwise import brand
 from layerwise.rules import Severity
 
-PICTURE_WIDTH = 340          # logical px; the PNGs are 720 wide, shown at 2x for crisp text on high-DPI screens
+PICTURE_WIDTH = 450          # logical px (Paul 22/10: the first cut at 340 was too small to read); the PNGs are 720 wide
 OFFSET = (16, 18)            # from the cursor, as the old text tip
 
 CAPTIONS: dict[str, str] = {
