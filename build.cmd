@@ -22,6 +22,12 @@ echo LayerWise %VERSION%
 
 if "%~1"=="--no-exe" goto :installer
 
+if not exist "engine\orca-slicer.exe" (
+    echo The slicing engine bundle is missing. Make it from an installed OrcaSlicer first:
+    echo    .venv\Scripts\python.exe tools\make_engine.py
+    exit /b 1
+)
+
 .venv\Scripts\python.exe -m PyInstaller --version >nul 2>&1
 if errorlevel 1 (
     echo Installing PyInstaller into the venv...

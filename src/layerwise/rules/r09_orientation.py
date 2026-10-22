@@ -86,11 +86,17 @@ class OrientationRule(Rule):
             centroid=None, extra={"current": True})]
 
         shown = 0
+        listed: set[tuple] = set()
         for label, R, s in scored:
             if np.allclose(R, np.eye(4)):
                 continue
             if shown >= MAX_SUGGESTIONS:
                 break
+            # two hull faces can lean the same way by a few degrees and score alike: one line is enough
+            key = (label.split(" (")[0], round(s["support_area"]), round(s["height"]), round(s["contact_area"]))
+            if key in listed:
+                continue
+            listed.add(key)
             shown += 1
             delta = s["support_area"] - current["support_area"]
             verdict = ("less" if delta < 0 else "more") + " support than now" if abs(delta) > 1 else "the same support as now"

@@ -21,3 +21,6 @@ tests/models/*.html
 !licence_maker.spec
 # Inno Setup output
 installer/Output/
+
+# The bundled slicing engine (157 MB of binaries): tools\make_engine.py makes it from an installed copy
+engine/

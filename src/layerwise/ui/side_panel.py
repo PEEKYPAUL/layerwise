@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout
 
 from layerwise import brand
 from layerwise.rules import ALL_RULES, Finding, PrinterProfile, RuleResult, Severity
-from layerwise.slicer.orca import INFILL_PATTERNS, PreviewSettings
+from layerwise.slicer.engine import INFILL_PATTERNS, PreviewSettings
 
 OPTIONAL_RULES = ("10",)      # checks that sit outside the DfAM list and are off unless ticked
 
@@ -226,7 +226,7 @@ class SidePanel(QWidget):
         tl.addWidget(note)
         lay.addWidget(gb3)
 
-        # ---- print preview (what Orca is asked to slice with)
+        # ---- print preview (what the slicing engine is asked to slice with)
         gbp = QGroupBox("PRINT PREVIEW")
         pf = QFormLayout(gbp)
         pf.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)

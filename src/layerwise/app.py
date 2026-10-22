@@ -68,14 +68,32 @@ def main(argv: list[str] | None = None) -> int:
             win.open_path(arg)
             break
 
-    # --screenshot PATH: grab the window after it has rendered, then quit (used by the smoke test)
+    # --screenshot PATH: grab the window after it has rendered, then quit (used by the smoke test).
+    # With --preview as well, press Preview G-code first and grab once the toolpaths are up (or after 90 s),
+    # which is the only way to see the frozen build drive the bundled slicing engine.
     if "--screenshot" in argv:
         from PySide6.QtCore import QTimer
+        import time
         out = argv[argv.index("--screenshot") + 1]
 
         def _grab() -> None:
             win.grab().save(out)
             app.quit()
-        QTimer.singleShot(3000, _grab)
+
+        if "--preview" in argv:
+            t0 = time.monotonic()
+
+            def _start() -> None:
+                win.preview_gcode()
+                _poll()
+
+            def _poll() -> None:
+                if win.viewport.previewing or time.monotonic() - t0 > 90:
+                    QTimer.singleShot(800, _grab)
+                else:
+                    QTimer.singleShot(300, _poll)
+            QTimer.singleShot(2500, _start)
+        else:
+            QTimer.singleShot(3000, _grab)
 
     return app.exec()

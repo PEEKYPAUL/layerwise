@@ -47,9 +47,9 @@ what to change. Windows desktop app in the CDG 3D TECH colours.
   the part: a square 40 mm wider than the part's footprint, so every model lands on a plate with room around it.
 - **Hover the model** and a small box by the cursor names every check that struggles or fails on that face, with
   the finding it belongs to (nothing shows on clean faces).
-- **Preview G-code** (beside Run Simulation, F7) slices the part with the OrcaSlicer installed on the PC at the
-  **Print preview** settings (walls, top and bottom layers, infill pattern and density, with the two 4-5-5 card
-  presets as one-click chips) and draws the toolpaths over a ghost of the model in Orca's colours. A layer slider
+- **Preview G-code** (beside Run Simulation, F7) slices the part with the slicing engine that ships inside
+  LayerWise at the **Print preview** settings (walls, top and bottom layers, infill pattern and density, with the
+  two 4-5-5 card presets as one-click chips) and draws the toolpaths over a ghost of the model. A layer slider
   on the right edge plays the print from the bed up, the legend bottom-left lists each feature with its length and
   hides it on a tick, **Back to checks** (or Esc) returns to the DfAM colouring. See "Print preview" below.
 - **Run Simulation** (bottom of the left pane, F6) switches every check on, runs them behind the progress box and
@@ -109,7 +109,9 @@ run.cmd
 ```
 
 `run.cmd path\to\model.step` opens a model straight away.
-`run.cmd model.stl --screenshot out.png` renders the window to a file and exits (used for smoke tests).
+`run.cmd model.stl --screenshot out.png` renders the window to a file and exits (used for smoke tests); add
+`--preview` to press Preview G-code first and grab once the toolpaths are up, which is how the frozen build's
+bundled slicing engine is checked (`dist\LayerWise\LayerWise.exe part.stp --no-licence-check --preview --screenshot out.png`).
 
 Developer scripts:
 
@@ -182,7 +184,7 @@ Measured on the build box on 16/10/2026 (Python 3.12.10, PyInstaller 6.22.3, Inn
 | | |
 |---|---|
 | `dist\LayerWise` on disk | 790 MB (1,093 files) |
-| `LayerWise-Setup-<version>.exe` (lzma2/ultra64, solid) | 152 MB |
+| `LayerWise-Setup-<version>.exe` (lzma2/ultra64, solid) | 152 MB (207 MB from 0.3.0, with the slicing engine inside) |
 | PyInstaller build | about 8 minutes |
 | Inno Setup compile | about 3 minutes |
 | First launch of a fresh build, `dfam_test_holes.step` loaded and all ten checks run | about 8 s to the window |
@@ -195,29 +197,46 @@ seconds more while Windows reads the VTK and OpenCascade DLLs from disk for the 
 
 The size is the stack: VTK alone is about 265 MB of DLLs, OpenCascade about 170 MB, Qt about 100 MB.
 
-## Print preview (OrcaSlicer)
+## Print preview (the bundled slicing engine)
 
-LayerWise does not slice. It drives the OrcaSlicer that is already installed on the PC through its command line
-and reads the G-code Orca writes. Orca is AGPL-3.0, so none of its code is in LayerWise: it runs as a separate
-program, on the user's own copy, and LayerWise stays proprietary. The product never names it (Paul, 20/10): every
+LayerWise does not slice. It drives OrcaSlicer's command-line program, which ships inside the installation as
+`engine\` (`_internal\engine\` in the frozen app), and reads the G-code it writes. Orca is AGPL-3.0, so none of
+its code is in LayerWise: it runs as a separate program and LayerWise never links to it, which keeps LayerWise
+proprietary; its LICENSE.txt and a NOTICE.txt (what it is, where its source is) sit in that folder, and the About
+box says a third-party engine is included. The product never names it otherwise (Paul, 20/10 and 22/10): every
 user-facing string says "the slicing engine", the status bar says "sliced in 2.7 s", and the reports say "Sliced in".
-When the engine is missing, Preview G-code offers the download link and **Help > Locate the slicing engine...** for
-an unusual install path (remembered in Settings). This README and the code keep the real name so the next developer
-knows what is being driven.
+This README and the code keep the real name so the next developer knows what is being driven.
 
-What happens on the button (`src/layerwise/slicer/orca.py`):
+Why bundled (0.3.0, 22/10): up to 0.2.2 the app used whatever Orca was installed on the PC, with a download link and
+**Help > Locate the slicing engine...** when it was missing. A friend of Paul's trying LayerWise hit "exit code
+3221225477" (0xC0000005, an access violation inside the engine) on a part that slices in 1.8 s here; his Orca
+version is unknown, and older releases had a known CLI segfault on `--slice` / `--export-3mf`. Shipping one known
+engine version removes that whole class of problem, and the Locate item and download dialog are gone with it.
+
+The bundle is made by `tools\make_engine.py` from an installed OrcaSlicer (default `C:\Program Files\OrcaSlicer`):
+the top-level exe and DLLs (OrcaSlicer.dll alone is 120 MB), LICENSE.txt, and `resources\profiles\Custom*` (the
+generic printers the machine preset inherits), 157 MB in all against the 372 MB install. The fonts, images, web
+UI, translations, printer database and HMS data are the GUI's and stay out. `engine\` is git-ignored (the DLL is
+over GitHub's 100 MB file limit); run the tool once per checkout and `layerwise.spec` / `build.cmd` refuse to build
+without it. VERSION.txt holds the version the engine reports (`--debug 4 --help` writes it to its log; the binaries
+carry no version resource).
+
+What happens on the button (`src/layerwise/slicer/engine.py`):
 
 1. The current mesh (STL, OBJ, 3MF or the STEP's triangulation, in its current orientation) goes out as an STL to
-   `%LOCALAPPDATA%\LayerWise\orca\<key>\`, the key being a hash of the triangles, the profile and the settings.
+   `%LOCALAPPDATA%\LayerWise\slicer\<key>\`, the key being a hash of the triangles, the profile and the settings.
    It is written already centred on the bed with its floor at Z 0, and the bed in the machine preset is sized to
    the part (250 mm square or the footprint plus 40 mm, whichever is bigger), so no part is ever refused for size.
 2. Three preset files are written there. The machine preset inherits Orca's own generic `MyKlipper <nozzle> nozzle`
    printer (vendor Custom, shipped with every Orca) and overrides the nozzle and a `G92 E0` layer change; a
    home-made printer has no "system name" and fails Orca's compatibility check. The process preset carries the
    profile's layer height and line width plus the Print preview settings; the filament is a plain PLA.
-3. `orca-slicer.exe --load-settings machine;process --load-filaments filament --arrange 0 --orient 0 --slice 0
-   --export-3mf out.3mf model.stl` runs hidden, in that folder (its working folder must be writable or it exits in
-   silence), off the UI thread behind a progress box. 2 to 10 s on the parts tried so far. `--arrange 0` matters:
+3. `orca-slicer.exe --debug 4 --load-settings machine;process --load-filaments filament --arrange 0 --orient 0
+   --slice 0 --export-3mf out.3mf model.stl` runs hidden, in that folder (its working folder must be writable or it
+   exits in silence), off the UI thread behind a progress box. 2 to 10 s on the parts tried so far. `--debug 4`
+   makes it log every stage to `00000.log` there (about 400 lines), so when it fails the message box names the
+   exit code in plain words ("crashed (access violation)") and **Show details** carries the engine, its version,
+   the folder, stderr and the log's last 60 lines, ready to email to Paul. `--arrange 0` matters:
    without it Orca's auto-arrange turns a part 90° about Z whenever that packs better (the 0.2.0 preview came back
    rotated on a real part, 21/10), and the 3mf's `transform` carries the rotation. Orca keeps `--orient 0` by
    default, but it is spelled out so a later Orca cannot change that.
@@ -241,28 +260,31 @@ shift a little between Orca releases.
 
 ```
 src/layerwise/
-  app.py            entry point, Qt setup, --screenshot flag
+  app.py            entry point, Qt setup, --screenshot / --preview smoke flags
   report.py         HTML and PDF report export (inline CSS / QTextDocument, embedded PNG views)
   brand.py          CDG palette, light + dark themes, stylesheet builder
   model/            loader.py (all formats -> LoadedModel, transform()), step_loader.py (OpenCascade)
   rules/            base.py (Rule, RuleResult, Finding, PrinterProfile), geometry.py (ceilings, cylinders, rays, hull),
                     r01_overhang.py ... r10_settings.py
-  slicer/           orca.py (find and drive orca-slicer.exe, presets, cache key), gcode.py (G-code -> segments per feature)
+  slicer/           engine.py (find and drive the bundled engine, presets, cache key, failure details),
+                    gcode.py (G-code -> segments per feature)
   ui/               main_window.py, side_panel.py, viewport.py, gizmos.py (rotate rings, lay on face),
                     transform_panel.py (the floating rotate panel), viewcube.py (Fusion-style view cube),
                     preview_overlay.py (the layer slider and legend of the G-code preview)
 assets/             layerwise.ico + branding/ (SVG + PNG logo and icon) + ui/ (arrow icons)
 installer/          layerwise.iss (Inno Setup); layerwise.spec + build.cmd at the root
-tools/              make_branding.py
+tools/              make_branding.py, make_engine.py (the slicing engine bundle), make_licence.py, licence_maker.py
+engine/             the bundled slicing engine (git-ignored; made by tools/make_engine.py)
 tests/              check_rules.py, models/make_test_models.py
 docs/screenshots/
 ```
 
 ## Status and next steps
 
-As of 21/10/2026 (0.2.2): all ten checks, the orientation tools, reports, themes, view cube, hover tips, licensing,
-the Licence Maker and the G-code preview are built and verified on the generated test parts and four real ones,
-and the installer runs from its folder on the build PC. Read down for each release.
+As of 22/10/2026 (0.3.0): all ten checks, the orientation tools, reports, themes, view cube, hover tips, licensing,
+the Licence Maker and the G-code preview (with the slicing engine now inside the installer) are built and verified
+on the generated test parts and five real ones, and the installer runs from its folder on the build PC. Read down
+for each release.
 
 First real part (20/10/2026, a 35k-triangle STL): the installed 0.1.0 sat at "operation 10" for ever. The frozen
 build was missing the `embreex` package metadata that its import reads, so trimesh fell back without a word to its
@@ -317,12 +339,25 @@ walls, all 5.5° off vertical"), the total area and one piece of advice written 
 the camera flies to their area-weighted centre. Rule 09's orientation candidates and rule 10's settings card have
 no kind and are never collated. The ring's report went from seven pages to three; the panel shows one line.
 
+0.3.0 (22/10/2026, a friend of Paul's trying the app): his Preview G-code failed with "exit code 3221225477", an
+access violation inside whatever OrcaSlicer his PC had, on a 20k-triangle STEP that slices in 1.8 s on the build
+box. The slicing engine now ships inside LayerWise (`engine\`, made by `tools\make_engine.py`, see "Print preview"),
+so every PC runs the version this code was tested with; **Help > Locate the slicing engine...**, the download
+dialog and the remembered engine path are gone, and a missing bundle just says to reinstall. The engine runs with
+`--debug 4`, and a failure box now says what happened in words and carries the engine's log behind Show details.
+Paul also asked that nothing hint at the engine's maker: the module is `slicer/engine.py`, the work folder is
+`%LOCALAPPDATA%\LayerWise\slicer\`, and the About box says only that a third-party engine is included (its licence
+and notice sit in the engine folder, which the AGPL asks for). Rule 09 also stopped listing one orientation twice:
+on the ring two chamfer faces both read "-Y (33° off)"; a leaning face now says which way it leans ("-Y (33° off,
+leaning +X)") and candidates that score alike under one name are listed once. The installer grows by the engine.
+
 Not yet done:
 
 - The installer has not been run end to end on a clean PC (expect a SmartScreen warning; nothing is code-signed);
   only the upgrade install on the build PC has been tried.
-- One real STL has been through it (above); no real STEP yet, and meshes past 40k faces are untested (the ray-cast
-  checks sample at 40k faces).
+- Real parts so far: three STLs (35k, 80k and 218k triangles) and one 20k-triangle STEP; meshes past 40k faces
+  go through the ray-cast checks sampled at 40k faces.
+- A PC where the bundled engine itself crashes has not been seen; the Show details log is what to ask for.
 - OBJ and 3MF loading is untested with real files. Rule 09 has no load-direction input.
 - Paul's own PC holds a dev licence; customer keys come from the Licence Maker (see Licensing).
 

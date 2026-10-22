@@ -43,6 +43,12 @@ datas = [
     (str(ROOT / "assets" / "branding" / "layerwise-icon-256.png"), str(Path("assets") / "branding")),
     (str(ROOT / "assets" / "ui"), str(Path("assets") / "ui")),
 ]
+# The slicing engine ships inside the app (engine\ in the repo, made by tools\make_engine.py; git-ignored,
+# 157 MB). It is copied as data, untouched, into _internal\engine\ and found there by slicer/engine.py.
+_engine = ROOT / "engine"
+if not (_engine / "orca-slicer.exe").is_file():
+    raise SystemExit("engine\\orca-slicer.exe is missing: run  .venv\\Scripts\\python.exe tools\\make_engine.py  first")
+datas.append((str(_engine), "engine"))
 # embreex reads its own version from package metadata at import time. Without the dist-info the import
 # raises, trimesh quietly falls back to its pure-Python ray caster, and the thickness check (rule 10)
 # takes minutes on a real part (found 20/10/2026 on a 35k-triangle STL: "stuck at operation 10").

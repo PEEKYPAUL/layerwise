@@ -451,7 +451,15 @@ def candidate_orientations(model: LoadedModel) -> list[tuple[str, np.ndarray]]:
                 n = n / np.linalg.norm(n)
                 k = int(np.argmax(np.abs(n)))
                 tilt = math.degrees(math.acos(min(abs(float(n[k])), 1.0)))
-                facing = ("+" if n[k] > 0 else "-") + "XYZ"[k] + (f" ({tilt:.0f}° off)" if tilt > 2 else "")
+                facing = ("+" if n[k] > 0 else "-") + "XYZ"[k]
+                if tilt > 2:
+                    # say which way it leans, so two faces that lean off the same axis in different
+                    # directions get different names (a ring's chamfers gave two "-Y (33° off)" lines)
+                    rest = np.abs(n).copy()
+                    rest[k] = -1.0
+                    j = int(np.argmax(rest))
+                    lean = ("+" if n[j] > 0 else "-") + "XYZ"[j]
+                    facing += f" ({tilt:.0f}° off, leaning {lean})"
                 dirs.append((f"Lay the {facing} face down ({areas[i]:.0f} mm²)", n))
         except Exception:
             pass

@@ -5,8 +5,8 @@ from pathlib import Path
 
 import numpy as np
 import trimesh.transformations as tf
-from PySide6.QtCore import QSettings, Qt, QThread, QTimer, QUrl, Signal
-from PySide6.QtGui import QAction, QDesktopServices, QDragEnterEvent, QDropEvent, QKeySequence, QShortcut
+from PySide6.QtCore import QSettings, Qt, QThread, QTimer, Signal
+from PySide6.QtGui import QAction, QDragEnterEvent, QDropEvent, QKeySequence, QShortcut
 from PySide6.QtWidgets import QApplication, QFileDialog, QMainWindow, QMessageBox, QProgressDialog, QSplitter
 
 from layerwise import APP_NAME, __version__, brand, licence, report
@@ -17,14 +17,14 @@ from layerwise.rules.r09_orientation import best_orientation
 from layerwise.ui.export_dialog import ExportDialog
 from layerwise.ui.licence_dialog import LicenceDialog
 from layerwise.ui.side_panel import SidePanel
-from layerwise.slicer import orca
+from layerwise.slicer import engine
 from layerwise.ui.viewport import Viewport
 
 
 class _SliceWorker(QThread):
     """Runs the slicing engine off the UI thread; the progress box stays live and Cancel just ignores the result."""
     done = Signal(object)
-    failed = Signal(str)
+    failed = Signal(str, str)          # message, details (the engine's log for the Show details button)
 
     def __init__(self, exe, mesh, profile, settings, parent=None) -> None:
         super().__init__(parent)
@@ -32,9 +32,9 @@ class _SliceWorker(QThread):
 
     def run(self) -> None:
         try:
-            self.done.emit(orca.slice_mesh(*self._args))
+            self.done.emit(engine.slice_mesh(*self._args))
         except Exception as exc:      # reported in a box, never a crash
-            self.failed.emit(str(exc))
+            self.failed.emit(str(exc), getattr(exc, "details", ""))
 
 
 class MainWindow(QMainWindow):
@@ -79,9 +79,9 @@ class MainWindow(QMainWindow):
         self.panel.previewSettingsChanged.connect(self._save_preview_settings)
         self.viewport.legend.closeRequested.connect(self.exit_preview)
         QShortcut(QKeySequence(Qt.Key.Key_Escape), self, activated=self._escape)
-        self._preview_cache: dict[str, orca.SliceResult] = {}
+        self._preview_cache: dict[str, engine.SliceResult] = {}
         self._preview_worker: _SliceWorker | None = None
-        self._preview_result: orca.SliceResult | None = None
+        self._preview_result: engine.SliceResult | None = None
         self.panel.set_preview_settings(self._load_preview_settings())
         self.panel.autoOrientRequested.connect(self._auto_orient)
         self.panel.resetOrientationRequested.connect(self._reset_orientation)
@@ -192,10 +192,6 @@ class MainWindow(QMainWindow):
         o.addAction(a)
 
         h = self.menuBar().addMenu("&Help")
-        a = QAction("Locate the &slicing engine...", self)
-        a.setToolTip("Tell LayerWise where the slicing engine is installed when it is not in the usual place.")
-        a.triggered.connect(self.locate_orca)
-        h.addAction(a)
         a = QAction("&Licence...", self)
         a.triggered.connect(lambda: self.show_licence())
         h.addAction(a)
@@ -468,8 +464,8 @@ class MainWindow(QMainWindow):
             f"Simulation complete: {len(self.results)} checks run, coloured by the worst result per face.")
 
     # ---- G-code preview (OrcaSlicer) ------------------------------------------------------------
-    def _load_preview_settings(self) -> orca.PreviewSettings:
-        ps = orca.PreviewSettings()
+    def _load_preview_settings(self) -> engine.PreviewSettings:
+        ps = engine.PreviewSettings()
         try:
             ps.walls = int(self.settings.value("preview/walls", ps.walls))
             ps.top_layers = int(self.settings.value("preview/top", ps.top_layers))
@@ -477,7 +473,7 @@ class MainWindow(QMainWindow):
             ps.infill_pattern = str(self.settings.value("preview/infill", ps.infill_pattern))
             ps.infill_density = int(self.settings.value("preview/density", ps.infill_density))
         except (TypeError, ValueError):
-            ps = orca.PreviewSettings()
+            ps = engine.PreviewSettings()
         return ps
 
     def _save_preview_settings(self) -> None:
@@ -488,38 +484,6 @@ class MainWindow(QMainWindow):
         self.settings.setValue("preview/infill", ps.infill_pattern)
         self.settings.setValue("preview/density", ps.infill_density)
 
-    def orca_exe(self) -> Path | None:
-        return orca.find_orca(str(self.settings.value("orca_path", "")) or None)
-
-    def locate_orca(self) -> Path | None:
-        """Help > Locate the slicing engine: pick its program by hand and remember it."""
-        start = str(self.orca_exe() or Path.home())
-        path, _ = QFileDialog.getOpenFileName(self, "Locate the slicing engine", start, "Slicing engine (*.exe)")
-        if not path:
-            return None
-        self.settings.setValue("orca_path", path)
-        self.statusBar().showMessage(f"Slicing engine: {path}")
-        return Path(path)
-
-    def _ask_for_orca(self) -> Path | None:
-        box = QMessageBox(self)
-        box.setIcon(QMessageBox.Icon.Information)
-        box.setWindowTitle(APP_NAME)
-        box.setText("The slicing engine was not found on this PC.")
-        box.setInformativeText("Preview G-code slices the part with a slicing engine installed on this PC and draws "
-                               "its toolpaths. Install it (free) and try again, or point LayerWise at it if it "
-                               "lives somewhere unusual.")
-        b_dl = box.addButton("Download the slicing engine", QMessageBox.ButtonRole.ActionRole)
-        b_loc = box.addButton("Locate it...", QMessageBox.ButtonRole.ActionRole)
-        box.addButton(QMessageBox.StandardButton.Cancel)
-        box.exec()
-        if box.clickedButton() is b_dl:
-            QDesktopServices.openUrl(QUrl(orca.ORCA_DOWNLOAD_URL))
-            return None
-        if box.clickedButton() is b_loc:
-            return self.locate_orca()
-        return None
-
     def preview_gcode(self) -> None:
         """Preview G-code: slice the current mesh with the engine off the UI thread, then draw the toolpaths."""
         if self.model is None:
@@ -527,14 +491,14 @@ class MainWindow(QMainWindow):
             return
         if self._preview_worker is not None:
             return
-        exe = self.orca_exe()
+        exe = engine.find_engine()
         if exe is None:
-            exe = self._ask_for_orca()
-            if exe is None:
-                return
+            QMessageBox.warning(self, APP_NAME, "The slicing engine is missing from this copy of LayerWise.\n\n"
+                                "Reinstall LayerWise to put it back.")
+            return
         profile = self.panel.profile()
         settings = self.panel.preview_settings()
-        key = orca.mesh_key(self.model.mesh, profile, settings)
+        key = engine.mesh_key(self.model.mesh, profile, settings)
         cached = self._preview_cache.get(key)
         if cached is not None:
             self._show_preview(cached)
@@ -560,7 +524,7 @@ class MainWindow(QMainWindow):
         def on_done(result: object) -> None:
             cancelled = dlg.wasCanceled()
             finish()
-            if cancelled or not isinstance(result, orca.SliceResult):
+            if cancelled or not isinstance(result, engine.SliceResult):
                 self.statusBar().showMessage("Preview cancelled.")
                 return
             if len(self._preview_cache) >= 6:
@@ -568,20 +532,25 @@ class MainWindow(QMainWindow):
             self._preview_cache[key] = result
             self._show_preview(result)
 
-        def on_failed(message: str) -> None:
+        def on_failed(message: str, details: str) -> None:
             cancelled = dlg.wasCanceled()
             finish()
             if cancelled:
                 self.statusBar().showMessage("Preview cancelled.")
                 return
             self.statusBar().showMessage("The part could not be sliced.")
-            QMessageBox.warning(self, APP_NAME, "The part could not be sliced.\n\n" + message)
+            box = QMessageBox(QMessageBox.Icon.Warning, APP_NAME, "The part could not be sliced.", parent=self)
+            box.setInformativeText(message)
+            if details:
+                box.setDetailedText(details)
+            box.setStandardButtons(QMessageBox.StandardButton.Ok)
+            box.exec()
 
         worker.done.connect(on_done)
         worker.failed.connect(on_failed)
         worker.start()
 
-    def _show_preview(self, result: orca.SliceResult) -> None:
+    def _show_preview(self, result: engine.SliceResult) -> None:
         self._preview_result = result
         self.viewport.show_toolpaths(result.toolpaths)
         tp = result.toolpaths
@@ -767,7 +736,9 @@ class MainWindow(QMainWindow):
             f"<b style='color:#142A79;font-size:14pt'>{APP_NAME} {__version__}</b><br>"
             "DfAM checker for FDM 3D printing.<br><br>"
             "Loads STEP, STL, OBJ and 3MF models and checks them against the ten rules of the DfAM cheat sheet.<br><br>"
-            "CDG 3D TECH &nbsp;|&nbsp; designed by Paul Sharman")
+            "CDG 3D TECH &nbsp;|&nbsp; designed by Paul Sharman<br><br>"
+            "<span style='color:#808080;font-size:8pt'>Print preview uses a third-party slicing engine, included as a "
+            "separate program; its licence and notice are in the engine folder of this installation.</span>")
 
     def dragEnterEvent(self, e: QDragEnterEvent) -> None:
         if e.mimeData().hasUrls():

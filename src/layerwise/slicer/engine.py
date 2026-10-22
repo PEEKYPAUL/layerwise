@@ -1,15 +1,22 @@
-"""Drive the OrcaSlicer that is installed on this PC from the command line and bring its G-code back.
+"""Drive the slicing engine that ships inside LayerWise from the command line and bring its G-code back.
 
-Orca is AGPL-3.0, so none of its code lives in LayerWise: it runs as a separate program on the user's own
-installed copy. LayerWise writes three small preset files, points Orca at an STL of the current mesh, and
-reads `Metadata/plate_1.gcode` out of the 3mf Orca exports.
+The engine is OrcaSlicer's command-line program, carried in the `engine\\` folder of the installation (the
+bundle is made by `tools\\make_engine.py` from an installed copy, and `layerwise.spec` packs it). Orca is
+AGPL-3.0, so none of its code lives in LayerWise: it runs as a separate program, its licence and a notice sit
+beside it in that folder, and nothing the user sees names it. Bundling it means every PC slices with the same
+engine version this code was tested against (a friend's PC with an older install crashed its command line
+with an access violation, 22/10/2026: older releases had a known CLI segfault on --slice / --export-3mf).
 
-Things the command line insists on (found 20/10/2026 with Orca 2.4.2):
+LayerWise writes three small preset files, points the engine at an STL of the current mesh, and reads
+`Metadata/plate_1.gcode` out of the 3mf it exports.
+
+Things the command line insists on (found 20/10/2026 with version 2.4.2):
 - its working folder must be writable or it exits in silence;
 - a preset file needs a "type" key, and a process preset has to name a printer it is compatible with. A
-  home-made machine preset has no "system name" and fails that check, so ours inherits Orca's own generic
-  "MyKlipper <nozzle> nozzle" printer (vendor Custom), which every Orca install ships;
-- relative extrusion needs "G92 E0" at each layer change (our machine preset sets it).
+  home-made machine preset has no "system name" and fails that check, so ours inherits the engine's own generic
+  "MyKlipper <nozzle> nozzle" printer (vendor Custom, in resources/profiles), which the bundle carries;
+- relative extrusion needs "G92 E0" at each layer change (our machine preset sets it);
+- `--debug 4` makes it log every stage to `00000.log` in the working folder, so a crash leaves a trail.
 """
 from __future__ import annotations
 
@@ -18,6 +25,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import zipfile
@@ -29,9 +37,11 @@ import numpy as np
 from layerwise.rules import PrinterProfile
 from layerwise.slicer import gcode
 
-ORCA_DOWNLOAD_URL = "https://github.com/SoftFever/OrcaSlicer/releases/latest"
+ENGINE_EXE = "orca-slicer.exe"
+ENGINE_FOLDER = "engine"
+DEBUG_LEVEL = "4"                                  # 0 fatal .. 5 trace; 4 logs every stage, ~400 lines a slice
 
-INFILL_PATTERNS: list[tuple[str, str]] = [        # (label, Orca key)
+INFILL_PATTERNS: list[tuple[str, str]] = [        # (label, engine key)
     ("Gyroid", "gyroid"),
     ("Grid", "grid"),
     ("Rectilinear", "zig-zag"),
@@ -45,7 +55,7 @@ INFILL_PATTERNS: list[tuple[str, str]] = [        # (label, Orca key)
     ("Adaptive cubic", "adaptivecubic"),
 ]
 
-GENERIC_NOZZLES = (0.2, 0.4, 0.6, 0.8)             # the MyKlipper variants Orca ships
+GENERIC_NOZZLES = (0.2, 0.4, 0.6, 0.8)             # the MyKlipper variants the engine ships
 
 
 @dataclass
@@ -54,7 +64,7 @@ class PreviewSettings:
     walls: int = 4
     top_layers: int = 5
     bottom_layers: int = 5
-    infill_pattern: str = "gyroid"         # Orca key
+    infill_pattern: str = "gyroid"         # engine key
     infill_density: int = 30               # percent
 
     def label(self) -> str:
@@ -66,44 +76,59 @@ class PreviewSettings:
 class SliceResult:
     toolpaths: gcode.Toolpaths
     seconds: float
-    orca_version: str
+    engine_version: str
     settings: PreviewSettings
     profile: PrinterProfile
     gcode_path: Path
 
 
-class OrcaError(RuntimeError):
-    pass
+class EngineError(RuntimeError):
+    """The slice failed. `details` carries the engine's log tail for the Show details button."""
+
+    def __init__(self, message: str, details: str = "") -> None:
+        super().__init__(message)
+        self.details = details
 
 
-class OrcaMissing(OrcaError):
+class EngineMissing(EngineError):
     pass
 
 
 # ---- finding the program ------------------------------------------------------------------------
-def candidates() -> list[Path]:
+def bundled_engine() -> Path:
+    """Where the shipped engine lives: `_internal\\engine\\` in the frozen app, `engine\\` in the repo."""
+    if getattr(sys, "frozen", False):
+        root = Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent))
+    else:
+        root = Path(__file__).resolve().parents[3]
+    return root / ENGINE_FOLDER / ENGINE_EXE
+
+
+def installed_candidates() -> list[Path]:
+    """Copies installed on this PC, a fallback for the developer's checkout before make_engine.py has run."""
     out = []
     for env in ("ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"):
         base = os.environ.get(env)
         if base:
-            out.append(Path(base) / "OrcaSlicer" / "orca-slicer.exe")
+            out.append(Path(base) / "OrcaSlicer" / ENGINE_EXE)
     local = os.environ.get("LOCALAPPDATA")
     if local:
-        out.append(Path(local) / "Programs" / "OrcaSlicer" / "orca-slicer.exe")
-    w = shutil.which("orca-slicer")
+        out.append(Path(local) / "Programs" / "OrcaSlicer" / ENGINE_EXE)
+    w = shutil.which(ENGINE_EXE)
     if w:
         out.append(Path(w))
     return out
 
 
-def find_orca(preferred: str | None = None) -> Path | None:
-    """The orca-slicer.exe to use: the path from Settings when it exists, else the usual install spots."""
-    if preferred:
-        p = Path(preferred)
-        if p.is_file():
-            return p
+def find_engine() -> Path | None:
+    """The engine to use: the bundled one; in a checkout without the bundle, an installed copy."""
+    exe = bundled_engine()
+    if exe.is_file():
+        return exe
+    if getattr(sys, "frozen", False):
+        return None
     seen = set()
-    for c in candidates():
+    for c in installed_candidates():
         if c in seen:
             continue
         seen.add(c)
@@ -112,12 +137,11 @@ def find_orca(preferred: str | None = None) -> Path | None:
     return None
 
 
-def orca_version(exe: Path) -> str:
-    """Orca's version from the resources folder next to the exe (the exe itself carries no version info)."""
-    for name in ("version.txt", "resources/version.txt"):
-        p = exe.parent / name
-        if p.is_file():
-            return p.read_text(errors="replace").strip()
+def engine_version(exe: Path) -> str:
+    """The version make_engine.py recorded beside the bundle (the exe itself carries no version info)."""
+    p = exe.parent / "VERSION.txt"
+    if p.is_file():
+        return p.read_text(errors="replace").strip()
     return ""
 
 
@@ -128,9 +152,9 @@ def _nearest_generic(nozzle: float) -> float:
 
 def write_presets(folder: Path, profile: PrinterProfile, settings: PreviewSettings,
                   bed_mm: float = 250.0, height_mm: float = 250.0) -> tuple[Path, Path, Path]:
-    """Three complete preset files. The machine inherits Orca's generic Klipper printer for the nozzle size
-    (that gives it the system name the compatibility check wants) and overrides what matters here. The bed is
-    square, `bed_mm` a side, and `height_mm` tall: big enough for the part, never a reason to refuse it."""
+    """Three complete preset files. The machine inherits the engine's generic Klipper printer for the nozzle
+    size (that gives it the system name the compatibility check wants) and overrides what matters here. The
+    bed is square, `bed_mm` a side, and `height_mm` tall: big enough for the part, never a reason to refuse it."""
     folder.mkdir(parents=True, exist_ok=True)
     nozzle = float(profile.nozzle_mm)
     parent = f"MyKlipper {_nearest_generic(nozzle):g} nozzle"
@@ -188,17 +212,17 @@ def mesh_key(mesh, profile: PrinterProfile, settings: PreviewSettings) -> str:
 
 
 def work_folder() -> Path:
-    base = Path(os.environ.get("LOCALAPPDATA", tempfile.gettempdir())) / "LayerWise" / "orca"
+    base = Path(os.environ.get("LOCALAPPDATA", tempfile.gettempdir())) / "LayerWise" / "slicer"
     base.mkdir(parents=True, exist_ok=True)
     return base
 
 
 def slice_mesh(exe: Path, mesh, profile: PrinterProfile, settings: PreviewSettings,
                timeout_s: float = 180.0, log=None) -> SliceResult:
-    """Export the mesh as STL, slice it with Orca, parse the G-code, and align it with the mesh.
+    """Export the mesh as STL, slice it with the engine, parse the G-code, and align it with the mesh.
 
-    The part goes to Orca already centred on a bed sized to fit it, with `--arrange 0 --orient 0` so Orca
-    leaves it exactly as oriented (its auto-arrange otherwise turns a part 90° about Z whenever that packs
+    The part goes to the engine already centred on a bed sized to fit it, with `--arrange 0 --orient 0` so it
+    is left exactly as oriented (its auto-arrange otherwise turns a part 90° about Z whenever that packs
     better, found 21/10/2026 on a real part). The toolpaths are then shifted back so they lie over the model
     where it sits in the viewport (outer-wall extents are half a line width inside the mesh's)."""
     folder = work_folder() / mesh_key(mesh, profile, settings)[:16]
@@ -220,8 +244,8 @@ def slice_mesh(exe: Path, mesh, profile: PrinterProfile, settings: PreviewSettin
     out = folder / "out.3mf"
     if out.exists():
         out.unlink()
-    cmd = [str(exe), "--load-settings", f"{machine};{process}", "--load-filaments", str(filament),
-           "--arrange", "0", "--orient", "0", "--slice", "0", "--export-3mf", out.name, str(stl)]
+    cmd = [str(exe), "--debug", DEBUG_LEVEL, "--load-settings", f"{machine};{process}", "--load-filaments",
+           str(filament), "--arrange", "0", "--orient", "0", "--slice", "0", "--export-3mf", out.name, str(stl)]
     t0 = time.perf_counter()
     kwargs = {}
     if os.name == "nt":
@@ -229,27 +253,27 @@ def slice_mesh(exe: Path, mesh, profile: PrinterProfile, settings: PreviewSettin
     try:
         r = subprocess.run(cmd, cwd=str(folder), capture_output=True, text=True, timeout=timeout_s, **kwargs)
     except subprocess.TimeoutExpired as exc:
-        raise OrcaError(f"The slicing engine took longer than {timeout_s:.0f} s and was stopped.") from exc
+        raise EngineError(f"The slicing engine took longer than {timeout_s:.0f} s and was stopped.",
+                          _details(exe, folder, None)) from exc
     except OSError as exc:
-        raise OrcaError(f"Could not start the slicing engine:\n{exc}") from exc
+        raise EngineError(f"Could not start the slicing engine:\n{exc}", _details(exe, folder, None)) from exc
     seconds = time.perf_counter() - t0
     if log is not None:
-        log(f"orca exit {r.returncode} in {seconds:.1f}s")
+        log(f"engine exit {r.returncode} in {seconds:.1f}s")
     if not out.exists():
-        tail = _log_tail(folder, r)
-        raise OrcaError("The slicing engine did not produce a slice.\n\nIt said:\n" + tail)
+        raise EngineError(_failure_text(r), _details(exe, folder, r))
     with zipfile.ZipFile(out) as z:
         names = [n for n in z.namelist() if n.startswith("Metadata/plate_") and n.endswith(".gcode")]
         if not names:
-            raise OrcaError("The slicing engine's output has no G-code in it.")
+            raise EngineError("The slicing engine's output has no G-code in it.", _details(exe, folder, r))
         text = z.read(sorted(names)[0]).decode("utf-8", "replace")
     gpath = folder / "plate_1.gcode"
     gpath.write_text(text, encoding="utf-8")
     tp = gcode.parse(text)
     if len(tp) == 0:
-        raise OrcaError("The G-code has no extrusion moves to show.")
+        raise EngineError("The G-code has no extrusion moves to show.", _details(exe, folder, r))
     _align(tp, mesh, profile)
-    return SliceResult(toolpaths=tp, seconds=seconds, orca_version=tp.generator or orca_version(exe),
+    return SliceResult(toolpaths=tp, seconds=seconds, engine_version=engine_version(exe) or tp.generator,
                        settings=settings, profile=profile, gcode_path=gpath)
 
 
@@ -272,12 +296,42 @@ def _align(tp: gcode.Toolpaths, mesh, profile: PrinterProfile) -> None:
     tp.shift(float(dx), float(dy), dz)
 
 
-def _log_tail(folder: Path, r: subprocess.CompletedProcess) -> str:
-    parts = []
-    err = (r.stderr or "").strip()
-    if err:
-        parts.append(err.splitlines()[-1])
+_NOISE = ("OpenGL", "GLFW", "thumbnail")           # the engine tries to render a thumbnail; failing that is normal
+
+
+def _failure_text(r: subprocess.CompletedProcess) -> str:
+    """One readable sentence about why the engine produced nothing."""
+    code = r.returncode
+    if code is not None and code < 0:
+        code += 2 ** 32
+    if code == 0xC0000005:
+        why = "The slicing engine crashed (access violation)"
+    elif code == 0xC000007B:
+        why = "The slicing engine could not start (a program file is damaged or missing)"
+    elif code:
+        why = f"The slicing engine stopped with exit code {code} (0x{code:08X})"
+    else:
+        why = "The slicing engine finished without writing a slice"
+    err = (r.stderr or "").strip().splitlines()
+    tail = [l for l in err if not any(n in l for n in _NOISE)]
+    text = why + "."
+    if tail:
+        text += "\n\nIt said:\n" + tail[-1]
+    return text + "\n\nClick Show details for the engine's log, and send it to paul.sharman@cdg.uk.com if it keeps happening."
+
+
+def _details(exe: Path, folder: Path, r: subprocess.CompletedProcess | None) -> str:
+    """Everything a bug report needs: engine, folder, exit code, stderr and the log's last 60 lines."""
+    lines = [f"Engine: {exe}", f"Engine version: {engine_version(exe) or 'unknown'}", f"Work folder: {folder}"]
+    if r is not None:
+        lines.append(f"Exit code: {r.returncode}")
+        err = (r.stderr or "").strip()
+        if err:
+            lines += ["", "stderr:", err[-2000:]]
     for lg in sorted(folder.glob("*.log")):
-        lines = lg.read_text(errors="replace").splitlines()
-        parts.extend(l for l in lines[-4:] if "OpenGL" not in l and "GLFW" not in l and "thumbnail" not in l)
-    return "\n".join(parts[-5:]) or f"exit code {r.returncode}"
+        try:
+            text = lg.read_text(errors="replace").splitlines()
+        except OSError:
+            continue
+        lines += ["", f"{lg.name} (last {min(60, len(text))} of {len(text)} lines):"] + text[-60:]
+    return "\n".join(lines)
