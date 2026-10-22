@@ -364,6 +364,24 @@ flip it" against rule 02's green. The as-loaded score now leaves out the ceiling
 classified and get no such credit, which can only make a candidate look worse than it is, never better. On the
 holes test part the ring shoulder's 85 mm² also drops out of rule 09 (rule 08 never counted it either).
 
+0.3.2 (22/10/2026, the same sample part with both offsets modelled: slot step, square step, then the round hole,
+0.4 mm steps). Rule 02 called the four corner fillers, where the Ø20 hole lands on the 20 mm square, "cantilevers
+10 mm, anchored one side only" (red), and rule 07 then took them for ring shoulders. A corner filler is anchored
+on the two square edges that meet at its corner; the printed lines run from one edge to the other, so it is a
+bridge, just not between opposite edges. `geometry._ceilings` now checks that: a ceiling with anchors but no
+opposite pair is a bridge when its points lie inside the convex hull of its anchored edges (`_between_anchors`,
+scipy Delaunay; a flange hanging off a boss or a balcony outside a corner fails that and stays a cantilever),
+with the span taken as twice the farthest distance from any point to an anchor (`Ceiling.reach`, also the honest
+reach for true cantilevers in place of the old bounding-box width). The sample's corners read "corner bridge 6
+mm" (their far point is 2.9 mm from an anchor). Rule 07 bands the straight steps like rule 02 (green to 20 mm,
+amber to 50, red beyond; Paul: fully green) and shows the corner fillers amber, "expect that edge a little
+rough, normal for the two-step fix, nothing to change" (Paul: slight yellow on the four corners). Step thickness
+never enters any rule, so 0.2 or 0.4 mm steps read the same. The sample part is now green with four amber
+corners; rules 08 and 09 see nothing to support. The honest reach also changed two old verdicts: a cantilever
+that hangs out under 2 mm (`LIP_MM`) is now a "short lip" at WARN, the edge droops rather than falls. The
+fillet test part's 1 mm sliver at the end of its fillet read "cantilever 30 mm" (its length) and the friend's
+part's 1 mm lip read "cantilever 15 mm"; both are lips now, and rule 03 still fails the fillet itself.
+
 Not yet done:
 
 - The installer has not been run end to end on a clean PC (expect a SmartScreen warning; nothing is code-signed);

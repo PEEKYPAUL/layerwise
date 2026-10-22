@@ -60,6 +60,7 @@ class CounterboreRule(Rule):
         adj = mesh.face_adjacency
         lh = profile.layer_height_mm
         ok_mm = profile.bridge_ok_mm
+        limit_mm = profile.bridge_limit_mm
         n_ring = n_step = 0
         for cl in ceilings(model):
             inset = np.zeros(len(mesh.faces), dtype=bool)
@@ -83,15 +84,37 @@ class CounterboreRule(Rule):
 
             if is_step:
                 span = float(cl.span)
-                sev = Severity.WARN if span <= ok_mm else Severity.FAIL
                 n_step += 1
-                cats[cl.tris] = int(sev)
-                if sev == Severity.WARN:
-                    verdict = (f"Bridges under {ok_mm:.0f} mm print clean; longer ones may sag unless the material and "
-                               f"the bridging settings are tuned for it.")
+                if cl.corner:
+                    # the four fillers where the round hole lands on the square: short corner bridges whose
+                    # inner edge becomes the hole's first layer, so it comes out a little rough (amber, Paul 22/10)
+                    sev = Severity.WARN if span <= limit_mm else Severity.FAIL
+                    cats[cl.tris] = int(sev)
+                    findings.append(Finding(
+                        sev, f"Corner filler under the Ø{small.diameter:.1f} hole, {span:.0f} mm",
+                        f"Where the round hole lands on the square step, this {cl.area:.0f} mm² corner at Z {cl.z:.1f} is "
+                        f"anchored on the two square edges and bridges {span:.0f} mm between them. It prints, but its "
+                        f"inner edge is the hole's first layer, so expect that edge a little rough. Normal for the two-step "
+                        f"fix; nothing to change.",
+                        centroid=cl.centroid, triangles=cl.tris, area_mm2=cl.area,
+                        kind="hole corner filler", value=span,
+                        group="{n} corner fillers under the hole, {lo:.0f} to {hi:.0f} mm",
+                        advice=("Where the round hole lands on the square step, each corner ({area:.0f} mm² in all) is anchored "
+                                "on the two square edges and bridges between them. They print, but their inner edges are the "
+                                "hole's first layer, so expect that edge a little rough. Normal for the two-step fix; "
+                                "nothing to change.")))
+                    continue
+                if span <= ok_mm:
+                    sev = Severity.OK
+                    verdict = f"Under {ok_mm:.0f} mm it prints clean."
+                elif span <= limit_mm:
+                    sev = Severity.WARN
+                    verdict = (f"Over the {ok_mm:.0f} mm clean limit: it may sag unless the material and the bridging "
+                               f"settings are tuned for it. Shorten the span, or add a middle step.")
                 else:
-                    verdict = (f"That is over the {ok_mm:.0f} mm clean limit, so it may sag unless the bridging settings are "
-                               f"tuned for it. Shorten the span, or add a middle step.")
+                    sev = Severity.FAIL
+                    verdict = (f"Over {limit_mm:.0f} mm it will droop or fall. Shorten the span, or add a middle step.")
+                cats[cl.tris] = int(sev)
                 findings.append(Finding(
                     sev, f"Ø{small.diameter:.1f} hole bridged in steps, {span:.0f} mm span",
                     f"The {bore_txt} opens downwards and its shoulder is modelled as bridging steps, the two-step fix. "
@@ -127,9 +150,11 @@ class CounterboreRule(Rule):
             if n_step:
                 summary += f" {n_step} step(s) elsewhere are bridged."
         elif n_step:
-            long = sum(1 for f in findings if f.severity == Severity.FAIL)
+            long = sum(1 for f in findings if f.severity != Severity.OK and f.kind == "bridged step")
+            corners = sum(1 for f in findings if f.kind == "hole corner filler")
             summary = (f"{n_step} hole step(s) bridged in the model, the two-step fix. Spans under {ok_mm:.0f} mm print clean"
-                       + (f"; {long} over that may sag." if long else "."))
+                       + (f"; {long} over that may sag" if long else "")
+                       + (f"; {corners} corner filler(s) print a little rough." if corners else "."))
         else:
             summary = f"{len(holes)} vertical hole(s), no downward-facing counterbore shoulders. Fine."
         return RuleResult(rule_id=self.id, summary=summary, categories=cats, findings=findings, worst=worst)

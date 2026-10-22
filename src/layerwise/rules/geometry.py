@@ -68,7 +68,37 @@ class Ceiling:
     free: np.ndarray            # (m, 2, 3) boundary segments with nothing below
     kind: str                   # "bridge" (anchored both ends), "cantilever" (one side), "island" (none)
     span: float | None          # free span of the bridge in mm, None unless kind == "bridge"
-    axis: np.ndarray | None     # bridging direction (unit XY vector) for a bridge
+    axis: np.ndarray | None     # bridging direction (unit XY vector) for a bridge; None for a corner bridge
+    reach: float = 0.0          # farthest any point of the ceiling is from an anchored edge, mm
+    corner: bool = False        # a bridge anchored on edges that meet at an angle rather than opposite ones
+
+
+def point_segment_distance(pts: np.ndarray, segs: np.ndarray) -> np.ndarray:
+    """Distance from each 2D point (n, 2) to the nearest of the 2D segments (m, 2, 2)."""
+    a, b = segs[:, 0, :], segs[:, 1, :]
+    ab = b - a
+    ab2 = np.maximum((ab * ab).sum(axis=1), 1e-12)
+    ap = pts[:, None, :] - a[None, :, :]                        # (n, m, 2)
+    t = np.clip((ap * ab[None, :, :]).sum(axis=2) / ab2[None, :], 0.0, 1.0)
+    closest = a[None, :, :] + t[:, :, None] * ab[None, :, :]
+    d = np.linalg.norm(pts[:, None, :] - closest, axis=2)
+    return d.min(axis=1)
+
+
+def _between_anchors(pts: np.ndarray, anchored: np.ndarray) -> bool:
+    """True when the ceiling lies inside the convex hull of its anchored edges, so a printed line can run from
+    one anchored edge to another across it (the corner filler where a round hole lands on a square opening:
+    Paul's sample part, 22/10/2026). A flange hanging off a boss, or a balcony outside a corner, fails this."""
+    hull_pts = anchored[:, :, :2].reshape(-1, 2)
+    if len(hull_pts) < 3:
+        return False
+    try:
+        from scipy.spatial import Delaunay
+        tri = Delaunay(hull_pts)
+    except Exception:
+        return False                                          # collinear anchors: one straight edge
+    inside = tri.find_simplex(pts) >= 0
+    return bool(inside.mean() >= 0.9)
 
 
 def ceilings(model: LoadedModel) -> list[Ceiling]:
@@ -125,7 +155,14 @@ def _ceilings(model: LoadedModel) -> list[Ceiling]:
                     s = max(float(pm[high].min() - pm[low].max()), 0.0)
                     if span is None or s < span:
                         kind, span, axis = "bridge", s, e
-        out.append(Ceiling(tris, z_ceiling, area, centroid, anchored, free, kind, span, axis))
+        reach, corner = 0.0, False
+        if len(anchored):
+            reach = float(point_segment_distance(pts, anchored[:, :, :2]).max())
+            if kind == "cantilever" and _between_anchors(pts, anchored):
+                # anchored on edges that meet at an angle: lines run from one to the other, so it bridges;
+                # the span a straight bridge would need to reach the same far point is twice the reach
+                kind, span, axis, corner = "bridge", 2.0 * reach, None, True
+        out.append(Ceiling(tris, z_ceiling, area, centroid, anchored, free, kind, span, axis, reach, corner))
     out.sort(key=lambda cl: -cl.area)
     return out
 
