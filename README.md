@@ -351,6 +351,19 @@ and notice sit in the engine folder, which the AGPL asks for). Rule 09 also stop
 on the ring two chamfer faces both read "-Y (33° off)"; a leaning face now says which way it leans ("-Y (33° off,
 leaning +X)") and candidates that score alike under one name are listed once. The installer grows by the engine.
 
+0.3.1 (22/10/2026, Paul's "Sample Test Part.stl": a Ø40 counterbore opening onto the plate with the two 0.2 mm
+bridging steps modelled, and rule 07 still painted them red). Rule 07 asked one question, "flat underside touching
+a vertical hole?", and never looked at the shape. It now measures how much of the hole's rim the underside
+borders: a ring shoulder wraps the whole hole (360°) and stays red; a modelled step borders only part of it (the
+slot or the square breaks the ring; 60° to 180° on the sample) and rule 02 sees it as a bridge anchored both
+ends, so it is the fix done right: amber up to the profile's 20 mm clean span ("Ø20.0 hole bridged in steps, 12 mm
+span", collated as "4 hole steps bridged, 6 to 12 mm spans"), red beyond it with "shorten the span, or add a middle
+step". Rule 09 had the same blind spot: it counted every flat underside as support, so the sample read "942 mm²,
+flip it" against rule 02's green. The as-loaded score now leaves out the ceilings rule 02 passes as clean bridges
+(`bridged_faces`, the detail text says how much was left out); candidates are rotated, so their ceilings are not
+classified and get no such credit, which can only make a candidate look worse than it is, never better. On the
+holes test part the ring shoulder's 85 mm² also drops out of rule 09 (rule 08 never counted it either).
+
 Not yet done:
 
 - The installer has not been run end to end on a clean PC (expect a SmartScreen warning; nothing is code-signed);

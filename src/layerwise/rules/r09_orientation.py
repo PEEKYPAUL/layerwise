@@ -14,13 +14,29 @@ import numpy as np
 
 from layerwise.model import LoadedModel
 from layerwise.rules.base import Finding, PrinterProfile, Rule, RuleResult, Severity
-from layerwise.rules.geometry import CEILING_MIN_DEG, PLATE_TOL, candidate_orientations
+from layerwise.rules.geometry import CEILING_MIN_DEG, PLATE_TOL, candidate_orientations, ceilings
 from layerwise.rules.r01_overhang import thresholds
 
 MAX_SUGGESTIONS = 5
 
 
-def score_orientation(model: LoadedModel, R: np.ndarray, limit_deg: float) -> dict:
+def bridged_faces(model: LoadedModel, profile: PrinterProfile) -> np.ndarray:
+    """Faces of the flat undersides that rule 02 passes as clean bridges (anchored both ends, span within the
+    profile's clean limit) in the orientation as loaded. They print without support, so the as-loaded score
+    must not count them (Paul's sample part, 22/10/2026: two modelled bridging steps read as 942 mm² of
+    support and the rule asked for a flip). Candidates are rotated, so their ceilings are not classified and
+    get no such credit: a candidate can look worse than it is, never better."""
+    mask = np.zeros(len(model.mesh.faces), dtype=bool)
+    for c in ceilings(model):
+        if c.kind == "bridge" and c.span is not None and c.span <= profile.bridge_ok_mm:
+            mask[c.tris] = True
+    return mask
+
+
+def score_orientation(model: LoadedModel, R: np.ndarray, limit_deg: float,
+                      exempt: np.ndarray | None = None) -> dict:
+    """Support area and height for the part rotated by R. `exempt` (a face mask, see bridged_faces) is only
+    meaningful for the identity rotation and is ignored for any other."""
     mesh = model.mesh
     Rm = R[:3, :3]
     N = mesh.face_normals @ Rm.T
@@ -33,6 +49,9 @@ def score_orientation(model: LoadedModel, R: np.ndarray, limit_deg: float) -> di
     areas = mesh.area_faces
     sloped = (nz < 0) & ~on_plate & (angle > limit_deg) & (angle < CEILING_MIN_DEG)
     ceiling = (nz < 0) & ~on_plate & (angle >= CEILING_MIN_DEG)
+    if exempt is not None and np.allclose(R, np.eye(4)):
+        sloped &= ~exempt
+        ceiling &= ~exempt
     ext = V.max(axis=0) - V.min(axis=0)
     return {
         "support_area": float(areas[sloped | ceiling].sum()),
@@ -48,8 +67,9 @@ def best_orientation(model: LoadedModel, profile: PrinterProfile) -> tuple[str, 
     """The candidate with the least support area (ties: the shortest), as (label, 4x4 rotation, score).
     Returns the identity when the part is already in its best orientation."""
     _, limit_deg = thresholds(profile)
-    scored = [(label, R, score_orientation(model, R, limit_deg)) for label, R in candidate_orientations(model)]
-    scored.append(("As loaded", np.eye(4), score_orientation(model, np.eye(4), limit_deg)))
+    exempt = bridged_faces(model, profile)
+    scored = [(label, R, score_orientation(model, R, limit_deg, exempt)) for label, R in candidate_orientations(model)]
+    scored.append(("As loaded", np.eye(4), score_orientation(model, np.eye(4), limit_deg, exempt)))
     scored.sort(key=lambda t: (round(t[2]["support_area"]), t[2]["height"]))
     return scored[0]
 
@@ -62,10 +82,11 @@ class OrientationRule(Rule):
 
     def run(self, model: LoadedModel, profile: PrinterProfile) -> RuleResult:
         _, limit_deg = thresholds(profile)
-        current = score_orientation(model, np.eye(4), limit_deg)
+        exempt = bridged_faces(model, profile)
+        current = score_orientation(model, np.eye(4), limit_deg, exempt)
         scored = []
         for label, R in candidate_orientations(model):
-            s = score_orientation(model, R, limit_deg)
+            s = score_orientation(model, R, limit_deg, exempt)
             scored.append((label, R, s))
         scored.sort(key=lambda t: (round(t[2]["support_area"]), t[2]["height"]))
         best = scored[0][2]
@@ -81,7 +102,9 @@ class OrientationRule(Rule):
         findings = [Finding(
             cur_sev, f"As loaded: {current['support_area']:.0f} mm² needs support, {current['height']:.0f} mm tall",
             (f"Sloped overhangs {current['sloped_area']:.0f} mm², flat ceilings {current['ceiling_area']:.0f} mm², "
-             f"{current['contact_area']:.0f} mm² on the plate. " + layers_text(current)
+             f"{current['contact_area']:.0f} mm² on the plate. "
+             + (f"{model.mesh.area_faces[exempt].sum():.0f} mm² of clean bridges (rule 02) are not counted. " if exempt.any() else "")
+             + layers_text(current)
              + (f" A candidate below cuts the support area by {improvement * 100:.0f}%." if cur_sev == Severity.WARN else "")),
             centroid=None, extra={"current": True})]
 

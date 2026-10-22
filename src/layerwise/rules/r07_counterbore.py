@@ -6,7 +6,12 @@ model is fixed. The fix is in the model: bridge the counterbore with one 0.2 mm 
 way, then a second 0.2 mm layer across the other way, so the hole starts on solid material. Zero
 support.
 
-Detection: a flat ceiling whose boundary touches a vertical round hole.
+Detection: a flat ceiling whose boundary touches a vertical round hole. Then, which of the two it is
+(Paul's sample part, 22/10/2026, had the two steps modelled and still came up red):
+- a ring shoulder wraps the WHOLE hole (its boundary borders 360° of the circumference): FAIL;
+- a modelled step borders only part of the hole, because the slot or the square breaks the ring, and
+  rule 02's boundary walk sees it as a bridge anchored both ends. That is the fix done right: WARN up
+  to the profile's clean bridge span (20 mm), FAIL beyond it, with the span in the text.
 """
 from __future__ import annotations
 
@@ -15,6 +20,25 @@ import numpy as np
 from layerwise.model import LoadedModel
 from layerwise.rules.base import Finding, PrinterProfile, Rule, RuleResult, Severity, worst_of
 from layerwise.rules.geometry import ceilings, cylinders
+
+RING_MIN_DEG = 300.0        # a ceiling bordering this much of a hole's rim wraps it: a shoulder, not a step
+_BIN_DEG = 10.0
+
+
+def rim_coverage_deg(mesh, hole, hole_tris: np.ndarray) -> float:
+    """How much of the hole's circumference the given hole triangles cover, in degrees (10° bins)."""
+    if len(hole_tris) == 0:
+        return 0.0
+    c = mesh.triangles_center[hole_tris] - hole.center
+    ax = hole.axis / max(np.linalg.norm(hole.axis), 1e-12)
+    c = c - np.outer(c @ ax, ax)                                   # project into the cross-section plane
+    u = np.array([1.0, 0.0, 0.0]) if abs(ax[0]) < 0.9 else np.array([0.0, 1.0, 0.0])
+    u = u - (u @ ax) * ax
+    u /= np.linalg.norm(u)
+    v = np.cross(ax, u)
+    ang = np.degrees(np.arctan2(c @ v, c @ u))
+    bins = np.unique(np.floor((ang + 180.0) / _BIN_DEG).astype(int))
+    return float(len(bins) * _BIN_DEG)
 
 
 class CounterboreRule(Rule):
@@ -34,6 +58,9 @@ class CounterboreRule(Rule):
         for i, c in enumerate(holes):
             owner[c.tris] = i
         adj = mesh.face_adjacency
+        lh = profile.layer_height_mm
+        ok_mm = profile.bridge_ok_mm
+        n_ring = n_step = 0
         for cl in ceilings(model):
             inset = np.zeros(len(mesh.faces), dtype=bool)
             inset[cl.tris] = True
@@ -44,13 +71,39 @@ class CounterboreRule(Rule):
             if len(touched) == 0:
                 continue
             attached = [holes[i] for i in touched]
+            coverage = {int(i): rim_coverage_deg(mesh, holes[i], others[owner[others] == i]) for i in touched}
             # the small hole continues above the shoulder, the bore (if recognised) sits below it
             above = [h for h in attached if h.center[2] > cl.z]
             below = [h for h in attached if h.center[2] <= cl.z]
             small = min(above, key=lambda h: h.radius) if above else min(attached, key=lambda h: h.radius)
             bore = max(below, key=lambda h: h.radius) if below else None
-            lh = profile.layer_height_mm
             bore_txt = f"Ø{bore.diameter:.1f} x {bore.length:.1f} mm deep counterbore" if bore else "recess"
+            wraps = max(coverage.values()) >= RING_MIN_DEG
+            is_step = (not wraps) and cl.kind == "bridge" and cl.span is not None
+
+            if is_step:
+                span = float(cl.span)
+                sev = Severity.WARN if span <= ok_mm else Severity.FAIL
+                n_step += 1
+                cats[cl.tris] = int(sev)
+                if sev == Severity.WARN:
+                    verdict = (f"Bridges under {ok_mm:.0f} mm print clean; longer ones may sag unless the material and "
+                               f"the bridging settings are tuned for it.")
+                else:
+                    verdict = (f"That is over the {ok_mm:.0f} mm clean limit, so it may sag unless the bridging settings are "
+                               f"tuned for it. Shorten the span, or add a middle step.")
+                findings.append(Finding(
+                    sev, f"Ø{small.diameter:.1f} hole bridged in steps, {span:.0f} mm span",
+                    f"The {bore_txt} opens downwards and its shoulder is modelled as bridging steps, the two-step fix. "
+                    f"This {cl.area:.0f} mm² step at Z {cl.z:.1f} spans {span:.0f} mm anchored both ends. " + verdict,
+                    centroid=cl.centroid, triangles=np.concatenate([cl.tris, small.tris]), area_mm2=cl.area,
+                    kind="bridged step", value=span,
+                    group="{n} hole steps bridged, {lo:.0f} to {hi:.0f} mm spans",
+                    advice=(f"Their counterbores open downwards and the shoulders are modelled as bridging steps, the two-step "
+                            f"fix ({{area:.0f}} mm² in all). Each step is anchored both ends. " + verdict)))
+                continue
+
+            n_ring += 1
             cats[cl.tris] = int(Severity.FAIL)
             findings.append(Finding(
                 Severity.FAIL,
@@ -68,7 +121,15 @@ class CounterboreRule(Rule):
                         f"and the round hole lands on solid layers. Zero support. (Or print it the other way up.)")))
 
         worst = worst_of(cats)
-        summary = (f"{len(findings)} counterbore(s) open downwards: the shoulder sags into the hole. Model the two "
-                   f"{profile.layer_height_mm:g} mm bridging steps."
-                   if findings else f"{len(holes)} vertical hole(s), no downward-facing counterbore shoulders. Fine.")
+        if n_ring:
+            summary = (f"{n_ring} counterbore(s) open downwards: the shoulder sags into the hole. Model the two "
+                       f"{lh:g} mm bridging steps.")
+            if n_step:
+                summary += f" {n_step} step(s) elsewhere are bridged."
+        elif n_step:
+            long = sum(1 for f in findings if f.severity == Severity.FAIL)
+            summary = (f"{n_step} hole step(s) bridged in the model, the two-step fix. Spans under {ok_mm:.0f} mm print clean"
+                       + (f"; {long} over that may sag." if long else "."))
+        else:
+            summary = f"{len(holes)} vertical hole(s), no downward-facing counterbore shoulders. Fine."
         return RuleResult(rule_id=self.id, summary=summary, categories=cats, findings=findings, worst=worst)
