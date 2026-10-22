@@ -8,6 +8,7 @@ Each model targets one rule (all of them are valid, watertight parts):
   dfam_test_holes.stl     rules 06/07: horizontal hole, vertical hole with a counterbore from below, one from above
   dfam_test_holes.step    the same part written through OpenCascade (exercises the STEP path)
   dfam_test_thin.stl      rule 10: a box with 0.6 / 1.2 / 2.0 / 3.0 mm walls
+  dfam_test_everything.stl  every check at once (hover tips, reports): overhang, cantilever + fillet, draft, holes, fin
 """
 from __future__ import annotations
 
@@ -115,9 +116,30 @@ def thin() -> trimesh.Trimesh:
     return _cut(_box(0, 40, 0, 40, 0, 30), _box(0.6, 38.0, 1.2, 37.0, 1.0, 31.0))
 
 
+def everything() -> trimesh.Trimesh:
+    """One part that trips every check (for trying the hover tips and the reports, Paul 22/10/2026):
+    a 65 deg overhang on the right (01 red), a 22 mm cantilever slab (02 red) with an R8 fillet where it
+    meets the column (03 red), a 3 deg drafted left wall (05 amber), a horizontal dia 10 hole (06 red), a
+    vertical dia 6 hole with a counterbore from below (07 red), the supports those need (08 red), an
+    orientation worth changing (09 amber) and a 0.8 mm fin on top (10 red). 04 is advisory on every part."""
+    dx65 = 10 * np.tan(np.radians(65))
+    d3 = 10 * np.tan(np.radians(3))
+    arc = [(32 + 8 * np.cos(t), 18 + 8 * np.sin(t)) for t in np.linspace(np.pi / 2, 0, 12)]
+    pts = [(0, 0), (90, 0), (90, 10), (90 + dx65, 20), (90 + dx65, 30), (10, 30), (10, 26),
+           (32, 26), *arc, (40, 18), (40, 10), (d3, 10)]
+    body = _profile_prism(pts, 40.0)
+    body.apply_translation([0, -body.bounds[0][1], 0])          # the extrusion lands at Y 0..40
+    fin = _box(60, 60.8, 6, 34, 29, 42)
+    body = trimesh.boolean.union([body, fin], engine="manifold")
+    hole_h = _cyl(5.0, (70, -1, 15), (70, 41, 15))
+    hole_v = _cyl(3.0, (50, 20, -1), (50, 20, 31))
+    cbore = _cyl(6.0, (50, 20, -1), (50, 20, 6))
+    return _cut(body, hole_h, hole_v, cbore)
+
+
 def main() -> None:
     for name, fn in (("bracket", bracket), ("bridge", bridge), ("fillet", fillet), ("draft", draft),
-                     ("holes", holes), ("thin", thin)):
+                     ("holes", holes), ("thin", thin), ("everything", everything)):
         m = fn()
         out = HERE / f"dfam_test_{name}.stl"
         m.export(out)

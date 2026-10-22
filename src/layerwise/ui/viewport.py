@@ -14,6 +14,7 @@ from layerwise import brand
 from layerwise.model import LoadedModel
 from layerwise.rules import PrinterProfile, RuleResult, Severity
 from layerwise.ui.gizmos import LayOnFaceGizmo, RotateGizmo
+from layerwise.ui.hover_tip import HoverTip
 from layerwise.ui.transform_panel import TransformPanel
 from layerwise.ui.preview_overlay import LayerSlider, Legend
 from layerwise.ui.viewcube import ViewCube
@@ -63,7 +64,7 @@ class Viewport(QWidget):
         self._results: dict[str, RuleResult] = {}
         self._titles: dict[str, str] = {}
         self._owners: dict[str, np.ndarray] = {}
-        self._tip = None
+        self._tip = HoverTip(self)
         self._tip_face = -1
         self._tip_last = (-10, -10)
         self._tip_time = 0.0
@@ -205,28 +206,25 @@ class Viewport(QWidget):
         self._tip_picker.InitializePickList()
         self._tip_picker.AddPickList(self._model_actor)
         face = self._tip_picker.GetCellId() if self._tip_picker.Pick(x, y, 0, self.plotter.renderer) else -1
+        # VTK counts y from the bottom of the render window, Qt from the top of the widget that holds it
+        qx, qy = x, self.plotter.interactor.height() - y
         if face < 0:
-            if self._tip is not None:
-                self._hide_tip()
-                self.plotter.render()
+            self._hide_tip()
             return
-        if face == self._tip_face and self._tip is not None:
-            self._tip.SetPosition(*self._tip_pos(x, y))
-            self.plotter.render()
+        if face == self._tip_face and self._tip.isVisible():
+            self._tip.place(qx, qy)
             return
-        text = self._tip_text(int(face))
+        entries = self._tip_entries(int(face))
         self._tip_face = int(face)
-        if not text:
-            if self._tip is not None:
-                self._hide_tip()
-                self.plotter.render()
+        if not entries:
+            self._hide_tip()
             return
-        self._show_tip(text, x, y)
-        self.plotter.render()
+        self._tip.set_entries(entries)
+        self._tip.place(qx, qy)
 
-    def _tip_text(self, face: int) -> str:
-        """One line per check that struggles or fails on this face, with the finding it belongs to."""
-        lines = []
+    def _tip_entries(self, face: int) -> list[tuple[str, str, int, str]]:
+        """(rule id, title, severity, finding title) for every check that struggles or fails on this face."""
+        out = []
         for rid in sorted(self._results):
             r = self._results[rid]
             if r.categories is None or face >= len(r.categories):
@@ -234,46 +232,17 @@ class Viewport(QWidget):
             sev = int(r.categories[face])
             if sev < int(Severity.WARN):
                 continue
-            label = "FAILS" if sev == int(Severity.FAIL) else "STRUGGLES"
-            line = f"{rid}  {self._titles.get(rid, '')}:  {label}"
+            finding = ""
             owner = self._owners.get(rid)
             if owner is not None and 0 <= owner[face] < len(r.findings):
-                line += "\n      " + r.findings[int(owner[face])].title
-            lines.append(line)
-        return "\n".join(lines)
-
-    def _tip_pos(self, x: int, y: int) -> tuple[int, int]:
-        w, _h = self.plotter.render_window.GetSize()
-        if self._tip is not None:
-            tp = self._tip.GetTextProperty()
-            if x > w * 0.58:
-                tp.SetJustificationToRight()
-                return x - 16, y + 18
-            tp.SetJustificationToLeft()
-        return x + 16, y + 18
-
-    def _show_tip(self, text: str, x: int, y: int) -> None:
-        if self._tip is None:
-            self._tip = self.plotter.add_text(text, position=(x + 16, y + 18), font_size=9, color="white",
-                                              name="hover_tip", shadow=False)
-            tp = self._tip.GetTextProperty()
-            tp.SetBackgroundColor(0.16, 0.18, 0.22)
-            tp.SetBackgroundOpacity(0.92)
-            tp.SetFrame(True)
-            tp.SetFrameColor(0.16, 0.18, 0.22)
-            tp.SetFrameWidth(5)
-            tp.SetFontFamilyToArial()
-            tp.SetLineSpacing(1.25)
-        else:
-            self._tip.SetInput(text)
-        self._tip.SetPosition(*self._tip_pos(x, y))
-        self._tip.SetVisibility(True)
+                finding = r.findings[int(owner[face])].title
+            out.append((rid, self._titles.get(rid, ""), sev, finding))
+        return out
 
     def _hide_tip(self) -> None:
         self._tip_face = -1
-        if self._tip is not None:
-            self.plotter.remove_actor(self._tip, render=False)
-            self._tip = None
+        if self._tip.isVisible():
+            self._tip.hide()
 
     def set_wireframe(self, on: bool) -> None:
         """Draw the model as its triangle edges (still coloured per face) or as solid faces."""

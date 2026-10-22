@@ -268,12 +268,15 @@ src/layerwise/
                     r01_overhang.py ... r10_settings.py
   slicer/           engine.py (find and drive the bundled engine, presets, cache key, failure details),
                     gcode.py (G-code -> segments per feature)
-  ui/               main_window.py, side_panel.py, viewport.py, gizmos.py (rotate rings, lay on face),
+  ui/               main_window.py, side_panel.py, viewport.py, hover_tip.py (cheat-sheet picture + checks under the cursor),
+                    gizmos.py (rotate rings, lay on face),
                     transform_panel.py (the floating rotate panel), viewcube.py (Fusion-style view cube),
                     preview_overlay.py (the layer slider and legend of the G-code preview)
 assets/             layerwise.ico + branding/ (SVG + PNG logo and icon) + ui/ (arrow icons)
 installer/          layerwise.iss (Inno Setup); layerwise.spec + build.cmd at the root
-tools/              make_branding.py, make_engine.py (the slicing engine bundle), make_licence.py, licence_maker.py
+tools/              make_branding.py, make_engine.py (the slicing engine bundle), make_cheatsheet.py (hover-tip pictures),
+                    make_licence.py, licence_maker.py
+assets/cheatsheet/  rule_01.png .. rule_10.png, the cheat-sheet panels the hover tip shows
 engine/             the bundled slicing engine (git-ignored; made by tools/make_engine.py)
 tests/              check_rules.py, models/make_test_models.py
 docs/screenshots/
@@ -390,6 +393,21 @@ separate "Wall and layer thickness" group and its note are gone. Every finding's
 the fix, one or two short sentences, in the single and the collated form, and the rule summaries with them
 ("Overhang 63° (up to 90°): 271 mm² leans past 61°. It will droop without support. Chamfer it to 48° or less,
 re-orient, or add a support."). Cross-references to other rules in the prose are gone; the measurements stay.
+
+0.4.0 (22/10/2026, Paul: "pull pictures into the mouse overs"): the hover tip is now a Qt panel floating over
+the viewport (`ui/hover_tip.py`, a child of the viewport like the transform panel, transparent to the mouse)
+instead of a VTK text actor. It shows the matching panel of the DFAM Cheat Sheet, the sheet's one-line rule
+under it, then one line per check that struggles or fails on the face with its finding; the picture follows
+the first failing check on the face (rules in number order). The pictures are `assets/cheatsheet/rule_NN.png`,
+cut by `tools/make_cheatsheet.py` from Paul's "DFAM Cheat Sheet - A3 Landscape (editable).svg" (the panel
+rectangles, fill #F3F5F8) applied to the A3 PNG export at 2481 x 1754, since rendering the SVG here would swap
+its Chakra Petch font; 720 px wide, shown at 340 px for 2x on high-DPI screens, 488 KB in all. A new test part,
+`tests/models/dfam_test_everything.stl` (`everything()` in make_test_models.py), trips every check at once: a
+65° overhang, a 22 mm cantilever with an R8 fillet under it, a 3° drafted wall, a horizontal Ø10 hole, a
+floating Ø6 hole, the supports those need, an orientation worth changing and a 0.8 mm fin. The deck "CDG DfAM
+Refresher - 2 Hour PS.pptx" was read for extra wording; its tips (bridge at 20 mm/s with the fan at 100%,
+"fillet in XY, chamfer in Z", model holes 0.1 to 0.2 mm over) are not in the tips yet, pending Paul's feedback
+on the first cut.
 
 Not yet done:
 
