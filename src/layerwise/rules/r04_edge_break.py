@@ -21,7 +21,7 @@ MAX_FINDINGS = 12
 
 class EdgeBreakRule(Rule):
     id = "04"
-    title = "Where fillets win - 0.4 mm edge break"
+    title = "Fillets"
     short = "Advisory: sharp outer and top edges that a 0.4 mm chamfer or fillet would finish."
     implemented = True
 
@@ -64,18 +64,14 @@ class EdgeBreakRule(Rule):
                 centroid = s.reshape(-1, 3).mean(axis=0)
                 if on_plate:
                     title = f"Bottom edge, {chain_len:.0f} mm"
-                    detail = ("A 0.4 to 0.6 mm chamfer here prints support-free and hides elephant's foot, "
-                              "so the part sits flat and the first layer stops bulging past the wall.")
+                    detail = "A 0.4 to 0.6 mm chamfer here hides elephant's foot so the part sits flat."
                     kind, group = "bottom edge", "{n} bottom edges, {lo:.0f} to {hi:.0f} mm ({total:.0f} mm in all)"
-                    advice = ("A 0.4 to 0.6 mm chamfer on them prints support-free and hides elephant's foot, "
-                              "so the part sits flat and the first layer stops bulging past the wall.")
+                    advice = "A 0.4 to 0.6 mm chamfer on them hides elephant's foot so the part sits flat."
                 else:
                     title = f"Sharp edge, {chain_len:.0f} mm"
-                    detail = ("A 0.4 mm fillet or chamfer prints support-free, stops the edge chipping, and softens "
-                              "the layer stair-step. Use it on outer and top edges; leave inner corners sharp or filleted "
-                              "as you like, both print.")
+                    detail = "A 0.4 mm fillet or chamfer stops it chipping and hides the layer steps."
                     kind, group = "sharp edge", "{n} sharp edges, {lo:.0f} to {hi:.0f} mm ({total:.0f} mm in all)"
-                    advice = detail
+                    advice = "A 0.4 mm fillet or chamfer stops them chipping and hides the layer steps."
                 findings.append(Finding(Severity.OK, title, detail, centroid=centroid, triangles=faces, lines=s, area_mm2=chain_len,
                                         kind=kind, value=chain_len, group=group, advice=advice))
             findings.sort(key=lambda f: -f.area_mm2)
@@ -88,7 +84,7 @@ class EdgeBreakRule(Rule):
                                        f"Radii {min(c.radius for c in breaks):.1f} to {max(c.radius for c in breaks):.1f} mm. Good.",
                                        centroid=None, triangles=np.concatenate([c.tris for c in breaks])))
 
-        summary = (f"Advisory: {total:.0f} mm of sharp convex edges in {len(findings)} chain(s). A 0.4 mm edge break finishes them."
-                   if total > 0 else "No sharp convex edges. Edges are already broken or the part is all curves.")
+        summary = (f"Advisory: {total:.0f} mm of sharp edges. A 0.4 mm edge break finishes them."
+                   if total > 0 else "No sharp edges. Already broken, or the part is all curves.")
         return RuleResult(rule_id=self.id, summary=summary, categories=None, findings=findings, worst=Severity.OK,
                           extra={"sharp_length_mm": total})

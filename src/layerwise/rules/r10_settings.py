@@ -39,7 +39,7 @@ def _merge_two_sided(findings: list[Finding]) -> list[Finding]:
 
 class SettingsRule(Rule):
     id = "10"
-    title = "The 4-5-5 rule - settings finish the job"
+    title = "The 4-5-5 strength check"
     short = "Thin-wall map against the nozzle, floor/roof layers, and the recommended settings card."
     implemented = True
 
@@ -93,19 +93,15 @@ class SettingsRule(Rule):
                 tmin = float(np.nanmin(tw[tris]))
                 tmean = float(np.nanmean(tw[tris]))
                 height = float(np.ptp(cen[tris][:, 2]))
-                detail = (f"{area:.0f} mm² between this Ø{cyl.diameter:.1f} mm hole and the sloped face it breaks out through is "
-                          f"under {3 * lw:.1f} mm in the layer plane (thinnest {tmin:.2f} mm, over about {height:.1f} mm of height). "
-                          f"The lip prints as a single perimeter where it is thinnest and is easy to chip or show. Move the hole "
-                          f"inboard, add a boss around it, or accept it as cosmetic.")
+                detail = (f"{area:.0f} mm² between this Ø{cyl.diameter:.1f} hole and the face it breaks through is under "
+                          f"{3 * lw:.1f} mm (thinnest {tmin:.2f} mm). Easy to chip. Move the hole inboard or add a boss.")
                 lips.append(Finding(sev, f"Thin lip where a Ø{cyl.diameter:.1f} hole breaks out ({tmean / lw:.1f} lines)", detail,
                                     centroid=region_centroid(model, tris), triangles=tris, area_mm2=area,
                                     extra={"t_min": tmin, "t_mean": tmean},
                                     kind="thin lip", value=float(cyl.diameter),
                                     group="{n} thin lips where Ø{lo:.1f} to Ø{hi:.1f} holes break out",
-                                    advice=(f"{{area:.0f}} mm² in all between these holes and the sloped faces they break out through is "
-                                            f"under {3 * lw:.1f} mm in the layer plane. The lips print as a single perimeter where "
-                                            f"thinnest and are easy to chip or show. Move the holes inboard, add bosses around them, "
-                                            f"or accept them as cosmetic.")))
+                                    advice=(f"{{area:.0f}} mm² in all between these holes and the faces they break through is under "
+                                            f"{3 * lw:.1f} mm. Easy to chip. Move the holes inboard or add bosses.")))
             wall_fail = wall_fail & ~lip_faces
             wall_warn = wall_warn & ~lip_faces
 
@@ -127,28 +123,27 @@ class SettingsRule(Rule):
                     title = f"Thin wall {tmean:.2f} mm ({lines:.1f} lines)"
                     kind, group = "thin wall", "{n} thin walls, {lo:.2f} to {hi:.2f} mm"
                     if sev == Severity.FAIL:
-                        detail = (f"{area:.0f} mm² of wall thinner than two {lw:.2f} mm lines. It prints as a single perimeter "
-                                  f"with gaps or not at all. Make it at least {2 * lw:.1f} mm, ideally {4 * lw:.1f} mm (4 walls).")
-                        advice = (f"{{area:.0f}} mm² of wall in {{n}} places thinner than two {lw:.2f} mm lines. They print as a single "
-                                  f"perimeter with gaps or not at all. Make them at least {2 * lw:.1f} mm, ideally {4 * lw:.1f} mm (4 walls).")
+                        detail = (f"{area:.0f} mm² thinner than two {lw:.2f} mm lines: prints as one perimeter with gaps. "
+                                  f"Make it at least {2 * lw:.1f} mm, ideally {4 * lw:.1f} mm.")
+                        advice = (f"{{area:.0f}} mm² in {{n}} places thinner than two {lw:.2f} mm lines: prints as one perimeter with "
+                                  f"gaps. Make them at least {2 * lw:.1f} mm, ideally {4 * lw:.1f} mm.")
                     else:
-                        detail = (f"{area:.0f} mm² of wall between two and three lines: perimeters only, no room for infill. "
-                                  f"Fine for a cosmetic wall; a functional one wants {4 * lw:.1f} mm or more.")
-                        advice = (f"{{area:.0f}} mm² of wall in {{n}} places between two and three lines: perimeters only, no room "
-                                  f"for infill. Fine for cosmetic walls; functional ones want {4 * lw:.1f} mm or more.")
+                        detail = (f"{area:.0f} mm² at two to three lines: perimeters only, no infill. Fine if cosmetic; "
+                                  f"{4 * lw:.1f} mm or more if it carries load.")
+                        advice = (f"{{area:.0f}} mm² in {{n}} places at two to three lines: perimeters only, no infill. Fine if "
+                                  f"cosmetic; {4 * lw:.1f} mm or more if they carry load.")
                 else:
                     layers = tmean / lh
                     title = f"Thin floor/roof {tmean:.2f} mm ({layers:.1f} layers)"
                     kind, group = "thin floor/roof", "{n} thin floors/roofs, {lo:.2f} to {hi:.2f} mm"
                     if sev == Severity.FAIL:
-                        detail = (f"{area:.0f} mm² less than three layers thick at {lh:g} mm. It will show pillowing or holes. "
-                                  f"Make it at least {5 * lh:.1f} mm (5 layers) or print with thinner layers.")
-                        advice = (f"{{area:.0f}} mm² in {{n}} places less than three layers thick at {lh:g} mm. They will show pillowing "
-                                  f"or holes. Make them at least {5 * lh:.1f} mm (5 layers) or print with thinner layers.")
+                        detail = (f"{area:.0f} mm² under three layers at {lh:g} mm: pillowing or holes. "
+                                  f"Make it {5 * lh:.1f} mm (5 layers).")
+                        advice = (f"{{area:.0f}} mm² in {{n}} places under three layers at {lh:g} mm: pillowing or holes. "
+                                  f"Make them {5 * lh:.1f} mm (5 layers).")
                     else:
-                        detail = f"{area:.0f} mm² under five layers at {lh:g} mm: prints, but the 4-5-5 card wants five solid layers top and bottom."
-                        advice = (f"{{area:.0f}} mm² in {{n}} places under five layers at {lh:g} mm: prints, but the 4-5-5 card wants "
-                                  f"five solid layers top and bottom.")
+                        detail = f"{area:.0f} mm² under five layers at {lh:g} mm. Prints; the card wants five."
+                        advice = f"{{area:.0f}} mm² in {{n}} places under five layers at {lh:g} mm. They print; the card wants five."
                 findings.append(Finding(sev, title, detail, centroid=region_centroid(model, tris), triangles=tris,
                                         area_mm2=area, extra={"t_min": tmin, "t_mean": tmean},
                                         kind=kind, value=tmean, group=group, advice=advice))
@@ -158,9 +153,8 @@ class SettingsRule(Rule):
                 area = float(mesh.area_faces[tris].sum())
                 kind = "wall" if is_wall else "floor/roof"
                 want = f"{2 * lw:.1f} mm" if is_wall else f"{3 * lh:.1f} mm"
-                detail = (f"{len(small)} small {kind} spot(s), {area:.1f} mm² in all, each under {MIN_REGION_MM2:g} mm²: "
-                          f"thin edges, tips or facets rather than a wall. Usually harmless; the thin faces are coloured. "
-                          f"Thicken them past {want} if they matter.")
+                detail = (f"{len(small)} small {kind} spot(s), {area:.1f} mm² in all: thin edges or tips, usually harmless. "
+                          f"Thicken past {want} if they matter.")
                 specks.append(Finding(sev, f"Small thin {kind} spots ({len(small)})", detail,
                                       centroid=region_centroid(model, tris), triangles=tris, area_mm2=area,
                                       extra={"t_min": float(np.nanmin(t[tris])), "t_mean": float(np.nanmean(t[tris]))}))
@@ -173,18 +167,17 @@ class SettingsRule(Rule):
         walls_fit = int(math.floor(tmin_wall / lw)) if math.isfinite(tmin_wall) else 0
         card = Finding(
             Severity.OK, "Settings: 4 · 5 · 5 · 30% for strong parts, 2 · 5 · 3 · 5% for quick prototypes",
-            f"Walls · top layers · bottom layers · gyroid infill. At {lw:.2f} mm lines and {lh:g} mm layers that is "
-            f"{4 * lw:.1f} mm of perimeter and {5 * lh:.1f} mm of solid top and bottom. "
-            + (f"Thinnest wall on this part is {tmin_wall:.2f} mm, room for {walls_fit} line(s)." if walls_fit else "")
-            + " Strength lives in the walls, not the infill: add walls before you add infill.",
+            f"Walls · top · bottom · infill. At {lw:.2f} mm lines and {lh:g} mm layers: {4 * lw:.1f} mm of walls, "
+            f"{5 * lh:.1f} mm solid top and bottom. "
+            + (f"Thinnest wall here {tmin_wall:.2f} mm, room for {walls_fit} line(s). " if walls_fit else "")
+            + "Strength is in the walls, not the infill.",
             centroid=None)
         findings.append(card)
 
         worst = worst_of(cats)
         lip_note = f" {len(lips)} hole lip(s)." if lips else ""
-        summary = (f"Thin regions found: {float(mesh.area_faces[thin_fail_all].sum()):.0f} mm² under the minimum, "
-                   f"{float(mesh.area_faces[thin_warn_all].sum()):.0f} mm² marginal.{lip_note} " if thin_fail_all.any() or thin_warn_all.any()
-                   else "Wall and floor thicknesses are fine. ")
-        summary += "See the settings card."
+        summary = (f"Thin regions: {float(mesh.area_faces[thin_fail_all].sum()):.0f} mm² under the minimum, "
+                   f"{float(mesh.area_faces[thin_warn_all].sum()):.0f} mm² marginal.{lip_note}" if thin_fail_all.any() or thin_warn_all.any()
+                   else "Walls and floors are thick enough.")
         return RuleResult(rule_id=self.id, summary=summary, categories=cats, findings=findings, worst=worst,
                           extra={"t_min_wall": tmin_wall})

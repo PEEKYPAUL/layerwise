@@ -89,29 +89,26 @@ class OverhangRule(Rule):
                 mean = float(np.average(angle[region], weights=areas[region]))
                 if sev == Severity.FAIL:
                     title = f"Overhang {mean:.0f}° (up to {worst:.0f}°)"
-                    detail = (f"{area:.0f} mm² leans past {limit_deg:.0f}° at {profile.layer_label} layers. "
-                              f"It will droop or fail without support. Chamfer it to {safe_deg:.0f}° or less, "
-                              f"re-orient the part, or add a custom support (rule 08).")
+                    detail = (f"{area:.0f} mm² leans past {limit_deg:.0f}°. It will droop without support. "
+                              f"Chamfer it to {safe_deg:.0f}° or less, re-orient, or add a support.")
                     kind, group = "overhang", "{n} overhangs, {lo:.0f}° to {hi:.0f}°"
-                    advice = (f"{{area:.0f}} mm² in {{n}} places leans past {limit_deg:.0f}° at {profile.layer_label} layers. "
-                              f"They will droop or fail without support. Chamfer them to {safe_deg:.0f}° or less, "
-                              f"re-orient the part, or add custom supports (rule 08).")
+                    advice = (f"{{area:.0f}} mm² in {{n}} places leans past {limit_deg:.0f}°. They will droop without support. "
+                              f"Chamfer them to {safe_deg:.0f}° or less, re-orient, or add supports.")
                 else:
                     title = f"Steep overhang {mean:.0f}°"
-                    detail = (f"{area:.0f} mm² between {safe_deg:.0f}° and {limit_deg:.0f}°. "
-                              f"Prints, but the underside will be rough. A thinner layer or a steeper chamfer cleans it up.")
+                    detail = f"{area:.0f} mm² between {safe_deg:.0f}° and {limit_deg:.0f}°. Prints, but the underside will be rough."
                     kind, group = "steep overhang", "{n} steep overhangs, {lo:.0f}° to {hi:.0f}°"
                     advice = (f"{{area:.0f}} mm² in {{n}} places between {safe_deg:.0f}° and {limit_deg:.0f}°. "
-                              f"They print, but the undersides will be rough. A thinner layer or a steeper chamfer cleans them up.")
+                              f"They print, but the undersides will be rough.")
                 findings.append(Finding(sev, title, detail, centroid=centroid, triangles=region, area_mm2=area,
                                         kind=kind, value=mean, group=group, advice=advice))
 
         worst = Severity.FAIL if fail_area > 0 else Severity.WARN if warn_area > 0 else Severity.OK
         if worst == Severity.OK:
-            summary = f"No sloped overhangs past {safe_deg:.0f}° at {profile.layer_label}. Flat undersides: rule 02. Holes: rule 06. Fillets: rule 03."
+            summary = f"No overhangs past {safe_deg:.0f}° at {profile.layer_label} layers."
         else:
-            summary = (f"{fail_area:.0f} mm² will fail, {warn_area:.0f} mm² will struggle "
-                       f"(limits {safe_deg:.0f}° / {limit_deg:.0f}° at {profile.layer_label}). Flat undersides: rule 02. Holes: rule 06. Fillets: rule 03.")
+            summary = (f"{fail_area:.0f} mm² past {limit_deg:.0f}° will fail, {warn_area:.0f} mm² past {safe_deg:.0f}° "
+                       f"will be rough, at {profile.layer_label} layers.")
         return RuleResult(
             rule_id=self.id, summary=summary, categories=cats, findings=findings, worst=worst,
             extra={"safe_deg": safe_deg, "limit_deg": limit_deg, "fail_area": fail_area, "warn_area": warn_area,

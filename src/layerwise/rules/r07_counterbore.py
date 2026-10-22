@@ -43,7 +43,7 @@ def rim_coverage_deg(mesh, hole, hole_tris: np.ndarray) -> float:
 
 class CounterboreRule(Rule):
     id = "07"
-    title = "Recessed holes - two 0.2 mm steps"
+    title = "Floating holes"
     short = "Flat ceilings over a hole; model the two-step bridge so the hole lands on solid layers."
     implemented = True
 
@@ -53,7 +53,7 @@ class CounterboreRule(Rule):
         findings: list[Finding] = []
         holes = [c for c in cylinders(model) if c.is_hole and c.vertical]
         if not holes:
-            return RuleResult(self.id, "No vertical holes, so no counterbores to check.", cats, [], Severity.OK)
+            return RuleResult(self.id, "No vertical holes, nothing floating.", cats, [], Severity.OK)
         owner = np.full(len(mesh.faces), -1, dtype=np.int64)
         for i, c in enumerate(holes):
             owner[c.tris] = i
@@ -92,69 +92,57 @@ class CounterboreRule(Rule):
                     cats[cl.tris] = int(sev)
                     findings.append(Finding(
                         sev, f"Corner filler under the Ø{small.diameter:.1f} hole, {span:.0f} mm",
-                        f"Where the round hole lands on the square step, this {cl.area:.0f} mm² corner at Z {cl.z:.1f} is "
-                        f"anchored on the two square edges and bridges {span:.0f} mm between them. It prints, but its "
-                        f"inner edge is the hole's first layer, so expect that edge a little rough. Normal for the two-step "
-                        f"fix; nothing to change.",
+                        f"{cl.area:.0f} mm² corner where the round hole lands on the square, bridging {span:.0f} mm. "
+                        f"Prints; the hole's first edge will be a little rough. Nothing to change.",
                         centroid=cl.centroid, triangles=cl.tris, area_mm2=cl.area,
                         kind="hole corner filler", value=span,
                         group="{n} corner fillers under the hole, {lo:.0f} to {hi:.0f} mm",
-                        advice=("Where the round hole lands on the square step, each corner ({area:.0f} mm² in all) is anchored "
-                                "on the two square edges and bridges between them. They print, but their inner edges are the "
-                                "hole's first layer, so expect that edge a little rough. Normal for the two-step fix; "
-                                "nothing to change.")))
+                        advice=("{area:.0f} mm² of corners where the round hole lands on the square. "
+                                "They print; the hole's first edge will be a little rough. Nothing to change.")))
                     continue
                 if span <= ok_mm:
                     sev = Severity.OK
-                    verdict = f"Under {ok_mm:.0f} mm it prints clean."
+                    verdict = f"Under {ok_mm:.0f} mm, prints clean."
                 elif span <= limit_mm:
                     sev = Severity.WARN
-                    verdict = (f"Over the {ok_mm:.0f} mm clean limit: it may sag unless the material and the bridging "
-                               f"settings are tuned for it. Shorten the span, or add a middle step.")
+                    verdict = f"Over {ok_mm:.0f} mm: may sag unless bridging is tuned. Shorten it or add a middle step."
                 else:
                     sev = Severity.FAIL
-                    verdict = (f"Over {limit_mm:.0f} mm it will droop or fall. Shorten the span, or add a middle step.")
+                    verdict = f"Over {limit_mm:.0f} mm: it will fall. Shorten it or add a middle step."
                 cats[cl.tris] = int(sev)
                 findings.append(Finding(
                     sev, f"Ø{small.diameter:.1f} hole bridged in steps, {span:.0f} mm span",
-                    f"The {bore_txt} opens downwards and its shoulder is modelled as bridging steps, the two-step fix. "
-                    f"This {cl.area:.0f} mm² step at Z {cl.z:.1f} spans {span:.0f} mm anchored both ends. " + verdict,
+                    f"{cl.area:.0f} mm² step at Z {cl.z:.1f} spans {span:.0f} mm. {verdict}",
                     centroid=cl.centroid, triangles=np.concatenate([cl.tris, small.tris]), area_mm2=cl.area,
                     kind="bridged step", value=span,
                     group="{n} hole steps bridged, {lo:.0f} to {hi:.0f} mm spans",
-                    advice=(f"Their counterbores open downwards and the shoulders are modelled as bridging steps, the two-step "
-                            f"fix ({{area:.0f}} mm² in all). Each step is anchored both ends. " + verdict)))
+                    advice=f"{{area:.0f}} mm² of steps, each anchored both ends. {verdict}"))
                 continue
 
             n_ring += 1
             cats[cl.tris] = int(Severity.FAIL)
             findings.append(Finding(
                 Severity.FAIL,
-                f"Counterbore shoulder over a Ø{small.diameter:.1f} hole",
-                f"The {bore_txt} opens downwards, so its {cl.area:.0f} mm² shoulder at Z {cl.z:.1f} is a circular bridge and the "
-                f"Ø{small.diameter:.1f} hole above it starts on sagging lines. Model two steps: a {lh:g} mm layer bridging one way "
-                f"leaving a slot the width of the hole, then a {lh:g} mm layer bridging the other way leaving a square, and the "
-                f"round hole lands on solid layers. Zero support. (Or print it the other way up.)",
+                f"Floating Ø{small.diameter:.1f} hole over a {bore_txt}",
+                f"The {bore_txt} opens downwards: its {cl.area:.0f} mm² shoulder is a circular bridge and sags into the hole. "
+                f"Model two {lh:g} mm steps, a slot then a square, so the hole lands on solid layers. Or print it the other way up.",
                 centroid=cl.centroid, triangles=np.concatenate([cl.tris, small.tris]), area_mm2=cl.area,
-                kind="counterbore shoulder", value=float(small.diameter),
-                group="{n} counterbore shoulders, over Ø{lo:.1f} to Ø{hi:.1f} holes",
-                advice=(f"Their counterbores open downwards, so each shoulder ({{area:.0f}} mm² in all) is a circular bridge and the "
-                        f"hole above it starts on sagging lines. Model two steps in each: a {lh:g} mm layer bridging one way "
-                        f"leaving a slot the width of the hole, then a {lh:g} mm layer bridging the other way leaving a square, "
-                        f"and the round hole lands on solid layers. Zero support. (Or print it the other way up.)")))
+                kind="floating hole", value=float(small.diameter),
+                group="{n} floating holes, Ø{lo:.1f} to Ø{hi:.1f}",
+                advice=(f"Their counterbores open downwards: each shoulder ({{area:.0f}} mm² in all) is a circular bridge and sags "
+                        f"into the hole. Model two {lh:g} mm steps in each, a slot then a square. Or print it the other way up.")))
 
         worst = worst_of(cats)
         if n_ring:
-            summary = (f"{n_ring} counterbore(s) open downwards: the shoulder sags into the hole. Model the two "
-                       f"{lh:g} mm bridging steps.")
+            summary = f"{n_ring} floating hole(s): the shoulder sags into the hole. Model the two {lh:g} mm steps."
             if n_step:
                 summary += f" {n_step} step(s) elsewhere are bridged."
         elif n_step:
             long = sum(1 for f in findings if f.severity != Severity.OK and f.kind == "bridged step")
             corners = sum(1 for f in findings if f.kind == "hole corner filler")
-            summary = (f"{n_step} hole step(s) bridged in the model, the two-step fix. Spans under {ok_mm:.0f} mm print clean"
-                       + (f"; {long} over that may sag" if long else "")
-                       + (f"; {corners} corner filler(s) print a little rough." if corners else "."))
+            summary = (f"{n_step} hole step(s) bridged, the two-step fix."
+                       + (f" {long} over {ok_mm:.0f} mm may sag." if long else "")
+                       + (f" {corners} corner filler(s) print a little rough." if corners else ""))
         else:
-            summary = f"{len(holes)} vertical hole(s), no downward-facing counterbore shoulders. Fine."
+            summary = f"{len(holes)} vertical hole(s), none floating. Fine."
         return RuleResult(rule_id=self.id, summary=summary, categories=cats, findings=findings, worst=worst)

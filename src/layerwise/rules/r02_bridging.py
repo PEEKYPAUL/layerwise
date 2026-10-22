@@ -19,7 +19,7 @@ LIP_MM = 2.0        # a cantilever hanging out less than this is a lip that droo
 
 class BridgingRule(Rule):
     id = "02"
-    title = "Bridging - anchored both ends"
+    title = "Bridging"
     short = "Finds flat undersides, measures the span, and checks both ends are anchored."
     implemented = True
 
@@ -37,28 +37,23 @@ class BridgingRule(Rule):
                     verdict = "Bridges cleanly."
                 elif span <= profile.bridge_limit_mm:
                     sev = Severity.WARN
-                    verdict = ("Long for a bridge: expect some sag and stringing on the underside. "
-                               "Split it with a rib, lower the span, or orient it so the gap runs the short way.")
+                    verdict = "Long for a bridge: expect sag. Shorten it, add a rib, or turn it the short way."
                 else:
                     sev = Severity.FAIL
-                    verdict = "Too long to bridge: it will droop or fall. Add a support, a rib, or re-orient."
+                    verdict = "Too long to bridge: it will fall. Support it, add a rib, or re-orient."
                 if c.corner:
-                    title = f"Corner bridge {span:.0f} mm, anchored on meeting edges"
-                    detail = (f"{c.area:.0f} mm² ceiling at Z {c.z:.1f} is anchored on edges that meet at an angle, so "
-                              f"the lines run from one to the other; its far point is {c.reach:.1f} mm from an anchor, "
-                              f"like a {span:.0f} mm bridge. Limits {profile.bridge_ok_mm:.0f} / {profile.bridge_limit_mm:.0f} mm. {verdict}")
+                    title = f"Corner bridge {span:.0f} mm"
+                    detail = (f"{c.area:.0f} mm² at Z {c.z:.1f}, anchored on two edges that meet; its far point is "
+                              f"{c.reach:.1f} mm out. {verdict}")
                     kind, value = "corner bridge", span
-                    group = "{n} corner bridges, {lo:.0f} to {hi:.0f} mm, anchored on meeting edges"
-                    advice = (f"{{area:.0f}} mm² of ceiling in {{n}} places, each anchored on edges that meet at an angle so "
-                              f"the lines run from one to the other. Limits {profile.bridge_ok_mm:.0f} / "
-                              f"{profile.bridge_limit_mm:.0f} mm. {verdict}")
+                    group = "{n} corner bridges, {lo:.0f} to {hi:.0f} mm"
+                    advice = f"{{area:.0f}} mm² in {{n}} places, each anchored on two edges that meet. {verdict}"
                 else:
                     title = f"Bridge {span:.0f} mm, anchored both ends"
-                    detail = f"{c.area:.0f} mm² ceiling at Z {c.z:.1f}. Limits {profile.bridge_ok_mm:.0f} / {profile.bridge_limit_mm:.0f} mm. {verdict}"
+                    detail = f"{c.area:.0f} mm² at Z {c.z:.1f}. {verdict}"
                     kind, value = "bridge", span
                     group = "{n} bridges, {lo:.0f} to {hi:.0f} mm, anchored both ends"
-                    advice = (f"{{area:.0f}} mm² of ceiling in {{n}} places. Limits {profile.bridge_ok_mm:.0f} / "
-                              f"{profile.bridge_limit_mm:.0f} mm. {verdict}")
+                    advice = f"{{area:.0f}} mm² in {{n}} places. {verdict}"
                 # draw the span through the centroid along the bridging direction
                 if c.axis is not None:
                     ax3 = np.array([c.axis[0], c.axis[1], 0.0])
@@ -68,34 +63,30 @@ class BridgingRule(Rule):
                 # a lip a line or two wide: the edge droops a little, it does not fall
                 sev = Severity.WARN
                 reach = c.reach
-                title = f"Short lip {reach:.1f} mm, anchored one side only"
-                detail = (f"{c.area:.0f} mm² ceiling at Z {c.z:.1f} hangs {reach:.1f} mm out from its anchored edge. "
-                          f"That is a line or two: the edge droops a little and looks rough, nothing falls.")
+                title = f"Short lip {reach:.1f} mm"
+                detail = f"{c.area:.0f} mm² hangs {reach:.1f} mm out, a line or two. The edge droops a little, nothing falls."
                 kind, value = "short lip", reach
-                group = "{n} short lips, {lo:.1f} to {hi:.1f} mm, anchored one side only"
-                advice = ("{area:.0f} mm² of ceiling in {n} places hangs a line or two out from an anchored edge. "
-                          "The edges droop a little and look rough, nothing falls.")
+                group = "{n} short lips, {lo:.1f} to {hi:.1f} mm"
+                advice = "{area:.0f} mm² in {n} places hangs a line or two out. The edges droop a little, nothing falls."
             elif c.kind == "cantilever":
                 n_fail += 1
                 sev = Severity.FAIL
                 reach = c.reach                      # how far the ceiling hangs out from its anchored edge
                 title = f"Cantilever {reach:.0f} mm, anchored one side only"
-                detail = (f"{c.area:.0f} mm² ceiling at Z {c.z:.1f} hangs {reach:.0f} mm out: material under one edge and "
-                          f"nothing to pull the line taut against on the other. It will fall. Anchor the far end, chamfer "
-                          f"it back to 45°, or support it (rule 08).")
+                detail = (f"{c.area:.0f} mm² hangs {reach:.0f} mm out with nothing under the far end. It will fall. "
+                          f"Anchor the far end, chamfer it to 45°, or support it.")
                 kind, value = "cantilever", reach
                 group = "{n} cantilevers, {lo:.0f} to {hi:.0f} mm, anchored one side only"
-                advice = ("{area:.0f} mm² of ceiling in {n} places has material under one edge and nothing to pull "
-                          "the line taut against on the other. They will fall. Anchor the far ends, chamfer them back to "
-                          "45°, or support them (rule 08).")
+                advice = ("{area:.0f} mm² in {n} places hangs out with nothing under the far end. They will fall. "
+                          "Anchor the far ends, chamfer them to 45°, or support them.")
             else:
                 n_fail += 1
                 sev = Severity.FAIL
                 title = "Unsupported ceiling"
-                detail = f"{c.area:.0f} mm² flat underside at Z {c.z:.1f} with no anchored edge at all. It needs support."
+                detail = f"{c.area:.0f} mm² at Z {c.z:.1f} with nothing under any edge. It needs support."
                 kind, value = "unsupported ceiling", c.area
                 group = "{n} unsupported ceilings, {lo:.0f} to {hi:.0f} mm²"
-                advice = "{area:.0f} mm² of flat underside in {n} places with no anchored edge at all. They need support."
+                advice = "{area:.0f} mm² in {n} places with nothing under any edge. They need support."
             cats[c.tris] = int(sev)
             findings.append(Finding(sev, title, detail, centroid=c.centroid, triangles=c.tris, lines=lines, area_mm2=c.area,
                                     kind=kind, value=float(value), group=group, advice=advice))

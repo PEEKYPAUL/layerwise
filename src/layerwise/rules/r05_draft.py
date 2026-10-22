@@ -24,7 +24,7 @@ MIN_HEIGHT_MM = 4.0
 
 class DraftAngleRule(Rule):
     id = "05"
-    title = "Draft angles - leave them out"
+    title = "Draft angles"
     short = "Faces tilted 1° to 5° off vertical, usually carried over from a moulding design."
     implemented = True
 
@@ -51,17 +51,15 @@ class DraftAngleRule(Rule):
             leans_in = float(np.average(nz[tris], weights=mesh.area_faces[tris])) > 0
             offset = height * math.tan(math.radians(deg))
             cats[tris] = int(Severity.WARN)
-            direction = "leans inward (top narrower than bottom)" if leans_in else "leans outward (a slight overhang)"
+            direction = "leans in" if leans_in else "leans out"
             findings.append(Finding(
                 Severity.WARN, f"Drafted wall, {deg:.1f}° off vertical",
-                f"{area:.0f} mm² over {height:.0f} mm of height, {direction}. Top and bottom differ by {offset:.2f} mm, "
-                f"so a fit is only right at one height and the slope shows as banding. Model it at 90°.",
+                f"{area:.0f} mm² over {height:.0f} mm, {direction}; top and bottom differ by {offset:.2f} mm. Model it at 90°.",
                 centroid=region_centroid(model, tris), triangles=tris, area_mm2=area, extra={"draft_deg": deg},
                 kind="drafted wall", value=deg, group="{n} drafted walls, {lo:.1f}° to {hi:.1f}° off vertical",
-                advice=("{area:.0f} mm² of wall in {n} places leans a little off vertical, so a fit is only right at one "
-                        "height and the slope shows as banding. Model them at 90°.")))
+                advice="{area:.0f} mm² of wall in {n} places leans off vertical. Model them at 90°."))
 
         worst = worst_of(cats)
-        summary = (f"{len(findings)} drafted wall(s) found. Model them at 90° for crisp faces and true dimensions."
-                   if findings else "No drafted walls. Vertical faces are vertical.")
+        summary = (f"{len(findings)} drafted wall(s). Model them at 90°."
+                   if findings else "No drafted walls.")
         return RuleResult(rule_id=self.id, summary=summary, categories=cats, findings=findings, worst=worst)

@@ -196,16 +196,17 @@ class SidePanel(QWidget):
         gb2 = QGroupBox("DfAM CHECKS")
         rl = QVBoxLayout(gb2)
         rl.setSpacing(2)
-        # The thickness check (10) lives outside the DfAM list: it reads every face of a part as walls and
-        # floors, which on a chunky solid shows lips and corners nobody is going to thicken. Opt in per session.
-        gb3 = QGroupBox("WALL AND LAYER THICKNESS")
-        tl = QVBoxLayout(gb3)
-        tl.setSpacing(2)
+        # The thickness check (10) sits in the list but starts unticked and Run Simulation leaves it as set: it
+        # reads every face of a part as walls and floors, which on a chunky solid shows lips and corners nobody
+        # is going to thicken (Paul, 20/10 and 22/10).
         for rule in ALL_RULES:
             optional = rule.id in OPTIONAL_RULES
             row = QHBoxLayout()
             cb = QCheckBox(f"{rule.id}  {rule.title}")
-            cb.setToolTip(rule.short if rule.implemented else rule.short + "\n\n(Coming soon)")
+            tip = rule.short if rule.implemented else rule.short + "\n\n(Coming soon)"
+            if optional:
+                tip += "\n\nOff by default; Run Simulation leaves it as you set it."
+            cb.setToolTip(tip)
             cb.setEnabled(rule.implemented)
             cb.setChecked(rule.implemented and not optional)
             cb.toggled.connect(lambda on, rid=rule.id: self._on_rule_toggled(rid, on))
@@ -215,16 +216,10 @@ class SidePanel(QWidget):
             status.setToolTip("Not run yet" if rule.implemented else "Coming soon")
             row.addWidget(cb, 1)
             row.addWidget(status, 0, Qt.AlignmentFlag.AlignVCenter)
-            (tl if optional else rl).addLayout(row)
+            rl.addLayout(row)
             self._rule_boxes[rule.id] = cb
             self._rule_status[rule.id] = status
         lay.addWidget(gb2)
-        note = QLabel("Off by default and not part of Run Simulation: tick it to measure walls in lines and "
-                      "floors and roofs in layers against the 4 · 5 · 5 card.")
-        note.setWordWrap(True)
-        note.setObjectName("hint")
-        tl.addWidget(note)
-        lay.addWidget(gb3)
 
         # ---- print preview (what the slicing engine is asked to slice with)
         gbp = QGroupBox("PRINT PREVIEW")

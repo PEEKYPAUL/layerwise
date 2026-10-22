@@ -17,7 +17,7 @@ from layerwise.rules.r01_overhang import thresholds
 
 class ChamferVsFilletRule(Rule):
     id = "03"
-    title = "Chamfers beat fillets underneath"
+    title = "Chamfers"
     short = "Concave curved faces facing down need support; a 45° chamfer in the same place does not."
     implemented = True
 
@@ -35,9 +35,9 @@ class ChamferVsFilletRule(Rule):
             if not down.any():
                 sev = Severity.OK
                 title = f"Internal R{c.radius:.1f} fillet, faces up or sideways"
-                detail = f"{c.length:.0f} mm long. Fine: it spreads load where the walls meet and prints clean."
+                detail = f"{c.length:.0f} mm long. Fine, prints clean."
                 kind, group = "internal fillet", "{n} internal fillets, R{lo:.1f} to R{hi:.1f}, facing up or sideways"
-                advice = "{area:.0f} mm² in all. Fine: they spread load where the walls meet and print clean."
+                advice = "{area:.0f} mm² in all. Fine, they print clean."
             else:
                 worst_angle = float(angle[c.tris][down].max())
                 kind, group = "fillet under an overhang", "{n} fillets under overhangs, R{lo:.1f} to R{hi:.1f}"
@@ -45,19 +45,15 @@ class ChamferVsFilletRule(Rule):
                     sev = Severity.FAIL
                     n_bad += 1
                     title = f"R{c.radius:.1f} fillet under an overhang, runs to {worst_angle:.0f}°"
-                    detail = (f"{c.length:.0f} mm long. Its top band is past the {limit_deg:.0f}° limit at "
-                              f"{profile.layer_label} layers, so it needs support and gets scarred when the support comes off. "
-                              f"Replace it with a 45° chamfer of the same size: that prints support-free.")
-                    advice = (f"{{area:.0f}} mm² in all. Their top bands are past the {limit_deg:.0f}° limit at "
-                              f"{profile.layer_label} layers, so they need support and get scarred when it comes off. "
-                              f"Replace them with 45° chamfers of the same size: those print support-free.")
+                    detail = (f"{c.length:.0f} mm long, past the {limit_deg:.0f}° limit. Needs support and scars when it comes off. "
+                              f"Use a 45° chamfer of the same size instead.")
+                    advice = (f"{{area:.0f}} mm² in all, past the {limit_deg:.0f}° limit. They need support and scar when it comes "
+                              f"off. Use 45° chamfers of the same size instead.")
                 elif worst_angle > safe_deg:
                     sev = Severity.WARN
                     title = f"R{c.radius:.1f} fillet under an overhang, reaches {worst_angle:.0f}°"
-                    detail = (f"{c.length:.0f} mm long. Prints without support but the top of the curve "
-                              f"({safe_deg:.0f}° to {limit_deg:.0f}°) will be rough. A chamfer is cleaner.")
-                    advice = (f"{{area:.0f}} mm² in all. They print without support but the tops of the curves "
-                              f"({safe_deg:.0f}° to {limit_deg:.0f}°) will be rough. Chamfers are cleaner.")
+                    detail = f"{c.length:.0f} mm long. Prints, but the top of the curve will be rough. A chamfer is cleaner."
+                    advice = "{area:.0f} mm² in all. They print, but the tops of the curves will be rough. Chamfers are cleaner."
                 else:
                     sev = Severity.OK
                     title = f"R{c.radius:.1f} partial fillet, stays under {worst_angle:.0f}°"
@@ -86,11 +82,11 @@ class ChamferVsFilletRule(Rule):
                     cats[tris] = int(sev)
                     r = info.radius or 0.0
                     findings.append(Finding(sev, f"R{r:.1f} curved fillet facing down, runs to {worst_angle:.0f}°",
-                                            f"{info.area:.0f} mm². Same story as a straight fillet under an overhang: chamfer it.",
+                                            f"{info.area:.0f} mm² facing down past the limit. Use a chamfer instead.",
                                             centroid=region_centroid(model, tris), triangles=tris, area_mm2=float(info.area),
                                             kind="curved fillet", value=float(r),
                                             group="{n} curved fillets facing down, R{lo:.1f} to R{hi:.1f}",
-                                            advice="{area:.0f} mm² in all. Same story as a straight fillet under an overhang: chamfer them."))
+                                            advice="{area:.0f} mm² in all, facing down past the limit. Use chamfers instead."))
 
         findings.sort(key=lambda f: (-int(f.severity), -f.area_mm2))
         worst = worst_of(cats)
@@ -99,5 +95,5 @@ class ChamferVsFilletRule(Rule):
         elif n_bad == 0:
             summary = f"{len(findings)} fillet(s) found, none under an overhang. Fine."
         else:
-            summary = f"{n_bad} fillet(s) under overhangs need support. Swap them for 45° chamfers."
+            summary = f"{n_bad} fillet(s) under overhangs need support. Use 45° chamfers instead."
         return RuleResult(rule_id=self.id, summary=summary, categories=cats, findings=findings, worst=worst)

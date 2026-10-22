@@ -76,7 +76,7 @@ def best_orientation(model: LoadedModel, profile: PrinterProfile) -> tuple[str, 
 
 class OrientationRule(Rule):
     id = "09"
-    title = "Orientation decides strength"
+    title = "Orientation of part"
     short = "Scores candidate orientations for support area and height; apply one with a click."
     implemented = True
 
@@ -93,19 +93,13 @@ class OrientationRule(Rule):
         improvement = (current["support_area"] - best["support_area"]) / max(current["support_area"], 1e-9)
         cur_sev = Severity.WARN if (current["support_area"] > 1.0 and improvement >= 0.25) else Severity.OK
 
-        def layers_text(s: dict) -> str:
-            ext = s["extents"]
-            tallest = "XYZ"[int(np.argmax(ext))]
-            return (f"Layers lie flat in XY; the part is {s['height']:.0f} mm tall and its longest dimension runs along {tallest}. "
-                    f"Pull along Z splits layers apart, so put the main load in the XY plane.")
-
         findings = [Finding(
             cur_sev, f"As loaded: {current['support_area']:.0f} mm² needs support, {current['height']:.0f} mm tall",
-            (f"Sloped overhangs {current['sloped_area']:.0f} mm², flat ceilings {current['ceiling_area']:.0f} mm², "
-             f"{current['contact_area']:.0f} mm² on the plate. "
-             + (f"{model.mesh.area_faces[exempt].sum():.0f} mm² of clean bridges (rule 02) are not counted. " if exempt.any() else "")
-             + layers_text(current)
-             + (f" A candidate below cuts the support area by {improvement * 100:.0f}%." if cur_sev == Severity.WARN else "")),
+            (f"Overhangs {current['sloped_area']:.0f} mm², ceilings {current['ceiling_area']:.0f} mm², "
+             f"{current['contact_area']:.0f} mm² on the plate."
+             + (f" {model.mesh.area_faces[exempt].sum():.0f} mm² of clean bridges not counted." if exempt.any() else "")
+             + " Layers are weakest pulled apart, so keep the main load in the plane of the plate."
+             + (f" A candidate below cuts the support by {improvement * 100:.0f}%." if cur_sev == Severity.WARN else "")),
             centroid=None, extra={"current": True})]
 
         shown = 0
@@ -125,11 +119,11 @@ class OrientationRule(Rule):
             verdict = ("less" if delta < 0 else "more") + " support than now" if abs(delta) > 1 else "the same support as now"
             findings.append(Finding(
                 Severity.OK, f"{label}: {s['support_area']:.0f} mm² support, {s['height']:.0f} mm tall",
-                f"{abs(delta):.0f} mm² {verdict}; {s['contact_area']:.0f} mm² on the plate. " + layers_text(s)
-                + " Click Apply orientation to rotate the model and re-run every check.",
+                f"{abs(delta):.0f} mm² {verdict}; {s['contact_area']:.0f} mm² on the plate. "
+                "Click Apply orientation to rotate the model and re-run every check.",
                 centroid=None, extra={"rotation": R, "label": label}))
 
-        summary = (f"Current orientation needs {current['support_area']:.0f} mm² of support; best candidate {best['support_area']:.0f} mm². "
-                   + ("Worth re-orienting." if cur_sev == Severity.WARN else "You are already close to the best."))
+        summary = (f"As loaded needs {current['support_area']:.0f} mm² of support; best candidate {best['support_area']:.0f} mm². "
+                   + ("Worth re-orienting." if cur_sev == Severity.WARN else "Already close to the best."))
         return RuleResult(rule_id=self.id, summary=summary, categories=None, findings=findings, worst=cur_sev,
                           extra={"current": current, "best": best})

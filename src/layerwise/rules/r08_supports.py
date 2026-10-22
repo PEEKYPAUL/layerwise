@@ -23,7 +23,7 @@ MAX_PILLARS = 14
 
 class SupportsRule(Rule):
     id = "08"
-    title = "Custom supports - 0.2 mm breakaway gap"
+    title = "Custom supports"
     short = "Shows where support is unavoidable, estimates its volume, and flags where it lands on the part."
     implemented = True
 
@@ -60,19 +60,16 @@ class SupportsRule(Rule):
             if frac_on_part > 0.3:
                 sev = Severity.FAIL
                 n_on_part += 1
-                where = (f"{frac_on_part * 100:.0f}% of it stands on the part itself: it will scar the surface underneath and, "
-                         f"if it sits inside a pocket, it may be trapped. Add a support blocker there, or model a breakaway "
-                         f"body with a {gap:g} mm gap you can snap off, or re-orient (rule 09).")
-                advice = (f"{{area:.0f}} mm² of overhang in {{n}} places, {{total:.1f}} cm³ of support in all, standing mostly on the "
-                          f"part itself: it will scar the surfaces underneath and, inside a pocket, may be trapped. Add support "
-                          f"blockers there, or model breakaway bodies with a {gap:g} mm gap you can snap off, or re-orient (rule 09).")
+                where = (f"{frac_on_part * 100:.0f}% stands on the part: it will scar it and may be trapped. "
+                         f"Add a support blocker, model a breakaway body with a {gap:g} mm gap, or re-orient.")
+                advice = (f"{{area:.0f}} mm² in {{n}} places, {{total:.1f}} cm³ of support, standing mostly on the part: it will scar "
+                          f"it and may be trapped. Add support blockers, model breakaway bodies with a {gap:g} mm gap, or re-orient.")
             else:
                 sev = Severity.WARN
-                where = (f"Stands on the build plate, so it comes away clean. Model it yourself as a solid body with a "
-                         f"{gap:g} mm gap to the part rather than letting the slicer fill every recess.")
-                advice = (f"{{area:.0f}} mm² of overhang in {{n}} places, {{total:.1f}} cm³ of support in all, standing on the build "
-                          f"plate, so it comes away clean. Model it yourself as solid bodies with a {gap:g} mm gap to the part "
-                          f"rather than letting the slicer fill every recess.")
+                where = (f"Stands on the plate, comes away clean. Model it as a solid body with a {gap:g} mm gap "
+                         f"rather than letting the slicer fill the recess.")
+                advice = (f"{{area:.0f}} mm² in {{n}} places, {{total:.1f}} cm³ of support, standing on the plate, comes away clean. "
+                          f"Model it as solid bodies with a {gap:g} mm gap rather than letting the slicer fill the recesses.")
             cats[tris] = int(sev)
             findings.append(Finding(
                 sev, f"Support {area:.0f} mm², {height:.0f} mm tall, about {volume / 1000:.1f} cm³",
@@ -86,7 +83,7 @@ class SupportsRule(Rule):
         if not findings:
             summary = "No support needed at these settings."
         else:
-            summary = (f"{len(findings)} support region(s), about {total_volume / 1000:.1f} cm³ in total; {n_on_part} stand on the part. "
-                       f"Place them by hand with a {gap:g} mm gap.")
+            summary = (f"{len(findings)} support region(s), about {total_volume / 1000:.1f} cm³; {n_on_part} stand on the part. "
+                       f"Model them with a {gap:g} mm gap.")
         return RuleResult(rule_id=self.id, summary=summary, categories=cats, findings=findings, worst=worst,
                           extra={"volume_mm3": total_volume})

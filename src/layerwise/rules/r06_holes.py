@@ -19,7 +19,7 @@ TILT_HORIZONTAL_DEG = 30.0   # a hole within this many degrees of horizontal has
 
 class HorizontalHoleRule(Rule):
     id = "06"
-    title = "Horizontal holes - reshape them"
+    title = "Horizontal holes"
     short = "Round holes with a horizontal axis sag at the crown; teardrop or diamond them."
     implemented = True
 
@@ -38,26 +38,25 @@ class HorizontalHoleRule(Rule):
                 sag = c.diameter * (1 - 0.5 * math.cos(math.radians(tilt_from_horizontal)))
                 if c.diameter <= profile.hole_ok_mm:
                     sev = Severity.WARN
-                    verdict = (f"Small enough that the sag is tolerable (expect it to print about {0.2 + 0.03 * c.diameter:.1f} mm "
-                               f"undersize at the top). If it has to be round and true, ream it or teardrop it.")
-                    advice = ("{n} horizontal holes, Ø{lo:.1f} to Ø{hi:.1f}. Small enough that the sag is tolerable (expect them "
-                              "to print a few tenths undersize at the top). Where one has to be round and true, ream it or teardrop it.")
+                    verdict = (f"Small enough to tolerate the sag, about {0.2 + 0.03 * c.diameter:.1f} mm undersize at the top. "
+                               f"Ream it or teardrop it if it must be true.")
+                    advice = ("Small enough to tolerate the sag, a few tenths undersize at the top. "
+                              "Ream or teardrop any that must be true.")
                 else:
                     sev = Severity.FAIL
                     n_bad += 1
-                    verdict = (f"The crown is a {c.diameter:.0f} mm circular bridge: it will sag and the hole prints "
-                               f"undersize and rough. Teardrop it (45° apex) or diamond it, or orient the hole vertical.")
-                    advice = ("{n} horizontal holes, Ø{lo:.1f} to Ø{hi:.1f}. Each crown is a circular bridge: they will sag and "
-                              "print undersize and rough. Teardrop them (45° apex) or diamond them, or orient the holes vertical.")
+                    verdict = (f"The crown is a {c.diameter:.0f} mm circular bridge: it will sag. "
+                               f"Teardrop it (45° apex), diamond it, or turn it vertical.")
+                    advice = "Each crown is a circular bridge: they will sag. Teardrop them (45° apex), diamond them, or turn them vertical."
                 title = f"Ø{c.diameter:.1f} horizontal hole, axis along {axis_name}"
                 detail = f"{c.length:.0f} mm long. {verdict}"
                 kind, group = "horizontal hole", "{n} horizontal holes, Ø{lo:.1f} to Ø{hi:.1f}"
             else:
                 sev = Severity.OK
                 title = f"Ø{c.diameter:.1f} vertical hole"
-                detail = f"{c.length:.0f} mm deep, axis along {axis_name}. Prints round; expect it slightly undersize, model +0.2 mm for a clearance fit."
+                detail = f"{c.length:.0f} mm deep. Prints round; model +0.2 mm for a clearance fit."
                 kind, group = "vertical hole", "{n} vertical holes, Ø{lo:.1f} to Ø{hi:.1f}"
-                advice = "They print round; expect them slightly undersize, model +0.2 mm for a clearance fit."
+                advice = "They print round; model +0.2 mm for a clearance fit."
             cats[c.tris] = int(sev)
             findings.append(Finding(sev, title, detail, centroid=c.center.copy(), triangles=c.tris, lines=line, area_mm2=c.area,
                                     kind=kind, value=float(c.diameter), group=group, advice=advice))
@@ -71,5 +70,5 @@ class HorizontalHoleRule(Rule):
         elif n_horiz == 0:
             summary = f"{n_holes} hole(s), all vertical. They print round."
         else:
-            summary = f"{n_horiz} of {n_holes} hole(s) run horizontal; {n_bad} over Ø{profile.hole_ok_mm:.0f} mm will sag. Teardrop or diamond them."
+            summary = f"{n_horiz} of {n_holes} hole(s) run horizontal; {n_bad} over Ø{profile.hole_ok_mm:.0f} mm will sag."
         return RuleResult(rule_id=self.id, summary=summary, categories=cats, findings=findings, worst=worst)

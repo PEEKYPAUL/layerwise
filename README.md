@@ -25,15 +25,15 @@ what to change. Windows desktop app in the CDG 3D TECH colours.
 | # | Rule | What LayerWise does |
 |---|------|---------------------|
 | 01 | The 45° rule | Colours every sloped underside green / amber / red. Thresholds follow the layer height (see below). A chamfer or fillet in the bottom 0.5 mm is the elephant's-foot fix, not an overhang, and stays green. |
-| 02 | Bridging, anchored both ends | Finds flat undersides, walks their boundary to see which edges have material below, and measures the free span. Bridge, cantilever or island. |
-| 03 | Chamfers beat fillets underneath | Finds concave fillets (cylinder patches, torus faces in STEP) and flags the ones that run to horizontal under an overhang. |
-| 04 | Where fillets win, 0.4 mm edge break | Advisory. Lists sharp convex edge chains by length, bottom edges separately (elephant's foot). Never fails a part. |
-| 05 | Draft angles, leave them out | Planar walls tilted 0.5° to 6° from vertical with some height to them. Reports the top/bottom size difference. |
-| 06 | Horizontal holes, reshape them | Recognises round holes (B-rep faces in STEP, least-squares cylinder fits in meshes). Horizontal ones are amber up to Ø8, red above. Vertical ones listed as OK. |
-| 07 | Recessed holes, two 0.2 mm steps | A flat ceiling whose boundary touches a vertical hole is a downward counterbore shoulder: it sags into the hole, so it fails until the two-step bridge is modelled. |
-| 08 | Custom supports, 0.2 mm breakaway gap | Groups everything 01, 02 and 03 failed into support regions, drops a ray to see what each stands on (plate: clean, part: scars), estimates the volume, draws the pillars. |
-| 09 | Orientation decides strength | Scores laying each large hull face down plus the six axes by support area and height. Pick one and click **Apply this orientation**; every check re-runs. |
-| 10 | The 4-5-5 rule, settings finish the job | Measures thickness the way the printer sees it: walls in the layer plane (a horizontal ray into the part, what the perimeters have to fit into) in extrusion lines, floors and roofs straight up or down in layers; a sloped face gets both and keeps the worse verdict. Six rays per face and the median, so a long STL sliver is judged along its length. A ray that leaves through a surface more than 60° off facing back (a slot wall, a corner, a wedge) has crossed no wall and counts as thick. Thin material around a hole that breaks out through a sloped face is reported as one "thin lip" finding per hole. The settings card (4 · 5 · 5 · 30% strong, 2 · 5 · 3 · 5% prototype). |
+| 02 | Bridging | Finds flat undersides, walks their boundary to see which edges have material below, and measures the free span. Bridge (opposite or meeting anchors), short lip, cantilever or island. |
+| 03 | Chamfers | Finds concave fillets (cylinder patches, torus faces in STEP) and flags the ones that run to horizontal under an overhang: a 45° chamfer there prints support-free. |
+| 04 | Fillets | Advisory. Lists sharp convex edge chains by length, bottom edges separately (elephant's foot); a 0.4 mm fillet or chamfer finishes them. Never fails a part. |
+| 05 | Draft angles | Planar walls tilted 0.5° to 6° from vertical with some height to them. Reports the top/bottom size difference. |
+| 06 | Horizontal holes | Recognises round holes (B-rep faces in STEP, least-squares cylinder fits in meshes). Horizontal ones are amber up to Ø8, red above. Vertical ones listed as OK. |
+| 07 | Floating holes | A flat ceiling touching a vertical hole: a ring shoulder sags into the hole (red); the modelled two-step fix reads as bridged steps (green to 20 mm) with amber corner fillers. |
+| 08 | Custom supports | Groups everything 01, 02 and 03 failed into support regions, drops a ray to see what each stands on (plate: clean, part: scars), estimates the volume, draws the pillars. |
+| 09 | Orientation of part | Scores laying each large hull face down plus the six axes by support area and height. Pick one and click **Apply this orientation**; every check re-runs. |
+| 10 | The 4-5-5 strength check | In the list but unticked by default, and Run Simulation leaves it as set. Measures thickness the way the printer sees it: walls in the layer plane (a horizontal ray into the part, what the perimeters have to fit into) in extrusion lines, floors and roofs straight up or down in layers; a sloped face gets both and keeps the worse verdict. Six rays per face and the median, so a long STL sliver is judged along its length. A ray that leaves through a surface more than 60° off facing back (a slot wall, a corner, a wedge) has crossed no wall and counts as thick. Thin material around a hole that breaks out through a sloped face is reported as one "thin lip" finding per hole. The settings card (4 · 5 · 5 · 30% strong, 2 · 5 · 3 · 5% prototype). |
 
 ## How it works
 
@@ -306,7 +306,7 @@ than 60° off facing back counts as no wall. What is left on the cone is real: a
 lip under each hole that breaks out through the 43° slope, now reported as one finding per hole.
 
 0.1.3 (same day, Paul's call): the 4-5-5 check reads every face of a chunky solid as walls and floors and shows lips
-and corners nobody is going to thicken, so it has left the DfAM list. It sits in its own "Wall and layer thickness"
+and corners nobody is going to thicken, so it has left the DfAM list (back in it, unticked, from 0.3.3). It sits in its own "Wall and layer thickness"
 group, unticked by default, and Run Simulation leaves it alone. With it off nothing coloured the upward faces of a
 solid, so "All checks" now paints a face green when no check had anything to say about it. Paul also asked for a
 slicer view (walls, top and bottom layers, infill pattern, a Preview G-code button beside Run Simulation); the
@@ -381,6 +381,15 @@ corners; rules 08 and 09 see nothing to support. The honest reach also changed t
 that hangs out under 2 mm (`LIP_MM`) is now a "short lip" at WARN, the edge droops rather than falls. The
 fillet test part's 1 mm sliver at the end of its fillet read "cantilever 30 mm" (its length) and the friend's
 part's 1 mm lip read "cantilever 15 mm"; both are lips now, and rule 03 still fails the fillet itself.
+
+0.3.3 (22/10/2026, Paul's naming round): the ten checks are now called The 45° rule, Bridging, Chamfers, Fillets,
+Draft angles, Horizontal holes, Floating holes, Custom supports, Orientation of part and The 4-5-5 strength
+check (rule 07's findings say "floating hole" instead of "counterbore shoulder"). The 4-5-5 check is back in the
+DfAM CHECKS list, still unticked on start, and Run Simulation still leaves it as set (`OPTIONAL_RULES`); the
+separate "Wall and layer thickness" group and its note are gone. Every finding's text was cut to the fact and
+the fix, one or two short sentences, in the single and the collated form, and the rule summaries with them
+("Overhang 63° (up to 90°): 271 mm² leans past 61°. It will droop without support. Chamfer it to 48° or less,
+re-orient, or add a support."). Cross-references to other rules in the prose are gone; the measurements stay.
 
 Not yet done:
 
