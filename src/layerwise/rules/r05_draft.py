@@ -52,10 +52,19 @@ class DraftAngleRule(Rule):
             offset = height * math.tan(math.radians(deg))
             cats[tris] = int(Severity.WARN)
             direction = "leans in" if leans_in else "leans out"
+            centroid = region_centroid(model, tris)
+            extra: dict = {"draft_deg": deg}
+            if model.kind == "brep" and model.face_ids is not None:
+                # What Scan and fix needs to straighten this wall: its B-rep faces and its height range
+                normal = np.average(mesh.face_normals[tris], axis=0, weights=mesh.area_faces[tris])
+                extra["fix"] = {"faces": [int(f) for f in np.unique(model.face_ids[tris])],
+                                "center": np.asarray(centroid, dtype=float), "normal": normal / max(np.linalg.norm(normal), 1e-12),
+                                "z_lo": float(vz.min()), "z_hi": float(vz.max()), "deg": deg, "leans_in": bool(leans_in),
+                                "axis": None}
             findings.append(Finding(
                 Severity.WARN, f"Drafted wall, {deg:.1f}° off vertical",
                 f"{area:.0f} mm² over {height:.0f} mm, {direction}; top and bottom differ by {offset:.2f} mm. Model it at 90°.",
-                centroid=region_centroid(model, tris), triangles=tris, area_mm2=area, extra={"draft_deg": deg},
+                centroid=centroid, triangles=tris, area_mm2=area, extra=extra,
                 kind="drafted wall", value=deg, group="{n} drafted walls, {lo:.1f}° to {hi:.1f}° off vertical",
                 advice="{area:.0f} mm² of wall in {n} places leans off vertical. Model them at 90°."))
 

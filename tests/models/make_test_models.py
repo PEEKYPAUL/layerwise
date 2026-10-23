@@ -260,6 +260,43 @@ def fillet_step(path: Path) -> None:
     writer.Write(str(path))
 
 
+def draft_step(path: Path) -> None:
+    """The draft part as a solid: a 40 mm cube whose four side walls lean in 2° (check 05 flags all four), made
+    with the kernel's own draft-angle operation from a neutral plane at the base. Scan and fix phase 3 straightens
+    each wall through its top edge or its bottom edge with the same operation."""
+    from OCP.BRepOffsetAPI import BRepOffsetAPI_DraftAngle
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+    from OCP.gp import gp_Dir, gp_Pln, gp_Pnt
+    from OCP.Interface import Interface_Static
+    from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
+    from OCP.TopAbs import TopAbs_FACE
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    import math
+
+    def static(cls, name):
+        return getattr(cls, name + "_s", None) or getattr(cls, name)
+
+    box = BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), 40, 40, 40).Shape()
+    op = BRepOffsetAPI_DraftAngle(box)
+    up = gp_Dir(0, 0, 1)
+    neutral = gp_Pln(gp_Pnt(0, 0, 0), up)
+    ex = TopExp_Explorer(box, TopAbs_FACE)
+    while ex.More():
+        f = static(TopoDS, "Face")(ex.Current())
+        ex.Next()
+        n = BRepAdaptor_Surface(f).Plane().Axis().Direction()
+        if abs(n.Z()) < 0.5:                       # the four side walls
+            op.Add(f, up, math.radians(2.0), neutral, True)
+    op.Build()
+    shape = op.Shape()
+    writer = STEPControl_Writer()
+    Interface_Static.SetCVal_s("write.step.schema", "AP214")
+    writer.Transfer(shape, STEPControl_AsIs)
+    writer.Write(str(path))
+
+
 def main() -> None:
     for name, fn in (("bracket", bracket), ("bridge", bridge), ("fillet", fillet), ("draft", draft),
                      ("holes", holes), ("thin", thin), ("everything", everything)):
@@ -267,7 +304,7 @@ def main() -> None:
         out = HERE / f"dfam_test_{name}.stl"
         m.export(out)
         print(f"wrote {out.name:24s} watertight={m.is_watertight!s:5s} extents={np.round(m.extents, 2)} faces={len(m.faces)}")
-    for name, fn in (("holes", holes_step), ("bracket", bracket_step), ("fillet", fillet_step)):
+    for name, fn in (("holes", holes_step), ("bracket", bracket_step), ("fillet", fillet_step), ("draft", draft_step)):
         step = HERE / f"dfam_test_{name}.step"
         fn(step)
         print(f"wrote {step.name:24s} {step.stat().st_size:,} bytes")

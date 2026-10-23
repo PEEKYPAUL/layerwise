@@ -37,7 +37,7 @@ there for looks can become a 2 mm fillet, a chamfer, or nothing at all, and the 
 | Which faces are the fillet, the drafted wall, the hole, the shoulder | Done. Rules 03, 05, 06 and 07 already work from the B-rep face metadata (`model/step_loader.py` records surface type, axis and radius per face, and every triangle knows its face). |
 | Camera flown to a finding, faces highlighted | Partly. The viewport can colour faces per check and the hover tip finds the face under the cursor; a "fly to this face set" camera move is new. |
 | The B-rep solid kept in memory after loading | **Done (phase 0, 23/10/2026).** `LoadedModel.shape` holds the `TopoDS_Shape` in the same frame as the mesh (seated on the plate, orientation changes applied to both), and `brep_face(index)` returns the `TopoDS_Face` behind a `FaceInfo`. |
-| Fix operations (boolean cut and fuse, fillet, chamfer, defeaturing, draft) | **Hole fixes done (phase 1), fillet fixes done (phase 2).** `fix/holes.py`: oversize, teardrop, diamond, bridging steps, countersink, all boolean cuts. `fix/fillets.py`: defeaturing, then chamfer, fillet or nothing on the recovered edge. Draft still to wire in. |
+| Fix operations (boolean cut and fuse, fillet, chamfer, defeaturing, draft) | **All done (phases 1 to 3).** `fix/holes.py`: oversize, teardrop, diamond, bridging steps, countersink, all boolean cuts. `fix/fillets.py`: defeaturing, then chamfer, fillet or nothing on the recovered edge. `fix/drafts.py`: the draft-angle operation about the top or bottom edge. |
 | Re-tessellate and re-run the checks on a changed solid | **Done (phase 0).** `LoadedModel.rebuild_from_shape(shape)` gives a fresh model from an edited solid; the caller re-runs the checks. |
 | STEP export | **Done (phase 0).** `LoadedModel.export_step(path)` writes AP214 in millimetres. |
 | Solid validity check | **Done (phase 0).** `LoadedModel.validate_shape()` wraps the kernel's analyzer and counts solids. |
@@ -144,8 +144,11 @@ found from the fillet's two neighbours. Proof: `tests/check_fix.py` over `dfam_t
 03 with 01, 02 and 10 no worse; the other two carry their stated knock-ons) and a scripted window run. Not yet
 seen: a fillet that blends into other fillets at a corner (the refusal path is handled, the success path untried).
 
-**Phase 3: draft straightening.** The check 05 options. Done looks like: the draft test part through the wizard, and
-the friend's part and the housing (the real parts with drafted walls) surviving it.
+**Phase 3: draft straightening. DONE 24/10/2026 (0.5.2).** The check 05 options, From the bottom edge (recommended)
+and From the top edge, through the kernel's draft-angle operation with a 0.01° target (it ignores zero). Proof:
+`tests/check_fix.py` over `dfam_test_draft.step` (every wall clears either way; all four from the bottom give back a
+clean cube) and a scripted window run. Not yet seen: a drafted wall next to a fillet or a curved face, and the real
+parts with drafted walls (the friend's part, the housing) which live on the work box.
 
 **Phase 4, only if ever: learned preferences.** Remember which option is chosen for which kind of finding and put it
 first. Needs apply and skip history from real use before it is worth a line of code.

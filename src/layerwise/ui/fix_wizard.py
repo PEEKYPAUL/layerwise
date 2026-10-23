@@ -27,7 +27,7 @@ from layerwise.model import LoadedModel
 from layerwise.rules import ALL_RULES, PrinterProfile
 
 CARD_WIDTH = 400
-WIZARD_RULES = ("03", "06", "07")        # phase 1: the hole fixes; phase 2: the fillet fixes
+WIZARD_RULES = ("03", "05", "06", "07")        # phase 1: holes; phase 2: fillets; phase 3: drafted walls
 
 
 class FixCard(QFrame):
@@ -155,7 +155,7 @@ class FixCard(QFrame):
 
     def show_done(self, n_applied: int, can_undo: bool) -> None:
         self.lbl_head.setText("SCAN AND FIX   ·   done")
-        self.lbl_title.setText("Nothing left to fix on checks 03, 06 and 07.")
+        self.lbl_title.setText("Nothing left to fix on checks 03, 05, 06 and 07.")
         self._set_options([], "")
         self.lbl_blurb.setText(f"{n_applied} fix{'es' if n_applied != 1 else ''} applied. Finish writes the fixed model to a "
                                "STEP file next to the original and lists the changes." if n_applied

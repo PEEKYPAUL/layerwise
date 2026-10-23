@@ -56,6 +56,7 @@ The options, every one a boolean cut by OpenCascade (`src/layerwise/fix/holes.py
 | 06 Horizontal hole | **Teardrop** (45° apex on top, the bottom stays round; recommended over Ø8), **Oversize** by 0.05 to 1 mm (recommended at Ø8 and under; the check still marks it amber, it is still a horizontal hole), **Diamond** (apex top and bottom). |
 | 07 Floating hole | **Bridging steps** (a one-layer slot across the bore, then a one-layer square across the slot: Paul's hand-modelled fix, recommended; the check then reads the four corner fillers amber, nothing to change), **Countersink** (a 45° cone from the bore up to the hole; changes the seat of a bolt head). |
 | 03 Fillet under an overhang (0.5.1) | All three start by removing the fillet's faces with the kernel's defeaturing, which extends the faces either side until they meet on a sharp edge (`src/layerwise/fix/fillets.py`). **Chamfer** (a 45° chamfer on that edge, the fillet's size by default; recommended), **Smaller fillet** (a new radius; the check still flags it and the flat left behind can read as a cantilever on 02), **Remove** (the sharp corner). Curved (torus) fillets take the same options. |
+| 05 Drafted wall (0.5.2) | The kernel's draft-angle operation turns the wall vertical about a horizontal pivot line and re-trims the faces either side (`src/layerwise/fix/drafts.py`). **From the bottom edge** (the top moves, the footprint on the plate stays; recommended), **From the top edge** (the bottom moves, the top face keeps its size). The card says how far the moving edge goes. |
 
 Tools are cut 0.02 mm proud of the faces they replace so the kernel never resolves two coincident surfaces, and
 run 1 mm past an open end of a hole (a blind end is found by probing just beyond it) so no skin is left. The
@@ -162,7 +163,8 @@ Developer scripts:
   as STL and as STEP written through OpenCascade, thin walls, everything) plus `dfam_test_bracket.step`, a mounting
   bracket with six hole targets for Scan and fix (Ø5 / Ø8 / Ø12 through a wall, a blind Ø6 in a boss, two
   counterbores from below, one from above, an overhanging shelf, a filleted inner corner), and `dfam_test_fillet.step`,
-  the fillet part as a solid (R8 concave fillet under one wing of the slab, an 8 mm chamfer under the other).
+  the fillet part as a solid (R8 concave fillet under one wing of the slab, an 8 mm chamfer under the other), and
+  `dfam_test_draft.step`, a 40 mm cube with its four walls drafted 2° by the kernel's own draft-angle operation.
 - `python tests\check_rules.py [name] [--layer 0.2] [--geometry] [-v]` runs every rule over the test models headless.
 - `python tests\check_brep.py` proves the B-rep path on the holes STEP part: the solid kept after loading, rotated
   with the mesh, cut, rebuilt, re-checked, written to STEP and read back with the same verdicts.
@@ -343,7 +345,8 @@ preview (with the slicing engine inside the installer) and now Scan and fix for 
 eight generated test parts; everything up to 0.4.1 on five real parts too, and 0.4.1 is what Paul has installed.
 Read down for each release. Where the app goes next is in [docs/ROADMAP.md](docs/ROADMAP.md): phase 0 (the B-rep
 solid kept on the loaded model, rebuilt after an edit, written back to STEP) and phase 1 (the wizard with the hole
-fixes) both landed on 23/10/2026, phase 2 (the fillet fixes, 0.5.1) on 24/10/2026; draft straightening is phase 3.
+fixes) both landed on 23/10/2026, phase 2 (the fillet fixes, 0.5.1) and phase 3 (draft straightening, 0.5.2) on
+24/10/2026.
 
 First real part (20/10/2026, a 35k-triangle STL): the installed 0.1.0 sat at "operation 10" for ever. The frozen
 build was missing the `embreex` package metadata that its import reads, so trimesh fell back without a word to its
@@ -497,11 +500,19 @@ re-filleted smaller, or left sharp. Proven on the new `dfam_test_fillet.step`: t
 leaves 01, 02 and 10 no worse; the other two carry the knock-on findings their notes describe. Built on this
 kernel's 8.0 binding, where the shape containers moved to `OCP.collections` (the code accepts either layout).
 
+0.5.2 (24/10/2026, roadmap phase 3): drafted walls on check 05, straightened through the bottom edge (recommended)
+or the top edge with the kernel's draft-angle operation, which re-trims the neighbouring faces itself. One kernel
+quirk found on the way: it treats a requested angle of zero, or anything under about a hundredth of a degree, as
+"leave the face alone", so vertical is asked for as 0.01°. Proven on the new `dfam_test_draft.step`: each wall
+clears check 05 either way, and all four from the bottom edge give back a clean cube through a STEP round trip.
+
 Not yet done:
 
 - Scan and fix on a real customer part (the generated bracket is the most realistic so far), and on the sample test
-  part with its hand-modelled steps (the wizard should find nothing to do there). Draft straightening is roadmap
-  phase 3.
+  part with its hand-modelled steps (the wizard should find nothing to do there). The roadmap's three fix phases
+  are in; what is left there is learned preferences, only if ever.
+- A drafted wall that meets a fillet or a curved face has not been through the straightening step (the kernel's
+  refusal is handled on the card).
 - A fillet that blends into other fillets at a corner has not been through the removal step; the kernel's refusal
   is handled, its success on such a corner is not yet seen.
 - Check 06 reports two holes on one axis (the bracket's Ø5 through the boss and the wall) as one hole with its

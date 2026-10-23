@@ -24,13 +24,14 @@ from layerwise.rules import ALL_RULES, PrinterProfile, Severity                 
 
 MODELS = Path(__file__).resolve().parent / "models"
 RULES = {r.id: r for r in ALL_RULES}
-WIZARD = ("03", "06", "07")
+WIZARD = ("03", "05", "06", "07")
 EXPECT_CLEARS = {"teardrop": True, "diamond": True, "oversize": False, "steps": True, "countersink": True,
-                 "chamfer": True, "fillet": False, "remove": True}
+                 "chamfer": True, "fillet": False, "remove": True, "top": True, "bottom": True}
 MAY_REDDEN = {"remove": {"02"}, "fillet": {"02"}}          # options whose note admits a knock-on finding
 PARTS = {
     "dfam_test_holes.step": ["horizontal hole", "floating hole"],
     "dfam_test_fillet.step": ["fillet under an overhang"],
+    "dfam_test_draft.step": ["drafted wall"] * 4,
     "dfam_test_bracket.step": ["horizontal hole"] * 4 + ["floating hole"] * 2,
 }
 
@@ -49,7 +50,7 @@ def clean(res) -> bool:
     """No flagged target kinds left; check 07 may read amber for the corner fillers the steps create."""
     return (count_flagged(res["06"], "horizontal hole") == 0 and count_flagged(res["07"], "floating hole") == 0
             and count_flagged(res["03"], "fillet under an overhang") == 0 and count_flagged(res["03"], "curved fillet") == 0
-            and res["07"].worst <= Severity.WARN)
+            and count_flagged(res["05"], "drafted wall") == 0 and res["07"].worst <= Severity.WARN)
 
 
 def check_part(name: str, kinds: list[str], profile: PrinterProfile) -> None:
