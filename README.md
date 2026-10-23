@@ -280,6 +280,7 @@ assets/cheatsheet/  rule_01.png .. rule_10.png, the cheat-sheet panels the hover
 engine/             the bundled slicing engine (git-ignored; made by tools/make_engine.py)
 tests/              check_rules.py, models/make_test_models.py
 docs/screenshots/
+docs/ROADMAP.md     where the app goes next: the Scan and fix wizard, phased
 ```
 
 ## Status and next steps
@@ -288,7 +289,8 @@ As of 22/10/2026 (0.4.1): all ten checks, the orientation tools, reports, themes
 the cheat-sheet pictures, View > UI size, licensing, the Licence Maker and the G-code preview (with the slicing
 engine inside the installer) are built and verified on the eight generated test parts and five real ones, and the
 installer runs from its folder on the build PC. Paul installed 0.4.1 on his PC at the end of the day to test.
-Read down for each release.
+Read down for each release. Where the app goes next (Scan and fix, the STEP-only repair wizard) is in
+[docs/ROADMAP.md](docs/ROADMAP.md).
 
 First real part (20/10/2026, a 35k-triangle STL): the installed 0.1.0 sat at "operation 10" for ever. The frozen
 build was missing the `embreex` package metadata that its import reads, so trimesh fell back without a word to its

@@ -1,0 +1,155 @@
+# LayerWise roadmap
+
+Written 23/10/2026 against 0.4.1. This is where the app goes next, in order, with what each stage needs from the code
+that exists today. Dates are deliberately absent: the work happens in Paul's own time and each phase ships when it is
+right on real parts, the same way the ten checks did.
+
+## The idea: Scan and fix
+
+Today LayerWise finds the problems. The next big feature fixes them. Load a STEP file, press **Scan and fix**, and the
+app walks you through every finding, one at a time: the camera flies to it, the area lights up in the check's colour,
+and a small card offers two or three ways to fix it. You flick between the options and the model previews each one as
+a ghost over the original. Apply the one you like, or skip it, and the wizard moves to the next finding. At the end you
+export the fixed solid as a new STEP file and get a plain list of what changed, to mirror in your CAD if you want to.
+
+The shape may change a lot by the end. That is fine and expected: a long fillet around the base of a part that is only
+there for looks can become a 2 mm fillet, a chamfer, or nothing at all, and the part prints better for it.
+
+## Decisions already made
+
+- **STEP only.** A STEP file is a B-rep: real faces with exact surface types, shared edges and a solid you can operate
+  on. That is what makes a fix a precise operation. STL, OBJ and 3MF are triangle meshes with no face identity, so the
+  button does not appear for them and the checks stay as they are for those formats. 3MF files from slicers hold
+  meshes only, never the original STEP, so there is no way in through 3MF either.
+- **Geometry, not machine learning.** Every fix on this roadmap is a deterministic operation in OpenCascade, the CAD
+  kernel the app already bundles to read STEP (the `OCP` package). A learned model could not edit geometry reliably and
+  there is no training data for it. Where learning might one day help is at the very end of the list: remembering
+  which option you tend to pick for which kind of finding. The feature is described as geometry rules, because it is.
+- **The exported STEP is a plain solid.** It carries no feature tree, so the user's own CAD file stays the master. The
+  wizard's change summary exists so the same edits can be made there.
+- **Every applied fix is checked.** After each apply the solid is validated by the kernel and the affected checks
+  re-run. A fix the kernel cannot perform on that topology is greyed out with a note, never applied broken.
+
+## What exists today and what is missing
+
+| Needed by the wizard | State in 0.4.1 |
+|---|---|
+| Which faces are the fillet, the drafted wall, the hole, the shoulder | Done. Rules 03, 05, 06 and 07 already work from the B-rep face metadata (`model/step_loader.py` records surface type, axis and radius per face, and every triangle knows its face). |
+| Camera flown to a finding, faces highlighted | Partly. The viewport can colour faces per check and the hover tip finds the face under the cursor; a "fly to this face set" camera move is new. |
+| The B-rep solid kept in memory after loading | **Missing.** `load_step()` tessellates the shape and returns only the mesh, the face ids and the face metadata. The wizard needs the `TopoDS_Shape` and a map from face index to `TopoDS_Face` kept on the loaded model. |
+| Fix operations (boolean cut and fuse, fillet, chamfer, defeaturing, draft) | Missing. All are in OpenCascade; none are wired in. |
+| Re-tessellate and re-run the checks on a changed solid | Partly. The loader's tessellation and the per-model analysis cache exist; re-running on a new shape means rebuilding the `LoadedModel` from it. |
+| STEP export | Missing. `STEPControl_Writer` in the same kernel. |
+| Undo | Missing. A stack of solids is enough. |
+
+## The wizard, step by step
+
+1. **Scan and fix** sits next to **Run Simulation** and is visible only when the loaded model is a STEP file. Pressing it
+   runs the checks if they have not run and builds the queue: every FAIL and WARN finding from checks 03, 05, 06 and 07,
+   grouped the way the findings list collates them.
+2. For each finding the camera flies to the faces (a short animated move, framed to the finding's bounding box) and the
+   faces glow in the check's colour. The rest of the part dims.
+3. A card shows the finding in the words the findings list uses, and its options as tabs. The first tab is the
+   recommended fix. Flicking to a tab computes that candidate (cached per option) and shows it as a translucent ghost
+   over the original; the finding's own check re-runs on the candidate and the card says whether it would pass.
+4. Each option has at most two numbers to set (a radius, a size, a step thickness) with sensible defaults, the layer
+   height from Settings among them.
+5. **Apply** commits the candidate, pushes the previous solid onto the undo stack, re-tessellates, re-runs every check,
+   and rebuilds the queue (a fix can remove other findings or create one). **Skip** leaves the finding and moves on.
+   **Apply to all similar** repeats the choice over every finding of the same kind in one go, for the twenty identical
+   holes case. **Undo** pops the stack.
+6. **Finish** exports a STEP file beside the original (`name_fixed.step`) and shows the change summary: one line per
+   applied fix, with the option and its numbers, ready to copy.
+
+## Fix options per finding
+
+**Chamfers (check 03): a concave fillet running to horizontal under an overhang**
+- Chamfer instead: remove the fillet, chamfer the recovered edge at 45° with the same size. The course tip "fillet in
+  XY, chamfer in Z" as a button. Recommended.
+- Smaller fillet: remove the fillet, re-fillet at a radius you set (default 2 mm, floor 1 mm since the printer cannot
+  resolve less).
+- Remove it: leave the sharp edge.
+- Skip.
+
+**Fillets (check 04): a sharp edge the advisory lists**
+- Not in the wizard. The check never fails a part; adding fillets everywhere would change the design for no print gain.
+
+**Draft angles (check 05): a wall tilted 0.5° to 6° from vertical**
+- Straighten from the top edge: the wall becomes vertical through its top edge (the part gets slightly bigger at the
+  bottom).
+- Straighten from the bottom edge: vertical through the bottom edge (slightly smaller at the top). Recommended when
+  the bottom sits on the plate, since it keeps the footprint.
+- Skip.
+
+**Horizontal holes (check 06): a round hole with a horizontal axis**
+- Oversize: cut the hole 0.1 to 0.2 mm larger in diameter (you set it) to allow for the sag at the crown. Recommended
+  for small holes.
+- Teardrop: re-cut the hole with a 45° pointed crown so it prints with no sag. Recommended above the amber limit.
+- Diamond: the same idea with a pointed top and bottom, for holes a bolt passes through.
+- Skip.
+
+**Floating holes (check 07): a flat ceiling meeting a vertical hole, the ring shoulder that sags**
+- Bridging steps: fuse two thin discs across the shoulder before the hole, each one layer thick, the first spanning the
+  full bore and the second only the remaining gap. This is the fix already modelled by hand on the sample part, and
+  check 07 already reads it as green bridged steps with amber corners. Recommended.
+- Countersink: replace the flat shoulder with a 45° cone, which needs no support and no post-processing. Changes the
+  seat if a bolt head sits on that shoulder, and the card says so.
+- Skip.
+
+**The other checks**
+- 01 (overhangs) and 02 (bridging) are shape problems, not feature problems; the fix is orientation or supports, which
+  checks 08 and 09 already offer. 08, 09 and 10 are not in the wizard.
+
+## The fix table
+
+| Fix | Kernel operation | Confidence |
+|---|---|---|
+| Oversize a hole | Boolean cut of a larger cylinder on the hole's axis | High |
+| Teardrop or diamond hole | Boolean cut of a swept profile on the hole's axis | High |
+| Bridging steps on a counterbore | Boolean fuse of two thin discs | High |
+| Countersink a shoulder | Boolean cut of a cone on the hole's axis | High |
+| Chamfer for fillet | Defeaturing to remove the fillet faces, then a chamfer on the recovered edge | Medium |
+| Smaller fillet | Defeaturing, then a fillet at the new radius | Medium |
+| Remove a fillet | Defeaturing | Medium |
+| Straighten a drafted wall | Draft-angle operation back to vertical about the chosen edge, or rebuild the planar face | Medium, lower next to fillets |
+| Export | STEP writer | High |
+
+High means a boolean on a simple primitive, which the kernel does reliably on any solid. Medium means an operation that
+depends on the surrounding topology: fillet removal can fail where a long fillet blends into other fillets at the
+corners, and a draft change next to a fillet usually needs the fillet removed first. Those are the cases the wizard
+greys out rather than forces.
+
+## Phases
+
+**Phase 0: keep the B-rep.** `load_step()` keeps the `TopoDS_Shape` and a face-index map on the `LoadedModel`; a
+`rebuild_from_shape()` path re-tessellates and re-runs the checks on a changed solid; a STEP writer; a solid validity
+check. No visible change. Done looks like: a scratch script that loads a STEP, cuts a cylinder out of it, re-runs the
+checks and writes a STEP that opens in the app.
+
+**Phase 1: the wizard shell with the hole fixes.** The Scan and fix button, the queue, the camera tour, the option
+card with ghost previews, Apply, Skip, Apply to all similar, Undo, Finish with export and the change summary. Ships with
+the check 06 and 07 options only, since those are the high-confidence booleans. Done looks like: the holes test part
+and the sample test part go fully green through the wizard and the exported STEP re-opens clean.
+
+**Phase 2: fillet and chamfer options.** The check 03 options on top of a fillet-removal step proven on real parts.
+Done looks like: the fillet test part and the everything part through the wizard, with the failure cases greyed out
+with a note rather than crashing.
+
+**Phase 3: draft straightening.** The check 05 options. Done looks like: the draft test part through the wizard, and
+the friend's part and the housing (the real parts with drafted walls) surviving it.
+
+**Phase 4, only if ever: learned preferences.** Remember which option is chosen for which kind of finding and put it
+first. Needs apply and skip history from real use before it is worth a line of code.
+
+## Alongside, not blocking
+
+- STEP import proving: more real STEP files through the loader, since the wizard only ever sees STEP. Mesh formats stay
+  read-only and are not a target for editing.
+- The items still open from 0.4.1 in the README: the UI-size restart end to end, a clean-PC install, the course deck's
+  extra tips in the hover tips.
+
+## Not on the roadmap
+
+- Editing STL, OBJ or mesh 3MF.
+- Any machine-learning component in the fix path.
+- A feature tree or parametric history in the exported file.
