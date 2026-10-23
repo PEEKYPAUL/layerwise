@@ -103,6 +103,7 @@ class SidePanel(QWidget):
     previewRequested = Signal()              # Preview G-code: slice the part and draw the toolpaths
     previewSettingsChanged = Signal()                  # Run Simulation: every check on, colour by all checks, run
     exportRequested = Signal()               # the Export report dialog
+    scanFixRequested = Signal()              # Scan and fix: the STEP-only repair wizard
     wireframeToggled = Signal(bool)
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -394,6 +395,15 @@ class SidePanel(QWidget):
         self.btn_apply.clicked.connect(self._apply_clicked)
         fl.addWidget(self.btn_apply)
 
+        # Scan and fix: only for a STEP model (the fixes edit the B-rep solid; meshes have no faces to edit)
+        self.btn_fix = QPushButton("Scan and fix")
+        self.btn_fix.setToolTip("Walk through every flagged hole and cut a fix into the model, with a preview of each "
+                                "option. STEP files only.")
+        self.btn_fix.setMinimumHeight(36)
+        self.btn_fix.setVisible(False)
+        self.btn_fix.clicked.connect(self.scanFixRequested.emit)
+        fl.addWidget(self.btn_fix)
+
         actions = QHBoxLayout()
         actions.setSpacing(6)
         self.btn_run = QPushButton("Run Simulation")
@@ -501,6 +511,10 @@ class SidePanel(QWidget):
 
     def active_rule(self) -> str:
         return self.cmb_active.currentData() or ""
+
+    def set_fixable(self, on: bool) -> None:
+        """Show the Scan and fix button (a STEP model is loaded)."""
+        self.btn_fix.setVisible(on)
 
     def set_model_text(self, text: str) -> None:
         self.lbl_model.setText(text)

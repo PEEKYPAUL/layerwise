@@ -1,0 +1,564 @@
+"""Scan and fix: the wizard that walks every fixable finding, offers the options, previews and applies them.
+
+Two parts. FixCard is the floating panel at the bottom-right of the viewport: the finding, the option tabs, the
+option's numbers, the kernel's verdict and the buttons. FixWizard is the controller that owns the queue, the
+undo stack and the change log, builds candidates through layerwise.fix, drives the viewport (camera, ghost
+preview) and swaps the window's model on Apply. STEP only; the button that starts it only shows for STEP.
+
+Flow (docs/ROADMAP.md, phase 1): queue = every flagged finding of checks 06 and 07 that carries fix geometry.
+For each: fly to it, show the options, preview the chosen one as a solid over the ghosted original, say whether
+the check would clear. Apply swaps the model and re-runs every check; Skip leaves it; Apply to all similar repeats
+the choice over the rest of that kind; Undo pops the last applied solid; Finish writes name_fixed.step next to the
+original and lists what changed.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+from PySide6.QtCore import QObject, Qt, Signal
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QDialog, QDoubleSpinBox, QFileDialog, QFrame, QHBoxLayout,
+                               QLabel, QMessageBox, QPlainTextEdit, QPushButton, QSizePolicy, QToolButton, QVBoxLayout,
+                               QWidget)
+
+from layerwise import APP_NAME, brand
+from layerwise.fix import Candidate, FixOption, Target, build_candidate, options_for, targets_from
+from layerwise.model import LoadedModel
+from layerwise.rules import ALL_RULES, PrinterProfile
+
+CARD_WIDTH = 400
+WIZARD_RULES = ("06", "07")        # phase 1: the hole fixes
+
+
+class FixCard(QFrame):
+    optionChosen = Signal(str)
+    paramsChanged = Signal()
+    applyRequested = Signal()
+    applyAllRequested = Signal()
+    skipRequested = Signal()
+    undoRequested = Signal()
+    finishRequested = Signal()
+    closeRequested = Signal()
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.setObjectName("FixCard")
+        self.setFixedWidth(CARD_WIDTH)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(14, 10, 14, 12)
+        lay.setSpacing(6)
+
+        head = QHBoxLayout()
+        self.lbl_head = QLabel("Scan and fix")
+        self.lbl_head.setObjectName("CardHead")
+        head.addWidget(self.lbl_head, 1)
+        self.btn_close = QToolButton()
+        self.btn_close.setText("✕")
+        self.btn_close.setToolTip("Close Scan and fix (Esc). Applied fixes stay; Finish writes them to a STEP file.")
+        self.btn_close.clicked.connect(self.closeRequested.emit)
+        head.addWidget(self.btn_close, 0)
+        lay.addLayout(head)
+
+        self.lbl_title = QLabel()
+        self.lbl_title.setObjectName("CardTitle")
+        self.lbl_title.setWordWrap(True)
+        lay.addWidget(self.lbl_title)
+
+        self.opt_row = QHBoxLayout()
+        self.opt_row.setSpacing(4)
+        self.opt_group = QButtonGroup(self)
+        self.opt_group.setExclusive(True)
+        self.opt_group.idClicked.connect(self._on_option)
+        lay.addLayout(self.opt_row)
+        self._opt_buttons: list[QPushButton] = []
+        self._opt_ids: list[str] = []
+
+        self.lbl_blurb = QLabel()
+        self.lbl_blurb.setWordWrap(True)
+        lay.addWidget(self.lbl_blurb)
+
+        self.param_row = QHBoxLayout()
+        self.param_row.setSpacing(6)
+        lay.addLayout(self.param_row)
+        self._spins: dict[str, QDoubleSpinBox] = {}
+
+        self.lbl_note = QLabel()
+        self.lbl_note.setObjectName("Sub")
+        self.lbl_note.setWordWrap(True)
+        lay.addWidget(self.lbl_note)
+
+        self.lbl_verdict = QLabel()
+        self.lbl_verdict.setObjectName("Verdict")
+        self.lbl_verdict.setWordWrap(True)
+        lay.addWidget(self.lbl_verdict)
+
+        row1 = QHBoxLayout()
+        row1.setSpacing(6)
+        self.btn_skip = QPushButton("Skip")
+        self.btn_skip.setObjectName("Secondary")
+        self.btn_skip.setToolTip("Leave this one as it is and move to the next finding.")
+        self.btn_skip.clicked.connect(self.skipRequested.emit)
+        self.btn_apply = QPushButton("Apply")
+        self.btn_apply.setToolTip("Cut this fix into the model and re-run every check.")
+        self.btn_apply.clicked.connect(self.applyRequested.emit)
+        self.btn_all = QPushButton("Apply to all similar")
+        self.btn_all.setObjectName("Secondary")
+        self.btn_all.setToolTip("Apply this option, with these numbers, to every remaining finding of the same kind.")
+        self.btn_all.clicked.connect(self.applyAllRequested.emit)
+        row1.addWidget(self.btn_skip, 0)
+        row1.addWidget(self.btn_apply, 1)
+        row1.addWidget(self.btn_all, 0)
+        lay.addLayout(row1)
+
+        row2 = QHBoxLayout()
+        row2.setSpacing(6)
+        self.btn_undo = QPushButton("Undo")
+        self.btn_undo.setObjectName("Secondary")
+        self.btn_undo.setToolTip("Put back the solid as it was before the last Apply.")
+        self.btn_undo.clicked.connect(self.undoRequested.emit)
+        self.btn_finish = QPushButton("Finish...")
+        self.btn_finish.setObjectName("Secondary")
+        self.btn_finish.setToolTip("Write the fixed model to a STEP file next to the original and list what changed.")
+        self.btn_finish.clicked.connect(self.finishRequested.emit)
+        row2.addWidget(self.btn_undo, 0)
+        row2.addStretch(1)
+        row2.addWidget(self.btn_finish, 0)
+        lay.addLayout(row2)
+        self.apply_theme()
+
+    # ---- content ---------------------------------------------------------------------------------
+    def apply_theme(self) -> None:
+        self.setStyleSheet(
+            f"QFrame#FixCard {{ background: {brand.PAPER}; border: 1px solid {brand.TRACK}; border-radius: 6px; }}"
+            f"QFrame#FixCard QLabel {{ background: transparent; }}"
+            f"QFrame#FixCard QLabel#CardHead {{ color: {brand.BLUE}; font-weight: 700; letter-spacing: 1px; }}"
+            f"QFrame#FixCard QLabel#CardTitle {{ font-weight: 700; font-size: 11pt; }}"
+            f"QFrame#FixCard QToolButton {{ border: none; color: {brand.BLUE}; font-size: 13pt; background: transparent; }}"
+            f"QFrame#FixCard QToolButton:hover {{ color: {brand.HEADING}; }}"
+            f"QFrame#FixCard QPushButton:checked {{ background: {brand.NAVY}; color: white; }}")
+
+    def show_target(self, index: int, total: int, target: Target, options: list[FixOption], chosen: str,
+                    params: dict[str, float], n_similar: int, can_undo: bool) -> None:
+        self.lbl_head.setText(f"SCAN AND FIX   ·   {index + 1} of {total}")
+        self.lbl_title.setText(f"Check {target.rule_id}: {target.title}")
+        self._set_options(options, chosen)
+        opt = next((o for o in options if o.id == chosen), options[0] if options else None)
+        self._set_option_text(opt, params)
+        self.btn_apply.setEnabled(False)
+        self.btn_all.setVisible(n_similar > 1)
+        self.btn_all.setText(f"Apply to all {n_similar} similar")
+        self.btn_all.setEnabled(False)
+        self.btn_skip.setEnabled(True)
+        self.btn_undo.setEnabled(can_undo)
+        self.show_verdict(None, busy=True)
+        self._fit()
+
+    def show_done(self, n_applied: int, can_undo: bool) -> None:
+        self.lbl_head.setText("SCAN AND FIX   ·   done")
+        self.lbl_title.setText("Nothing left to fix on checks 06 and 07.")
+        self._set_options([], "")
+        self.lbl_blurb.setText(f"{n_applied} fix{'es' if n_applied != 1 else ''} applied. Finish writes the fixed model to a "
+                               "STEP file next to the original and lists the changes." if n_applied
+                               else "Nothing was changed. Close the wizard when you are done.")
+        self._set_params([], {})
+        self.lbl_note.setText("")
+        self.lbl_note.setVisible(False)
+        self.lbl_verdict.setText("")
+        self.btn_apply.setEnabled(False)
+        self.btn_all.setVisible(False)
+        self.btn_skip.setEnabled(False)
+        self.btn_undo.setEnabled(can_undo)
+        self._fit()
+
+    def show_verdict(self, cand: Candidate | None, busy: bool = False) -> None:
+        if busy:
+            self.lbl_verdict.setText("Building the preview...")
+            self.lbl_verdict.setStyleSheet(f"color: {brand.GREY};")
+            self.btn_apply.setEnabled(False)
+            self.btn_all.setEnabled(False)
+            return
+        if cand is None:
+            self.lbl_verdict.setText("")
+            return
+        if not cand.ok:
+            self.lbl_verdict.setText(cand.verdict)
+            self.lbl_verdict.setStyleSheet(f"color: {brand.FAIL};")
+        elif cand.passes:
+            self.lbl_verdict.setText("✔  " + cand.verdict)
+            self.lbl_verdict.setStyleSheet(f"color: {brand.OK}; font-weight: 600;")
+        else:
+            self.lbl_verdict.setText("●  " + cand.verdict)
+            self.lbl_verdict.setStyleSheet(f"color: {brand.WARN}; font-weight: 600;")
+        self.btn_apply.setEnabled(cand.ok)
+        self.btn_all.setEnabled(cand.ok)
+        self._fit()
+
+    def params(self) -> dict[str, float]:
+        return {k: float(sb.value()) for k, sb in self._spins.items()}
+
+    # ---- internals -------------------------------------------------------------------------------
+    def _fit(self) -> None:
+        """Size the card to its content. Labels wrap at the card's width, so the height comes from the
+        layout's height-for-width, not from sizeHint (which would ignore the wrapping)."""
+        lay = self.layout()
+        lay.activate()
+        h = lay.heightForWidth(CARD_WIDTH) if lay.hasHeightForWidth() else lay.sizeHint().height()
+        self.setFixedHeight(max(h, lay.sizeHint().height()))
+        self.reposition()
+
+    @staticmethod
+    def _drop(w: QWidget) -> None:
+        """Remove a widget now, not when the event loop gets to it, so it never paints under its replacement."""
+        w.hide()
+        w.setParent(None)
+        w.deleteLater()
+
+    def _set_options(self, options: list[FixOption], chosen: str) -> None:
+        for b in self._opt_buttons:
+            self.opt_group.removeButton(b)
+            self.opt_row.removeWidget(b)
+            self._drop(b)
+        self._opt_buttons = []
+        self._opt_ids = []
+        for i, o in enumerate(options):
+            b = QPushButton(o.label + ("  ★" if o.recommended else ""))
+            b.setCheckable(True)
+            b.setObjectName("Secondary")
+            b.setToolTip("Recommended" if o.recommended else "")
+            b.setChecked(o.id == chosen)
+            b.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+            self.opt_group.addButton(b, i)
+            self.opt_row.addWidget(b)
+            self._opt_buttons.append(b)
+            self._opt_ids.append(o.id)
+
+    def _set_option_text(self, opt: FixOption | None, params: dict[str, float]) -> None:
+        if opt is None:
+            self.lbl_blurb.setText("No automatic fix for this shape yet. Skip it.")
+            self._set_params([], {})
+            self.lbl_note.setText("")
+            self.lbl_note.setVisible(False)
+            return
+        self.lbl_blurb.setText(opt.blurb)
+        self._set_params(opt.params, params)
+        self.lbl_note.setText(opt.note)
+        self.lbl_note.setVisible(bool(opt.note))
+        self._fit()
+
+    def _set_params(self, defs, values: dict[str, float]) -> None:
+        while self.param_row.count():
+            item = self.param_row.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                self._drop(w)
+        self._spins = {}
+        for p in defs:
+            lab = QLabel(p.label)
+            sb = QDoubleSpinBox()
+            sb.setRange(p.lo, p.hi)
+            sb.setSingleStep(p.step)
+            sb.setDecimals(p.decimals)
+            sb.setSuffix(p.suffix)
+            sb.setValue(float(values.get(p.key, p.value)))
+            sb.setKeyboardTracking(False)
+            sb.setFixedWidth(110)
+            sb.valueChanged.connect(lambda _v: self.paramsChanged.emit())
+            self.param_row.addWidget(lab, 0)
+            self.param_row.addWidget(sb, 0)
+            self._spins[p.key] = sb
+        self.param_row.addStretch(1)
+
+    def _on_option(self, idx: int) -> None:
+        if 0 <= idx < len(self._opt_ids):
+            self.optionChosen.emit(self._opt_ids[idx])
+
+    def reposition(self) -> None:
+        p = self.parentWidget()
+        if p is None:
+            return
+        self.move(max(12, p.width() - self.width() - 12), max(12, p.height() - self.height() - 12))
+        self.raise_()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self.reposition()
+
+
+class FixWizard(QObject):
+    """The controller. One per run; the window creates it on Scan and fix and drops it on close."""
+    closed = Signal()
+
+    def __init__(self, window) -> None:
+        super().__init__(window)
+        self.win = window
+        self.viewport = window.viewport
+        self.card = FixCard(self.viewport)
+        self.viewport.fix_card = self.card
+        self._rules = {r.id: r for r in ALL_RULES if r.id in WIZARD_RULES}
+        self._results = {}
+        self.queue: list[Target] = []
+        self.index = 0
+        self.skipped: set[tuple] = set()
+        self.undo: list[tuple[LoadedModel, str]] = []
+        self.log: list[str] = []
+        self._choice: dict[str, str] = {}                     # kind -> option id last chosen
+        self._params: dict[tuple[str, str], dict[str, float]] = {}
+        self._cache: dict[tuple, Candidate] = {}
+        self._options: list[FixOption] = []
+        self._active = False
+        c = self.card
+        c.optionChosen.connect(self._on_option)
+        c.paramsChanged.connect(self._on_params)
+        c.applyRequested.connect(self.apply)
+        c.applyAllRequested.connect(self.apply_all)
+        c.skipRequested.connect(self.skip)
+        c.undoRequested.connect(self.undo_last)
+        c.finishRequested.connect(self.finish)
+        c.closeRequested.connect(self.stop)
+
+    # ---- lifecycle -------------------------------------------------------------------------------
+    @property
+    def active(self) -> bool:
+        return self._active
+
+    @property
+    def profile(self) -> PrinterProfile:
+        return self.win.panel.profile()
+
+    def start(self) -> None:
+        self._active = True
+        self.card.show()
+        self._rebuild_queue()
+        self.index = 0
+        self._show_current()
+
+    def stop(self) -> None:
+        if not self._active:
+            return
+        self._active = False
+        self.viewport.clear_candidate()
+        self.viewport.clear_highlight()
+        self.card.hide()
+        self.viewport.fix_card = None
+        self.card.deleteLater()
+        self.win.statusBar().showMessage(
+            f"Scan and fix closed: {len(self.log)} fix{'es' if len(self.log) != 1 else ''} applied." if self.log
+            else "Scan and fix closed.")
+        self.closed.emit()
+
+    # ---- the queue -------------------------------------------------------------------------------
+    def _rebuild_queue(self) -> None:
+        model = self.win.model
+        profile = self.profile
+        self._results = {rid: rule.run(model, profile) for rid, rule in self._rules.items()}
+        self.queue = [t for t in targets_from(self._results) if t.key not in self.skipped]
+        self._cache.clear()
+
+    def _current(self) -> Target | None:
+        if not self.queue:
+            return None
+        self.index = max(0, min(self.index, len(self.queue) - 1))
+        return self.queue[self.index]
+
+    def _n_similar(self, target: Target) -> int:
+        return sum(1 for t in self.queue if t.kind == target.kind)
+
+    def _show_current(self) -> None:
+        t = self._current()
+        if t is None:
+            self.viewport.clear_candidate()
+            self.viewport.clear_highlight()
+            self.card.show_done(len(self.log), bool(self.undo))
+            return
+        self._options = options_for(t, self.profile)
+        chosen = self._choice.get(t.kind)
+        if chosen not in {o.id for o in self._options}:
+            chosen = next((o.id for o in self._options if o.recommended), self._options[0].id if self._options else "")
+            self._choice[t.kind] = chosen
+        opt = self._opt(chosen)
+        params = dict(self._params.get((t.kind, chosen), opt.defaults() if opt else {}))
+        self.card.show_target(self.index, len(self.queue), t, self._options, chosen, params,
+                              self._n_similar(t), bool(self.undo))
+        f = t.finding
+        self.viewport.focus_on(f.triangles, f.centroid, f.lines, direction=self._view_dir(t), radius=self._view_radius(t))
+        self._preview()
+
+    @staticmethod
+    def _view_radius(t: Target) -> float | None:
+        """How big the thing is for framing: a floating hole's finding owns the whole through-hole, which would
+        push the camera far away, so frame the bore instead."""
+        if t.kind == "floating hole" and t.data.get("bore_r"):
+            return max(3.0 * float(t.data["bore_r"]), 12.0)
+        return None
+
+    @staticmethod
+    def _view_dir(t: Target):
+        """Where the camera should look from: along a horizontal hole (a little from above), up at a floating one."""
+        if t.kind == "horizontal hole":
+            d = np.asarray(t.data["axis"], dtype=float).copy()
+            d[2] = 0.45
+            return d
+        if t.kind == "floating hole":
+            return np.array([0.6, -0.6, -0.9])
+        return None
+
+    def _opt(self, oid: str) -> FixOption | None:
+        return next((o for o in self._options if o.id == oid), None)
+
+    # ---- preview ---------------------------------------------------------------------------------
+    def _candidate(self, target: Target, opt: FixOption, params: dict[str, float]) -> Candidate:
+        key = (target.key, opt.id, tuple(sorted(params.items())))
+        c = self._cache.get(key)
+        if c is None:
+            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+            try:
+                c = build_candidate(self.win.model, target, opt, params, self._rules[target.rule_id], self.profile,
+                                    self._results.get(target.rule_id))
+            finally:
+                QApplication.restoreOverrideCursor()
+            self._cache[key] = c
+        return c
+
+    def _preview(self) -> None:
+        t = self._current()
+        opt = self._opt(self._choice.get(t.kind, "")) if t else None
+        if t is None or opt is None:
+            self.viewport.clear_candidate()
+            self.card.show_verdict(None)
+            return
+        self.card.show_verdict(None, busy=True)
+        QApplication.processEvents()
+        params = self.card.params() or opt.defaults()
+        self._params[(t.kind, opt.id)] = params
+        c = self._candidate(t, opt, params)
+        if c.ok:
+            self.viewport.show_candidate(c.model.mesh)
+        else:
+            self.viewport.clear_candidate()
+        self.card.show_verdict(c)
+
+    def _on_option(self, oid: str) -> None:
+        t = self._current()
+        if t is None:
+            return
+        self._choice[t.kind] = oid
+        opt = self._opt(oid)
+        params = dict(self._params.get((t.kind, oid), opt.defaults() if opt else {}))
+        self.card._set_option_text(opt, params)
+        self._preview()
+
+    def _on_params(self) -> None:
+        self._preview()
+
+    # ---- actions ---------------------------------------------------------------------------------
+    def _apply_candidate(self, c: Candidate) -> bool:
+        if not c.ok:
+            return False
+        self.undo.append((self.win.model, f"{c.target.title} at {c.target.where}: {c.option.describe(c.params)}"))
+        self.log.append(self.undo[-1][1])
+        self.win.replace_model(c.model)
+        self._rebuild_queue()
+        return True
+
+    def apply(self) -> None:
+        t = self._current()
+        opt = self._opt(self._choice.get(t.kind, "")) if t else None
+        if t is None or opt is None:
+            return
+        c = self._candidate(t, opt, self.card.params() or opt.defaults())
+        if self._apply_candidate(c):
+            self.win.statusBar().showMessage(f"Applied: {self.log[-1]}")
+        self._show_current()
+
+    def apply_all(self) -> None:
+        t = self._current()
+        opt = self._opt(self._choice.get(t.kind, "")) if t else None
+        if t is None or opt is None:
+            return
+        kind, oid = t.kind, opt.id
+        params = self.card.params() or opt.defaults()
+        n = 0
+        failed: str | None = None
+        for _ in range(200):
+            nxt = next((x for x in self.queue if x.kind == kind), None)
+            if nxt is None:
+                break
+            o = next((x for x in options_for(nxt, self.profile) if x.id == oid), None)
+            if o is None:
+                break
+            c = self._candidate(nxt, o, params)
+            if not self._apply_candidate(c):
+                failed = f"{nxt.title} at {nxt.where}: {c.verdict}"
+                self.skipped.add(nxt.key)
+                self._rebuild_queue()
+                break
+            n += 1
+        msg = f"Applied {opt.label} to {n} finding{'s' if n != 1 else ''}."
+        if failed:
+            msg += f" Stopped at one the kernel refused, now skipped: {failed}"
+        self.win.statusBar().showMessage(msg)
+        self.index = 0
+        self._show_current()
+
+    def skip(self) -> None:
+        t = self._current()
+        if t is None:
+            return
+        self.skipped.add(t.key)
+        self.queue = [x for x in self.queue if x.key != t.key]
+        self._show_current()
+
+    def undo_last(self) -> None:
+        if not self.undo:
+            return
+        model, entry = self.undo.pop()
+        if self.log and self.log[-1] == entry:
+            self.log.pop()
+        self.win.replace_model(model)
+        self._rebuild_queue()
+        self.win.statusBar().showMessage(f"Undone: {entry}")
+        self._show_current()
+
+    def finish(self) -> None:
+        if not self.log:
+            QMessageBox.information(self.win, APP_NAME, "Nothing has been applied yet, so there is nothing to write.")
+            return
+        model = self.win.model
+        src = Path(model.path)
+        default = src.with_name(src.stem + "_fixed.step")
+        path, _ = QFileDialog.getSaveFileName(self.win, "Save the fixed model", str(default), "STEP (*.step *.stp)")
+        if not path:
+            return
+        try:
+            model.export_step(path)
+        except Exception as exc:
+            QMessageBox.critical(self.win, APP_NAME, f"Could not write {Path(path).name}:\n\n{exc}")
+            return
+        self.win.statusBar().showMessage(f"Fixed model saved to {path}")
+        self._summary(Path(path))
+        self.stop()
+
+    def _summary(self, path: Path) -> None:
+        text = "\n".join(f"{i + 1}. {line}" for i, line in enumerate(self.log))
+        dlg = QDialog(self.win)
+        dlg.setWindowTitle(f"{APP_NAME}: what changed")
+        lay = QVBoxLayout(dlg)
+        intro = QLabel(f"Written to {path}\n\nThe file is a plain solid with these edits cut in. To keep your CAD model the "
+                       f"master, make the same changes there:")
+        intro.setWordWrap(True)
+        lay.addWidget(intro)
+        box = QPlainTextEdit(text)
+        box.setReadOnly(True)
+        box.setMinimumSize(560, 200)
+        lay.addWidget(box)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        copy = QPushButton("Copy")
+        copy.setObjectName("Secondary")
+        copy.clicked.connect(lambda: QApplication.clipboard().setText(text))
+        close = QPushButton("Close")
+        close.clicked.connect(dlg.accept)
+        row.addWidget(copy)
+        row.addWidget(close)
+        lay.addLayout(row)
+        dlg.exec()

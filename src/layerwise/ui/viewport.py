@@ -7,7 +7,7 @@ import numpy as np
 import pyvista as pv
 from vtkmodules.vtkRenderingCore import vtkCellPicker
 from pyvistaqt import QtInteractor
-from PySide6.QtCore import Signal
+from PySide6.QtCore import QTimer, Signal
 from PySide6.QtWidgets import QWidget
 
 from layerwise import brand
@@ -103,13 +103,22 @@ class Viewport(QWidget):
         self.legend = Legend(self)
         self.legend.hide()
         self.legend.featureToggled.connect(self._on_feature_toggled)
+        # Scan and fix: the candidate solid drawn over the ghosted model, the card bottom-right, the camera flight
+        self._cand_actor = None
+        self.fix_card = None
+        self._fly_timer = QTimer(self)
+        self._fly_timer.setInterval(16)
+        self._fly_timer.timeout.connect(self._fly_step)
+        self._fly: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, int] | None = None
 
     # ---- model ------------------------------------------------------------------------
-    def set_model(self, model: LoadedModel | None, profile: PrinterProfile) -> None:
+    def set_model(self, model: LoadedModel | None, profile: PrinterProfile, keep_camera: bool = False) -> None:
+        """Show a model. `keep_camera` leaves the view where it is (Scan and fix swapping in an edited solid)."""
         self._profile = profile
         self.set_mode(None)
         self._model = model
         self.clear_highlight()
+        self.clear_candidate()
         self.clear_toolpaths()
         if self._model_actor is not None:
             self.plotter.remove_actor(self._model_actor, render=False)
@@ -129,7 +138,10 @@ class Viewport(QWidget):
         self._model_actor.SetPickable(True)
         self._apply_representation()
         self.set_plate(profile, model)
-        self.reset_camera()
+        if keep_camera:
+            self.plotter.render()
+        else:
+            self.reset_camera()
 
     def refresh_model(self, model: LoadedModel) -> None:
         """The mesh moved (a rotation was applied): update the points in place and keep the camera."""
@@ -331,6 +343,92 @@ class Viewport(QWidget):
         cam.position = tuple(point + offset)
         self.plotter.render()
 
+    def focus_on(self, triangles: np.ndarray | None, centroid: np.ndarray | None,
+                 lines: np.ndarray | None = None, direction=None, radius: float | None = None) -> None:
+        """Scan and fix: outline the finding and fly the camera to frame it (a short animated move that brings
+        the finding to about a third of the view). `direction` is where the camera should sit relative to the
+        finding (a vector from it towards the camera); None keeps the current viewing direction."""
+        self.highlight(triangles, None, lines)
+        if self._poly is None or centroid is None or self._model is None:
+            return
+        centroid = np.asarray(centroid, dtype=float)
+        if radius is None:
+            radius = 3.0
+            if triangles is not None and len(triangles):
+                vids = np.unique(self._model.mesh.faces[np.asarray(triangles, dtype=np.int64)])
+                pts = self._model.mesh.vertices[vids]
+                radius = max(radius, float(np.linalg.norm(pts - centroid, axis=1).max()))
+            if lines is not None and len(lines):
+                pts = np.asarray(lines, dtype=float).reshape(-1, 3)
+                radius = max(radius, float(np.linalg.norm(pts - centroid, axis=1).max()))
+        radius = max(float(radius), 3.0)
+        cam = self.plotter.camera
+        pos0 = np.asarray(cam.position, dtype=float)
+        foc0 = np.asarray(cam.focal_point, dtype=float)
+        current = pos0 - foc0
+        current /= max(float(np.linalg.norm(current)), 1e-9)
+        if direction is None:
+            direction = current
+        else:
+            direction = np.asarray(direction, dtype=float)
+            direction /= max(float(np.linalg.norm(direction)), 1e-9)
+            if float(direction @ current) < 0 and abs(float(direction[2])) < 0.5:
+                direction = -direction            # whichever end of the axis is nearer the camera
+                direction[2] = abs(direction[2])
+        half = np.radians(float(cam.view_angle) / 2.0)
+        distance = radius / np.tan(half) * 1.8
+        if self._bounds is not None:
+            diag = float(np.linalg.norm(self._bounds[1] - self._bounds[0]))
+            distance = min(max(distance, 2.5 * radius), 2.0 * diag)
+        pos1 = centroid + direction * distance
+        self._fly = (pos0, foc0, pos1, centroid, 0)
+        self._fly_timer.start()
+
+    def _fly_step(self) -> None:
+        if self._fly is None:
+            self._fly_timer.stop()
+            return
+        pos0, foc0, pos1, foc1, i = self._fly
+        n = 18
+        i += 1
+        t = i / n
+        s = t * t * (3 - 2 * t)                       # ease in and out
+        cam = self.plotter.camera
+        cam.focal_point = tuple(foc0 + (foc1 - foc0) * s)
+        cam.position = tuple(pos0 + (pos1 - pos0) * s)
+        cam.up = (0, 0, 1)
+        self.plotter.render()
+        if i >= n:
+            self._fly = None
+            self._fly_timer.stop()
+        else:
+            self._fly = (pos0, foc0, pos1, foc1, i)
+
+    # ---- Scan and fix: the candidate solid over the ghosted original ------------------------
+    def show_candidate(self, mesh) -> None:
+        """Draw an edited solid at full strength over the faint original, so the change reads at a glance."""
+        self.clear_candidate()
+        if mesh is None or self._model_actor is None:
+            return
+        faces = np.hstack([np.full((len(mesh.faces), 1), 3), mesh.faces]).astype(np.int64)
+        poly = pv.PolyData(np.asarray(mesh.vertices, dtype=np.float64), faces)
+        self._cand_actor = self.plotter.add_mesh(
+            poly, color=brand.SKY, smooth_shading=False, show_edges=False,
+            specular=0.25, specular_power=20, ambient=0.3, diffuse=0.8, name="candidate")
+        self._cand_actor.SetPickable(False)
+        self._ghost(True)
+        if self._highlight_actor is not None:
+            self._highlight_actor.SetVisibility(True)
+        self.plotter.render()
+
+    def clear_candidate(self) -> None:
+        if self._cand_actor is not None:
+            self.plotter.remove_actor(self._cand_actor, render=False)
+            self._cand_actor = None
+            if self._tp_actor is None:
+                self._ghost(False)
+            self.plotter.render()
+
     def _frame(self) -> None:
         """Fit the camera to the model (with a margin), or to everything when no model is loaded."""
         if self._bounds is None:
@@ -429,6 +527,8 @@ class Viewport(QWidget):
         self.layer_slider.setGeometry(w - self.layer_slider.width() - 12, top, self.layer_slider.width(), max(120, h - top - 12))
         self.legend.adjustSize()
         self.legend.move(12, max(12, h - self.legend.height() - 12))
+        if self.fix_card is not None:
+            self.fix_card.reposition()
 
     def show_toolpaths(self, tp: gcode.Toolpaths) -> None:
         """Draw Orca's toolpaths over the model (ghosted), with the slider and legend."""

@@ -114,6 +114,10 @@ def main(argv: list[str] | None = None) -> int:
                 else:
                     QTimer.singleShot(300, _poll)
             QTimer.singleShot(2500, _start)
+        elif "--fix" in argv:
+            # Scan and fix smoke: open the wizard on the loaded STEP, grab once the first preview is up
+            QTimer.singleShot(1500, win.scan_and_fix)
+            QTimer.singleShot(4000, _grab)
         else:
             QTimer.singleShot(3000, _grab)
 

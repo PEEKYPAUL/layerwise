@@ -34,7 +34,10 @@ class HorizontalHoleRule(Rule):
             tilt_from_horizontal = math.degrees(math.asin(min(abs(float(c.axis[2])), 1.0)))
             axis_name = "XYZ"[int(np.argmax(np.abs(c.axis)))]
             line = np.array([[c.center - c.axis * c.length / 2, c.center + c.axis * c.length / 2]])
+            fix: dict | None = None
             if tilt_from_horizontal <= TILT_HORIZONTAL_DEG:
+                # What Scan and fix needs to re-cut this hole (see layerwise/fix/holes.py)
+                fix = {"axis": c.axis.copy(), "center": c.center.copy(), "radius": float(c.radius), "length": float(c.length)}
                 sag = c.diameter * (1 - 0.5 * math.cos(math.radians(tilt_from_horizontal)))
                 if c.diameter <= profile.hole_ok_mm:
                     sev = Severity.WARN
@@ -59,7 +62,8 @@ class HorizontalHoleRule(Rule):
                 advice = "They print round; model +0.2 mm for a clearance fit."
             cats[c.tris] = int(sev)
             findings.append(Finding(sev, title, detail, centroid=c.center.copy(), triangles=c.tris, lines=line, area_mm2=c.area,
-                                    kind=kind, value=float(c.diameter), group=group, advice=advice))
+                                    kind=kind, value=float(c.diameter), group=group, advice=advice,
+                                    extra={"fix": fix} if fix else {}))
 
         findings.sort(key=lambda f: (-int(f.severity), -f.area_mm2))
         worst = worst_of(cats)

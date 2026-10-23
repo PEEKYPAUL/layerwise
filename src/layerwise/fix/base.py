@@ -1,0 +1,165 @@
+"""The fix framework: targets, options, parameters and candidates.
+
+A Target is one fixable thing on the model (one hole, say) taken from a rule's finding: the rule records the
+geometry it measured in `Finding.extra["fix"]`, and the wizard never re-derives it. A FixOption is one way to fix
+that kind of target, with a few numbers the user can set. A Candidate is the result of trying one option: the
+edited solid, a rebuilt LoadedModel for the preview, and the rule's own verdict on it.
+
+Kernel work lives in the per-kind modules (holes.py); this file knows nothing about OpenCascade.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Callable
+
+import numpy as np
+
+from layerwise.model import LoadedModel
+from layerwise.rules.base import Finding, PrinterProfile, Rule, RuleResult, Severity
+
+
+@dataclass
+class FixParam:
+    key: str
+    label: str
+    value: float
+    lo: float
+    hi: float
+    step: float
+    suffix: str = " mm"
+    decimals: int = 2
+
+
+@dataclass
+class FixOption:
+    id: str
+    label: str                                   # the tab text
+    blurb: str                                   # one or two sentences under the tabs
+    build: Callable                              # (model, target, params) -> TopoDS_Shape
+    params: list[FixParam] = field(default_factory=list)
+    recommended: bool = False
+    note: str = ""                               # a caveat worth reading before applying
+
+    def defaults(self) -> dict[str, float]:
+        return {p.key: p.value for p in self.params}
+
+    def describe(self, params: dict[str, float]) -> str:
+        """'Teardrop' or 'Oversize, 0.2 mm' for the change summary."""
+        if not self.params:
+            return self.label
+        bits = [f"{p.label.lower()} {params.get(p.key, p.value):.{p.decimals}g}{p.suffix}" for p in self.params]
+        return f"{self.label}, " + ", ".join(bits)
+
+
+@dataclass
+class Target:
+    rule_id: str
+    kind: str
+    finding: Finding                             # the individual (uncollated) finding
+    data: dict                                   # what the rule measured: Finding.extra["fix"]
+
+    @property
+    def key(self) -> tuple:
+        """Stable across rebuilds: the fixes cut material away and never move the other holes."""
+        c = np.round(np.asarray(self.data["center"], dtype=float), 1)
+        return (self.rule_id, self.kind, tuple(float(v) for v in c))
+
+    @property
+    def title(self) -> str:
+        return self.finding.title
+
+    @property
+    def where(self) -> str:
+        c = np.asarray(self.data["center"], dtype=float)
+        return f"({c[0]:.1f}, {c[1]:.1f}, {c[2]:.1f})"
+
+
+@dataclass
+class Candidate:
+    target: Target
+    option: FixOption
+    params: dict[str, float]
+    shape: object | None = None
+    model: LoadedModel | None = None
+    passes: bool | None = None                   # None when the solid could not be built
+    verdict: str = ""
+    error: str = ""
+
+    @property
+    def ok(self) -> bool:
+        return self.model is not None
+
+
+def _members(f: Finding) -> list[Finding]:
+    members = f.extra.get("members")
+    return list(members) if members else [f]
+
+
+def targets_from(results: dict[str, RuleResult]) -> list[Target]:
+    """Every flagged finding that carries fix geometry, rule by rule, in the order the panel lists them."""
+    out: list[Target] = []
+    for rid in sorted(results):
+        res = results[rid]
+        for f in res.findings:
+            for m in _members(f):
+                if m.severity > Severity.OK and "fix" in m.extra:
+                    out.append(Target(rid, m.kind, m, m.extra["fix"]))
+    return out
+
+
+def count_flagged(result: RuleResult | None, kind: str) -> int:
+    """How many individual findings of this kind the rule flags (amber or red)."""
+    if result is None:
+        return 0
+    return sum(1 for f in result.findings for m in _members(f) if m.kind == kind and m.severity > Severity.OK)
+
+
+def options_for(target: Target, profile: PrinterProfile) -> list[FixOption]:
+    from layerwise.fix import holes
+    if target.kind == "horizontal hole":
+        return holes.horizontal_hole_options(target, profile)
+    if target.kind == "floating hole":
+        return holes.floating_hole_options(target, profile)
+    return []
+
+
+def build_candidate(model: LoadedModel, target: Target, option: FixOption, params: dict[str, float],
+                    rule: Rule, profile: PrinterProfile, before: RuleResult | None) -> Candidate:
+    """Try one option on the model's solid: build, validate, rebuild the model, re-run the one rule."""
+    from layerwise.model.step_loader import check_shape
+    cand = Candidate(target, option, dict(params))
+    if model.shape is None:
+        cand.error = "Only a model loaded from STEP can be fixed."
+        cand.verdict = cand.error
+        return cand
+    try:
+        shape = option.build(model, target, params)
+        valid, n_solids = check_shape(shape)
+        if not valid:
+            raise ValueError("the kernel reports the edited solid as invalid")
+        if n_solids != 1:
+            raise ValueError(f"the edit left {n_solids} solids instead of one")
+        new = model.rebuild_from_shape(shape, f"{option.describe(params)} applied to {target.title}")
+    except Exception as exc:
+        cand.error = str(exc) or exc.__class__.__name__
+        cand.verdict = f"The kernel could not build this option here ({cand.error})."
+        return cand
+    cand.shape = shape
+    cand.model = new
+    try:
+        after = rule.run(new, profile)
+    except Exception as exc:
+        cand.passes = None
+        cand.verdict = f"Built, but check {rule.id} failed to run on it ({exc})."
+        return cand
+    n_before = count_flagged(before, target.kind)
+    n_after = count_flagged(after, target.kind)
+    cand.passes = n_after < n_before
+    if cand.passes:
+        cand.verdict = f"Clears this on check {rule.id}."
+    else:
+        sev = max((m.severity for f in after.findings for m in _members(f) if m.kind == target.kind),
+                  default=Severity.OK)
+        word = "red" if sev == Severity.FAIL else "amber"
+        cand.verdict = f"Check {rule.id} still flags it ({word})."
+    return cand

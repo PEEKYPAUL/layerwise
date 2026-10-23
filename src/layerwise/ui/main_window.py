@@ -15,6 +15,7 @@ from layerwise.model.loader import FILE_FILTER
 from layerwise.rules import ALL_RULES, Finding, PrinterProfile, RuleResult
 from layerwise.rules.r09_orientation import best_orientation
 from layerwise.ui.export_dialog import ExportDialog
+from layerwise.ui.fix_wizard import FixWizard
 from layerwise.ui.licence_dialog import LicenceDialog
 from layerwise.ui.side_panel import SidePanel
 from layerwise.slicer import engine
@@ -77,6 +78,8 @@ class MainWindow(QMainWindow):
         self.panel.modeChanged.connect(self._on_mode)
         self.panel.previewRequested.connect(self.preview_gcode)
         self.panel.previewSettingsChanged.connect(self._save_preview_settings)
+        self.panel.scanFixRequested.connect(self.scan_and_fix)
+        self.wizard: FixWizard | None = None
         self.viewport.legend.closeRequested.connect(self.exit_preview)
         QShortcut(QKeySequence(Qt.Key.Key_Escape), self, activated=self._escape)
         self._preview_cache: dict[str, engine.SliceResult] = {}
@@ -115,6 +118,13 @@ class MainWindow(QMainWindow):
         a.setShortcut(QKeySequence("F5"))
         a.triggered.connect(lambda: self.open_path(self.model.path) if self.model else None)
         m.addAction(a)
+        m.addSeparator()
+        self.act_fix = QAction("Scan and &fix...", self)
+        self.act_fix.setShortcut(QKeySequence("Ctrl+F"))
+        self.act_fix.setToolTip("Walk through every flagged hole and cut a fix into the model. STEP files only.")
+        self.act_fix.setEnabled(False)
+        self.act_fix.triggered.connect(self.scan_and_fix)
+        m.addAction(self.act_fix)
         m.addSeparator()
         a = QAction("Save &screenshot...", self)
         a.triggered.connect(self._screenshot)
@@ -237,6 +247,7 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("Load failed.")
             QMessageBox.critical(self, APP_NAME, f"Could not load {path.name}:\n\n{exc}")
             return
+        self._stop_wizard()
         self.model = model
         self.cum_rotation = np.eye(3)
         self.panel.set_mode("")
@@ -244,7 +255,48 @@ class MainWindow(QMainWindow):
         self.settings.setValue("last_dir", str(path.parent))
         self._licence_banner(licence.status())
         self.panel.set_model_text(model.describe() + ("\n" + "\n".join(model.load_notes) if model.load_notes else ""))
+        self.panel.set_fixable(model.shape is not None)
+        self.act_fix.setEnabled(model.shape is not None)
         self.viewport.set_model(model, self.panel.profile())
+        self._run_rules()
+
+    # ---- Scan and fix ------------------------------------------------------------------------------
+    def scan_and_fix(self) -> None:
+        """Start the repair wizard (docs/ROADMAP.md): STEP models only."""
+        if self.model is None:
+            QMessageBox.information(self, APP_NAME, "Open a model first.")
+            return
+        if self.model.shape is None:
+            QMessageBox.information(self, APP_NAME, "Scan and fix works on STEP files: the fixes edit the solid's faces, "
+                                                    "and a mesh has none to edit.")
+            return
+        if not self.licence_ok():
+            return
+        if self.wizard is not None and self.wizard.active:
+            return
+        if self.viewport.previewing:
+            self.exit_preview()
+        self.panel.set_mode("")
+        self.wizard = FixWizard(self)
+        self.wizard.closed.connect(self._on_wizard_closed)
+        self.wizard.start()
+
+    def _on_wizard_closed(self) -> None:
+        self.wizard = None
+        self._on_active_rule(self.panel.active_rule())
+
+    def _stop_wizard(self) -> None:
+        if self.wizard is not None and self.wizard.active:
+            self.wizard.stop()
+
+    def replace_model(self, model: LoadedModel) -> None:
+        """Swap in an edited solid (Scan and fix Apply / Undo): same file, same camera, every check re-run."""
+        self.model = model
+        self.viewport.clear_toolpaths()
+        self._preview_result = None
+        self._preview_cache.clear()
+        self.panel.set_model_text(model.describe() + ("\n" + "\n".join(model.load_notes) if model.load_notes else ""))
+        self.viewport.set_model(model, self.panel.profile(), keep_camera=True)
         self._run_rules()
 
     # ---- rules ---------------------------------------------------------------------------------
@@ -327,6 +379,7 @@ class MainWindow(QMainWindow):
         if self.model is None:
             return
         matrix = np.asarray(matrix, dtype=float)
+        self._stop_wizard()
         self.viewport.clear_toolpaths()
         self._preview_result = None
         self.model.transform(matrix)
@@ -584,7 +637,9 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("Back to the checks.")
 
     def _escape(self) -> None:
-        if self.viewport.previewing:
+        if self.wizard is not None and self.wizard.active:
+            self.wizard.stop()
+        elif self.viewport.previewing:
             self.exit_preview()
         elif self.viewport.mode():
             self.panel.set_mode("")

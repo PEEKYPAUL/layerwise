@@ -129,6 +129,10 @@ class CounterboreRule(Rule):
                 centroid=cl.centroid, triangles=np.concatenate([cl.tris, small.tris]), area_mm2=cl.area,
                 kind="floating hole", value=float(small.diameter),
                 group="{n} floating holes, Ø{lo:.1f} to Ø{hi:.1f}",
+                # What Scan and fix needs: the shoulder's centre and height, the bore and the hole radii
+                extra={"fix": {"center": [float(small.center[0]), float(small.center[1]), float(cl.z)],
+                               "bore_r": float(bore.radius) if bore else None, "hole_r": float(small.radius),
+                               "bore_depth": float(bore.length) if bore else None}},
                 advice=(f"Their counterbores open downwards: each shoulder ({{area:.0f}} mm² in all) is a circular bridge and sags "
                         f"into the hole. Model two {lh:g} mm steps in each, a slot then a square. Or print it the other way up.")))
 

@@ -35,6 +35,32 @@ what to change. Windows desktop app in the CDG 3D TECH colours.
 | 09 | Orientation of part | Scores laying each large hull face down plus the six axes by support area and height. Pick one and click **Apply this orientation**; every check re-runs. |
 | 10 | The 4-5-5 strength check | In the list but unticked by default, and Run Simulation leaves it as set. Measures thickness the way the printer sees it: walls in the layer plane (a horizontal ray into the part, what the perimeters have to fit into) in extrusion lines, floors and roofs straight up or down in layers; a sloped face gets both and keeps the worse verdict. Six rays per face and the median, so a long STL sliver is judged along its length. A ray that leaves through a surface more than 60° off facing back (a slot wall, a corner, a wedge) has crossed no wall and counts as thick. Thin material around a hole that breaks out through a sloped face is reported as one "thin lip" finding per hole. The settings card (4 · 5 · 5 · 30% strong, 2 · 5 · 3 · 5% prototype). |
 
+## Scan and fix
+
+The repair wizard, 0.5.0 (phase 1 of [docs/ROADMAP.md](docs/ROADMAP.md)). STEP files only: the fixes edit the
+solid's faces, and a mesh has none to edit, so the button only appears for a STEP model. Press **Scan and fix**
+(or Ctrl+F) and the wizard queues every flagged finding of checks 06 and 07, flies the camera to each one, outlines
+it, and shows a card at the bottom-right of the view with the ways to fix it as tabs. The chosen option is cut into
+a copy of the solid straight away and drawn, in blue, over the faint original; the card says whether the check
+would clear. The numbers an option takes (an oversize amount, a step thickness) sit under the tabs. **Apply** cuts
+it into the model and re-runs every check; **Skip** leaves it; **Apply to all N similar** repeats the choice over the
+rest of that kind; **Undo** puts the previous solid back; **Finish** writes `name_fixed.step` next to the original
+and lists what changed, ready to copy into your CAD (the exported file is a plain solid with no feature tree, so
+your CAD model stays the master). Esc or the cross closes the wizard; applied fixes stay in the model until you
+reload the file.
+
+The options, every one a boolean cut by OpenCascade (`src/layerwise/fix/holes.py`):
+
+| Finding | Options |
+|---|---|
+| 06 Horizontal hole | **Teardrop** (45° apex on top, the bottom stays round; recommended over Ø8), **Oversize** by 0.05 to 1 mm (recommended at Ø8 and under; the check still marks it amber, it is still a horizontal hole), **Diamond** (apex top and bottom). |
+| 07 Floating hole | **Bridging steps** (a one-layer slot across the bore, then a one-layer square across the slot: Paul's hand-modelled fix, recommended; the check then reads the four corner fillers amber, nothing to change), **Countersink** (a 45° cone from the bore up to the hole; changes the seat of a bolt head). |
+
+Tools are cut 0.02 mm proud of the faces they replace so the kernel never resolves two coincident surfaces, and
+run 1 mm past an open end of a hole (a blind end is found by probing just beyond it) so no skin is left. Every
+candidate is validated by the kernel before it is offered; one it cannot build is reported on the card, never
+applied. Checks 01, 02 and 10 are confirmed clean after every option on the holes test part (`tests\check_fix.py`).
+
 ## How it works
 
 - **Left pane:** printer profile (layer height and nozzle; the line width is nozzle x 1.125), one toggle per rule with a
@@ -115,7 +141,9 @@ the faces and say so in the model notes.
 `run.cmd path\to\model.step` opens a model straight away.
 `run.cmd model.stl --screenshot out.png` renders the window to a file and exits (used for smoke tests); add
 `--preview` to press Preview G-code first and grab once the toolpaths are up, which is how the frozen build's
-bundled slicing engine is checked (`dist\LayerWise\LayerWise.exe part.stp --no-licence-check --preview --screenshot out.png`).
+bundled slicing engine is checked (`dist\LayerWise\LayerWise.exe part.stp --no-licence-check --preview --screenshot out.png`),
+or `--fix` to open Scan and fix on the loaded STEP and grab once the first preview is up. Run these bare: wrapped
+in Git Bash's `timeout` the window never renders and the grab never comes.
 
 Developer scripts:
 
@@ -127,6 +155,9 @@ Developer scripts:
 - `python tests\check_rules.py [name] [--layer 0.2] [--geometry] [-v]` runs every rule over the test models headless.
 - `python tests\check_brep.py` proves the B-rep path on the holes STEP part: the solid kept after loading, rotated
   with the mesh, cut, rebuilt, re-checked, written to STEP and read back with the same verdicts.
+- `python tests\check_fix.py [--keep]` proves Scan and fix headless on the same part: every option on every target
+  builds, validates and gives the expected verdict; the recommended ones applied in turn leave checks 06 and 07
+  clean, through a STEP round trip (`--keep` leaves `dfam_test_holes_fixed.step` for the app).
 
 ## Stack
 
@@ -273,9 +304,12 @@ src/layerwise/
                     step_loader.py (OpenCascade: read, tessellate, transform, check and write the solid)
   rules/            base.py (Rule, RuleResult, Finding, PrinterProfile), geometry.py (ceilings, cylinders, rays, hull),
                     r01_overhang.py ... r10_settings.py
+  fix/              base.py (Target, FixOption, Candidate: findings -> targets -> options -> candidate solids),
+                    holes.py (the 06 and 07 options as OpenCascade boolean cuts)
   slicer/           engine.py (find and drive the bundled engine, presets, cache key, failure details),
                     gcode.py (G-code -> segments per feature)
   ui/               main_window.py, side_panel.py, viewport.py, hover_tip.py (cheat-sheet picture + checks under the cursor),
+                    fix_wizard.py (Scan and fix: the card over the viewport and the controller behind it),
                     gizmos.py (rotate rings, lay on face),
                     transform_panel.py (the floating rotate panel), viewcube.py (Fusion-style view cube),
                     preview_overlay.py (the layer slider and legend of the G-code preview)
@@ -285,20 +319,20 @@ tools/              make_branding.py, make_engine.py (the slicing engine bundle)
                     make_licence.py, licence_maker.py
 assets/cheatsheet/  rule_01.png .. rule_10.png, the cheat-sheet panels the hover tip shows
 engine/             the bundled slicing engine (git-ignored; made by tools/make_engine.py)
-tests/              check_rules.py, check_brep.py, models/make_test_models.py
+tests/              check_rules.py, check_brep.py, check_fix.py, models/make_test_models.py
 docs/screenshots/
 docs/ROADMAP.md     where the app goes next: the Scan and fix wizard, phased
 ```
 
 ## Status and next steps
 
-As of 22/10/2026 (0.4.1): all ten checks, the orientation tools, reports, themes, view cube, the hover tips with
-the cheat-sheet pictures, View > UI size, licensing, the Licence Maker and the G-code preview (with the slicing
-engine inside the installer) are built and verified on the eight generated test parts and five real ones, and the
-installer runs from its folder on the build PC. Paul installed 0.4.1 on his PC at the end of the day to test.
-Read down for each release. Where the app goes next (Scan and fix, the STEP-only repair wizard) is in
-[docs/ROADMAP.md](docs/ROADMAP.md); its phase 0 (the B-rep solid kept on the loaded model, rebuilt after an edit,
-written back to STEP) landed on 23/10/2026 with no visible change.
+As of 23/10/2026 (0.5.0, in source, no installer built yet): all ten checks, the orientation tools, reports, themes,
+view cube, the hover tips with the cheat-sheet pictures, View > UI size, licensing, the Licence Maker, the G-code
+preview (with the slicing engine inside the installer) and now Scan and fix for holes are built and verified on the
+eight generated test parts; everything up to 0.4.1 on five real parts too, and 0.4.1 is what Paul has installed.
+Read down for each release. Where the app goes next is in [docs/ROADMAP.md](docs/ROADMAP.md): phase 0 (the B-rep
+solid kept on the loaded model, rebuilt after an edit, written back to STEP) and phase 1 (the wizard with the hole
+fixes) both landed on 23/10/2026; fillet and draft fixes are phases 2 and 3.
 
 First real part (20/10/2026, a 35k-triangle STL): the installed 0.1.0 sat at "operation 10" for ever. The frozen
 build was missing the `embreex` package metadata that its import reads, so trimesh fell back without a word to its
@@ -429,7 +463,22 @@ picture and the 3D view's pixel ratio together and multiplies the Windows displa
 it. The hover tip's cursor mapping now divides VTK's device-pixel event position by the widget's pixel ratio
 (VTK's Qt interactor scales mouse events by the screen's ratio, which the scale factor feeds), checked at 130%.
 
+0.5.0 (23/10/2026, in source only, Paul: "Scan and fix... give options when reviewing each area in the wizard and
+allow the user to flick between the options"): the STEP loader keeps the solid on the loaded model (phase 0: `read_step`
++ `tessellate`, `rebuild_from_shape`, `export_step`, `validate_shape`, the mesh clean-up filtering face ids with the
+triangles), and **Scan and fix** (phase 1, see its section above) walks checks 06 and 07 with teardrop / oversize /
+diamond and bridging steps / countersink, previews each as a cut solid over the ghosted original, applies, skips,
+undoes, and writes `name_fixed.step` with a change list. Every option is a boolean cut (`src/layerwise/fix/`), the
+card is a Qt child of the viewport like the hover tip, and the camera flight is `Viewport.focus_on`. Developer
+side: Python 3.13 works, the `dev` extras cover the test-model generator and embree, `tests\check_brep.py` and
+`tests\check_fix.py` prove the two phases, `--fix` is the app's smoke flag for the wizard. Not yet seen on a real
+part, and no installer has been built from it.
+
 Not yet done:
+
+- Scan and fix on a real part, and on the sample test part with its hand-modelled steps (the wizard should find
+  nothing to do there). The fillet, chamfer and draft options are roadmap phases 2 and 3.
+- An installer for 0.5.0 (the build box holds the signing key and the engine bundle).
 
 - The installer has not been run end to end on a clean PC (expect a SmartScreen warning; nothing is code-signed);
   only the upgrade install on the build PC has been tried.

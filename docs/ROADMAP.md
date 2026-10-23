@@ -37,11 +37,12 @@ there for looks can become a 2 mm fillet, a chamfer, or nothing at all, and the 
 | Which faces are the fillet, the drafted wall, the hole, the shoulder | Done. Rules 03, 05, 06 and 07 already work from the B-rep face metadata (`model/step_loader.py` records surface type, axis and radius per face, and every triangle knows its face). |
 | Camera flown to a finding, faces highlighted | Partly. The viewport can colour faces per check and the hover tip finds the face under the cursor; a "fly to this face set" camera move is new. |
 | The B-rep solid kept in memory after loading | **Done (phase 0, 23/10/2026).** `LoadedModel.shape` holds the `TopoDS_Shape` in the same frame as the mesh (seated on the plate, orientation changes applied to both), and `brep_face(index)` returns the `TopoDS_Face` behind a `FaceInfo`. |
-| Fix operations (boolean cut and fuse, fillet, chamfer, defeaturing, draft) | Missing. All are in OpenCascade; none are wired in. |
+| Fix operations (boolean cut and fuse, fillet, chamfer, defeaturing, draft) | **Hole fixes done (phase 1).** `fix/holes.py`: oversize, teardrop, diamond, bridging steps, countersink, all boolean cuts. Fillet, chamfer, defeaturing and draft still to wire in. |
 | Re-tessellate and re-run the checks on a changed solid | **Done (phase 0).** `LoadedModel.rebuild_from_shape(shape)` gives a fresh model from an edited solid; the caller re-runs the checks. |
 | STEP export | **Done (phase 0).** `LoadedModel.export_step(path)` writes AP214 in millimetres. |
 | Solid validity check | **Done (phase 0).** `LoadedModel.validate_shape()` wraps the kernel's analyzer and counts solids. |
-| Undo | Missing. A stack of solids is enough. |
+| Undo | **Done (phase 1).** A stack of models in the wizard. |
+| Camera flown to a finding, faces highlighted | **Done (phase 1).** `Viewport.focus_on()`: an eased 300 ms flight that frames the finding, along the axis for a horizontal hole, from below for a floating one. |
 
 ## The wizard, step by step
 
@@ -128,10 +129,13 @@ STEP writer and a validity check. No visible change. Proof: `tests/check_brep.py
 it (the solid follows the mesh), cuts a new hole through the solid, rebuilds, sees rule 06 count one more hole, writes
 the STEP, reads it back and gets the same ten verdicts.
 
-**Phase 1: the wizard shell with the hole fixes.** The Scan and fix button, the queue, the camera tour, the option
-card with ghost previews, Apply, Skip, Apply to all similar, Undo, Finish with export and the change summary. Ships with
-the check 06 and 07 options only, since those are the high-confidence booleans. Done looks like: the holes test part
-and the sample test part go fully green through the wizard and the exported STEP re-opens clean.
+**Phase 1: the wizard shell with the hole fixes. DONE 23/10/2026 (0.5.0).** The Scan and fix button (STEP only) and
+File menu entry, the queue, the camera flight, the card with the option tabs, numbers and the kernel's verdict, the
+candidate drawn over the ghosted original, Apply, Skip, Apply to all N similar, Undo, Finish with the STEP export and
+the change summary (with Copy). Check 06 and 07 options only. Proof: `tests/check_fix.py` (every option builds,
+validates and judges as expected; the recommended ones leave the holes part clean through a STEP round trip) and a
+scripted run of the real window through apply, undo, skip and done. Still to see: a real part through it, and the
+sample test part with its hand-modelled steps.
 
 **Phase 2: fillet and chamfer options.** The check 03 options on top of a fillet-removal step proven on real parts.
 Done looks like: the fillet test part and the everything part through the wizard, with the failure cases greyed out
