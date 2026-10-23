@@ -55,9 +55,13 @@ The options, every one a boolean cut by OpenCascade (`src/layerwise/fix/holes.py
 |---|---|
 | 06 Horizontal hole | **Teardrop** (45° apex on top, the bottom stays round; recommended over Ø8), **Oversize** by 0.05 to 1 mm (recommended at Ø8 and under; the check still marks it amber, it is still a horizontal hole), **Diamond** (apex top and bottom). |
 | 07 Floating hole | **Bridging steps** (a one-layer slot across the bore, then a one-layer square across the slot: Paul's hand-modelled fix, recommended; the check then reads the four corner fillers amber, nothing to change), **Countersink** (a 45° cone from the bore up to the hole; changes the seat of a bolt head). |
+| 03 Fillet under an overhang (0.5.1) | All three start by removing the fillet's faces with the kernel's defeaturing, which extends the faces either side until they meet on a sharp edge (`src/layerwise/fix/fillets.py`). **Chamfer** (a 45° chamfer on that edge, the fillet's size by default; recommended), **Smaller fillet** (a new radius; the check still flags it and the flat left behind can read as a cantilever on 02), **Remove** (the sharp corner). Curved (torus) fillets take the same options. |
 
 Tools are cut 0.02 mm proud of the faces they replace so the kernel never resolves two coincident surfaces, and
-run 1 mm past an open end of a hole (a blind end is found by probing just beyond it) so no skin is left. Every
+run 1 mm past an open end of a hole (a blind end is found by probing just beyond it) so no skin is left. The
+recovered edge after a fillet removal is found from the fillet's two neighbours (the faces sharing its long
+boundary edges): the edges their rebuilt images have in common. A fillet the kernel cannot remove (one that blends
+into others at a corner) comes back as an error on the card, never as a broken solid. Every
 candidate is validated by the kernel before it is offered; one it cannot build is reported on the card, never
 applied. The card judges the hole in front of you, not the count: after the cut it looks for a flagged hole of the
 same kind on the same axis at the same place. Checks 01, 02 and 10 are confirmed clean after every option on the
@@ -157,7 +161,8 @@ Developer scripts:
 - `python tests\models\make_test_models.py` builds one test part per rule (bracket, bridge, fillet, draft, holes
   as STL and as STEP written through OpenCascade, thin walls, everything) plus `dfam_test_bracket.step`, a mounting
   bracket with six hole targets for Scan and fix (Ø5 / Ø8 / Ø12 through a wall, a blind Ø6 in a boss, two
-  counterbores from below, one from above, an overhanging shelf, a filleted inner corner).
+  counterbores from below, one from above, an overhanging shelf, a filleted inner corner), and `dfam_test_fillet.step`,
+  the fillet part as a solid (R8 concave fillet under one wing of the slab, an 8 mm chamfer under the other).
 - `python tests\check_rules.py [name] [--layer 0.2] [--geometry] [-v]` runs every rule over the test models headless.
 - `python tests\check_brep.py` proves the B-rep path on the holes STEP part: the solid kept after loading, rotated
   with the mesh, cut, rebuilt, re-checked, written to STEP and read back with the same verdicts.
@@ -338,7 +343,7 @@ preview (with the slicing engine inside the installer) and now Scan and fix for 
 eight generated test parts; everything up to 0.4.1 on five real parts too, and 0.4.1 is what Paul has installed.
 Read down for each release. Where the app goes next is in [docs/ROADMAP.md](docs/ROADMAP.md): phase 0 (the B-rep
 solid kept on the loaded model, rebuilt after an edit, written back to STEP) and phase 1 (the wizard with the hole
-fixes) both landed on 23/10/2026; fillet and draft fixes are phases 2 and 3.
+fixes) both landed on 23/10/2026, phase 2 (the fillet fixes, 0.5.1) on 24/10/2026; draft straightening is phase 3.
 
 First real part (20/10/2026, a 35k-triangle STL): the installed 0.1.0 sat at "operation 10" for ever. The frozen
 build was missing the `embreex` package metadata that its import reads, so trimesh fell back without a word to its
@@ -480,15 +485,28 @@ side: Python 3.13 works, the `dev` extras cover the test-model generator and emb
 `tests\check_fix.py` prove the two phases, `--fix` is the app's smoke flag for the wizard. Not yet seen on a real
 part, and no installer has been built from it.
 
+0.5.0 was built and installed on Paul's own PC on 23/10/2026 (the engine bundle from that PC's OrcaSlicer 2.4.0,
+Inno Setup 6 per-user). The bracket test part followed the same day and tightened the hole fixes: the tool takes
+its extent from the finding's own triangles (the rule's centre and length disagreed by up to a millimetre, leaving
+a sliver of round hole), the card judges the hole in front of you rather than a count, and Teardrop is the
+recommendation at every size.
+
+0.5.1 (24/10/2026, roadmap phase 2): the fillet options on check 03. The fillet's faces go through the kernel's
+defeaturing, the recovered edge between its two neighbours is chamfered (recommended, 45°, the fillet's size),
+re-filleted smaller, or left sharp. Proven on the new `dfam_test_fillet.step`: the chamfer clears check 03 and
+leaves 01, 02 and 10 no worse; the other two carry the knock-on findings their notes describe. Built on this
+kernel's 8.0 binding, where the shape containers moved to `OCP.collections` (the code accepts either layout).
+
 Not yet done:
 
 - Scan and fix on a real customer part (the generated bracket is the most realistic so far), and on the sample test
-  part with its hand-modelled steps (the wizard should find nothing to do there). The fillet, chamfer and draft
-  options are roadmap phases 2 and 3.
+  part with its hand-modelled steps (the wizard should find nothing to do there). Draft straightening is roadmap
+  phase 3.
+- A fillet that blends into other fillets at a corner has not been through the removal step; the kernel's refusal
+  is handled, its success on such a corner is not yet seen.
 - Check 06 reports two holes on one axis (the bracket's Ø5 through the boss and the wall) as one hole with its
   centre between them; the wizard's tool spans both, which is right, but the finding's text and camera framing
   treat them as one.
-- An installer for 0.5.0 (the build box holds the signing key and the engine bundle).
 
 - The installer has not been run end to end on a clean PC (expect a SmartScreen warning; nothing is code-signed);
   only the upgrade install on the build PC has been tried.

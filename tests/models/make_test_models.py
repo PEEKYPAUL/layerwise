@@ -208,6 +208,58 @@ def bracket_step(path: Path) -> None:
     writer.Write(str(path))
 
 
+def fillet_step(path: Path) -> None:
+    """The fillet part as a solid: a 20 mm column under a 40 mm slab, an R8 concave fillet under the right wing
+    (check 03 FAIL: it runs to horizontal under the overhang), an 8 mm 45° chamfer under the left wing (fine).
+    Scan and fix phase 2 removes the fillet and chamfers, re-fillets or leaves the recovered edge."""
+    from OCP.Bnd import Bnd_Box
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Fuse
+    from OCP.BRepBndLib import BRepBndLib
+    from OCP.BRepFilletAPI import BRepFilletAPI_MakeChamfer, BRepFilletAPI_MakeFillet
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+    from OCP.gp import gp_Pnt
+    from OCP.Interface import Interface_Static
+    from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
+    from OCP.TopAbs import TopAbs_EDGE
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS
+
+    def static(cls, name):
+        return getattr(cls, name + "_s", None) or getattr(cls, name)
+
+    def edges_at(shape, x, z):
+        """Edges running along Y at the given x, z (the concave corners under the slab)."""
+        out = []
+        ex = TopExp_Explorer(shape, TopAbs_EDGE)
+        while ex.More():
+            e = static(TopoDS, "Edge")(ex.Current())
+            ex.Next()
+            bb = Bnd_Box()
+            static(BRepBndLib, "Add")(e, bb, False)
+            lo, hi = bb.CornerMin(), bb.CornerMax()
+            if abs(lo.X() - x) < 0.01 and abs(hi.X() - x) < 0.01 and abs(lo.Z() - z) < 0.01 and abs(hi.Z() - z) < 0.01 \
+                    and hi.Y() - lo.Y() > 20:
+                out.append(e)
+        return out
+
+    # 9 mm wings over an 8 mm fillet / chamfer: a 1 mm lip stays flat either side (check 02 lists it as a short lip)
+    column = BRepPrimAPI_MakeBox(gp_Pnt(20, 0, 0), 20, 30, 30).Shape()
+    slab = BRepPrimAPI_MakeBox(gp_Pnt(11, 0, 30), 38, 30, 10).Shape()
+    shape = BRepAlgoAPI_Fuse(column, slab).Shape()
+    mk = BRepFilletAPI_MakeFillet(shape)
+    for e in edges_at(shape, 40, 30):
+        mk.Add(8.0, e)
+    shape = mk.Shape()
+    ch = BRepFilletAPI_MakeChamfer(shape)
+    for e in edges_at(shape, 20, 30):
+        ch.Add(8.0, e)
+    shape = ch.Shape()
+    writer = STEPControl_Writer()
+    Interface_Static.SetCVal_s("write.step.schema", "AP214")
+    writer.Transfer(shape, STEPControl_AsIs)
+    writer.Write(str(path))
+
+
 def main() -> None:
     for name, fn in (("bracket", bracket), ("bridge", bridge), ("fillet", fillet), ("draft", draft),
                      ("holes", holes), ("thin", thin), ("everything", everything)):
@@ -215,7 +267,7 @@ def main() -> None:
         out = HERE / f"dfam_test_{name}.stl"
         m.export(out)
         print(f"wrote {out.name:24s} watertight={m.is_watertight!s:5s} extents={np.round(m.extents, 2)} faces={len(m.faces)}")
-    for name, fn in (("holes", holes_step), ("bracket", bracket_step)):
+    for name, fn in (("holes", holes_step), ("bracket", bracket_step), ("fillet", fillet_step)):
         step = HERE / f"dfam_test_{name}.step"
         fn(step)
         print(f"wrote {step.name:24s} {step.stat().st_size:,} bytes")

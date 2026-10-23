@@ -27,7 +27,7 @@ from layerwise.model import LoadedModel
 from layerwise.rules import ALL_RULES, PrinterProfile
 
 CARD_WIDTH = 400
-WIZARD_RULES = ("06", "07")        # phase 1: the hole fixes
+WIZARD_RULES = ("03", "06", "07")        # phase 1: the hole fixes; phase 2: the fillet fixes
 
 
 class FixCard(QFrame):
@@ -155,7 +155,7 @@ class FixCard(QFrame):
 
     def show_done(self, n_applied: int, can_undo: bool) -> None:
         self.lbl_head.setText("SCAN AND FIX   ·   done")
-        self.lbl_title.setText("Nothing left to fix on checks 06 and 07.")
+        self.lbl_title.setText("Nothing left to fix on checks 03, 06 and 07.")
         self._set_options([], "")
         self.lbl_blurb.setText(f"{n_applied} fix{'es' if n_applied != 1 else ''} applied. Finish writes the fixed model to a "
                                "STEP file next to the original and lists the changes." if n_applied
@@ -391,15 +391,24 @@ class FixWizard(QObject):
             return max(3.0 * float(t.data["bore_r"]), 12.0)
         return None
 
-    @staticmethod
-    def _view_dir(t: Target):
-        """Where the camera should look from: along a horizontal hole (a little from above), up at a floating one."""
+    def _view_dir(self, t: Target):
+        """Where the camera should look from: along a horizontal hole (a little from above), up at a floating one,
+        and straight at a fillet (the way its faces point)."""
         if t.kind == "horizontal hole":
             d = np.asarray(t.data["axis"], dtype=float).copy()
             d[2] = 0.45
             return d
         if t.kind == "floating hole":
             return np.array([0.6, -0.6, -0.9])
+        tris = t.finding.triangles
+        if tris is not None and len(tris) and self.win.model is not None:
+            n = self.win.model.mesh.face_normals[np.asarray(tris, dtype=np.int64)].mean(axis=0)
+            if np.linalg.norm(n) > 1e-6:
+                n = n / np.linalg.norm(n)
+                axis = t.data.get("axis") if isinstance(t.data, dict) else None
+                if axis is not None:
+                    n = n + 0.7 * np.asarray(axis, dtype=float)      # a little along the fillet, so its profile shows
+                return n
         return None
 
     def _opt(self, oid: str) -> FixOption | None:

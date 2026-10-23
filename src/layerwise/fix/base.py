@@ -115,11 +115,13 @@ def count_flagged(result: RuleResult | None, kind: str) -> int:
 
 
 def options_for(target: Target, profile: PrinterProfile) -> list[FixOption]:
-    from layerwise.fix import holes
+    from layerwise.fix import fillets, holes
     if target.kind == "horizontal hole":
         return holes.horizontal_hole_options(target, profile)
     if target.kind == "floating hole":
         return holes.floating_hole_options(target, profile)
+    if target.kind in ("fillet under an overhang", "curved fillet"):
+        return fillets.fillet_options(target, profile)
     return []
 
 
@@ -180,4 +182,7 @@ def same_place(target: Target, data: dict) -> bool:
         along = abs(float(off @ ax_a))                              # how far apart along the axis
         reach = (float(target.data.get("length", 0)) + float(data.get("length", 0))) / 2.0 + 1.0
         return float(np.linalg.norm(perp)) <= max(float(target.data["radius"]), 0.5) and along <= reach
+    if target.kind in ("fillet under an overhang", "curved fillet"):
+        # A replacement fillet sits in the same corner, within the old fillet's radius of the old centroid
+        return float(np.linalg.norm(b - a)) <= float(target.data["radius"]) + 1.0
     return float(np.linalg.norm(b[:2] - a[:2])) <= 0.5 and abs(float(b[2] - a[2])) <= 1.0

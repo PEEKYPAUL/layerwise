@@ -61,8 +61,14 @@ class ChamferVsFilletRule(Rule):
                     kind, group = "partial fillet", "{n} partial fillets, R{lo:.1f} to R{hi:.1f}"
                     advice = "{area:.0f} mm² in all. Shallow enough to print clean."
             cats[c.tris] = int(sev)
-            findings.append(Finding(sev, title, detail, centroid=region_centroid(model, c.tris), triangles=c.tris, area_mm2=c.area,
-                                    kind=kind, value=float(c.radius), group=group, advice=advice))
+            centroid = region_centroid(model, c.tris)
+            extra: dict = {}
+            if sev != Severity.OK and model.kind == "brep" and model.face_ids is not None:
+                # What Scan and fix needs to remove or replace this fillet: its B-rep faces (see layerwise/fix/fillets.py)
+                extra["fix"] = {"faces": [int(f) for f in np.unique(model.face_ids[c.tris])], "radius": float(c.radius),
+                                "center": np.asarray(centroid, dtype=float), "axis": c.axis.copy()}
+            findings.append(Finding(sev, title, detail, centroid=centroid, triangles=c.tris, area_mm2=c.area,
+                                    kind=kind, value=float(c.radius), group=group, advice=advice, extra=extra))
 
         if model.kind == "brep":
             # Torus faces are fillets around curved edges; flag the ones that face down and exceed the limit
@@ -81,12 +87,15 @@ class ChamferVsFilletRule(Rule):
                     n_bad += sev == Severity.FAIL
                     cats[tris] = int(sev)
                     r = info.radius or 0.0
+                    centroid = region_centroid(model, tris)
                     findings.append(Finding(sev, f"R{r:.1f} curved fillet facing down, runs to {worst_angle:.0f}°",
                                             f"{info.area:.0f} mm² facing down past the limit. Use a chamfer instead.",
-                                            centroid=region_centroid(model, tris), triangles=tris, area_mm2=float(info.area),
+                                            centroid=centroid, triangles=tris, area_mm2=float(info.area),
                                             kind="curved fillet", value=float(r),
                                             group="{n} curved fillets facing down, R{lo:.1f} to R{hi:.1f}",
-                                            advice="{area:.0f} mm² in all, facing down past the limit. Use chamfers instead."))
+                                            advice="{area:.0f} mm² in all, facing down past the limit. Use chamfers instead.",
+                                            extra={"fix": {"faces": [int(fid)], "radius": float(r),
+                                                           "center": np.asarray(centroid, dtype=float), "axis": None}}))
 
         findings.sort(key=lambda f: (-int(f.severity), -f.area_mm2))
         worst = worst_of(cats)

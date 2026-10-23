@@ -1,12 +1,13 @@
-"""Headless check of Scan and fix on the holes STEP part: every hole option built, validated and judged.
+"""Headless check of Scan and fix: every option on every target of the STEP test parts, built, validated, judged.
 
-Loads tests/models/dfam_test_holes.step, runs checks 06 and 07, turns their findings into targets, and for
-each target tries every option: the solid must build and be valid, and the option's own expectation about the
-check must hold (teardrop, diamond, steps and countersink clear it; oversize leaves a horizontal hole amber or
-red). Then applies the recommended option to every target in turn, writes the result to STEP, reads it back
-and expects checks 06 and 07 to be clean.
+For each part: run the wizard's checks, turn their findings into targets, and for each target try every option.
+The solid must build and be valid, and the option's own expectation must hold (teardrop, diamond, steps,
+countersink, chamfer and remove clear their check; oversize and a smaller fillet leave it flagged). Checks 01,
+02 and 10 must not go red because of a fix, except where the option's note says so (Remove can leave a
+cantilever for check 02). Then the recommended option is applied to every target in turn, the result written to
+STEP, read back, and the wizard's checks must be clean.
 
-Run:  python tests/check_fix.py [--keep]     (--keep leaves dfam_test_holes_fixed.step for the app to open)
+Run:  python tests/check_fix.py [--keep]     (--keep leaves the *_fixed.step files for the app to open)
 """
 from __future__ import annotations
 
@@ -18,14 +19,20 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 from layerwise.fix import build_candidate, count_flagged, options_for, targets_from     # noqa: E402
-from layerwise.model import load_model                                   # noqa: E402
-from layerwise.rules import ALL_RULES, PrinterProfile, Severity          # noqa: E402
+from layerwise.model import load_model                                                  # noqa: E402
+from layerwise.rules import ALL_RULES, PrinterProfile, Severity                         # noqa: E402
 
 MODELS = Path(__file__).resolve().parent / "models"
-SOURCE = MODELS / "dfam_test_holes.step"
-EXPORT = MODELS / "dfam_test_holes_fixed.step"
 RULES = {r.id: r for r in ALL_RULES}
-EXPECT_CLEARS = {"teardrop": True, "diamond": True, "oversize": False, "steps": True, "countersink": True}
+WIZARD = ("03", "06", "07")
+EXPECT_CLEARS = {"teardrop": True, "diamond": True, "oversize": False, "steps": True, "countersink": True,
+                 "chamfer": True, "fillet": False, "remove": True}
+MAY_REDDEN = {"remove": {"02"}, "fillet": {"02"}}          # options whose note admits a knock-on finding
+PARTS = {
+    "dfam_test_holes.step": ["horizontal hole", "floating hole"],
+    "dfam_test_fillet.step": ["fillet under an overhang"],
+    "dfam_test_bracket.step": ["horizontal hole"] * 4 + ["floating hole"] * 2,
+}
 
 
 def expect(cond: bool, what: str) -> None:
@@ -34,23 +41,30 @@ def expect(cond: bool, what: str) -> None:
         sys.exit(1)
 
 
-def run(model, profile, rids=("06", "07")):
+def run(model, profile, rids=WIZARD):
     return {rid: RULES[rid].run(model, profile) for rid in rids}
 
 
-def main() -> None:
-    if not SOURCE.exists():
-        sys.exit(f"{SOURCE.name} missing: run tests/models/make_test_models.py first")
-    profile = PrinterProfile(layer_height_mm=0.2)
-    m = load_model(SOURCE)
+def clean(res) -> bool:
+    """No flagged target kinds left; check 07 may read amber for the corner fillers the steps create."""
+    return (count_flagged(res["06"], "horizontal hole") == 0 and count_flagged(res["07"], "floating hole") == 0
+            and count_flagged(res["03"], "fillet under an overhang") == 0 and count_flagged(res["03"], "curved fillet") == 0
+            and res["07"].worst <= Severity.WARN)
+
+
+def check_part(name: str, kinds: list[str], profile: PrinterProfile) -> None:
+    src = MODELS / name
+    if not src.exists():
+        sys.exit(f"{name} missing: run tests/models/make_test_models.py first")
+    m = load_model(src)
     results = run(m, profile)
     targets = targets_from(results)
-    print(f"== {SOURCE.name}: {len(targets)} target(s)")
+    print(f"== {name}: {len(targets)} target(s)")
     for t in targets:
         print(f"   [{t.rule_id}] {t.kind}: {t.title} at {t.where}")
-    expect([t.kind for t in targets] == ["horizontal hole", "floating hole"], "one horizontal hole and one floating hole")
+    expect(sorted(t.kind for t in targets) == sorted(kinds), f"targets are {kinds}")
+    red_before = {rid for rid in ("01", "02", "10") if RULES[rid].run(m, profile).worst == Severity.FAIL}
 
-    print("== every option on every target")
     for t in targets:
         opts = options_for(t, profile)
         expect(len(opts) >= 2 and sum(o.recommended for o in opts) == 1, f"{t.kind}: {len(opts)} options, one recommended")
@@ -61,39 +75,41 @@ def main() -> None:
             expect(c.ok, f"{opt.label}: built in {dt:.2f}s" + (f" ({c.error})" if c.error else ""))
             expect(c.passes == EXPECT_CLEARS[opt.id], f"{opt.label}: {c.verdict}")
             others = {rid: RULES[rid].run(c.model, profile) for rid in ("01", "02", "10")}
-            bad = [rid for rid, r in others.items() if r.worst == Severity.FAIL]
-            expect(not bad, f"{opt.label}: checks 01, 02 and 10 still pass" + (f" (failing: {bad})" if bad else ""))
+            bad = [rid for rid, r in others.items() if r.worst == Severity.FAIL and rid not in red_before
+                   and rid not in MAY_REDDEN.get(opt.id, set())]
+            expect(not bad, f"{opt.label}: checks 01, 02 and 10 no worse" + (f" (newly failing: {bad})" if bad else ""))
 
-    print("== apply the recommended option to every target, then write and read back")
+    print("   -- apply the recommended option to every target, then write and read back")
     cur = m
-    log = []
-    for _ in range(10):
-        results = run(cur, profile)
-        todo = targets_from(results)
+    n = 0
+    for _ in range(50):
+        res = run(cur, profile)
+        todo = targets_from(res)
         if not todo:
             break
         t = todo[0]
         opt = next(o for o in options_for(t, profile) if o.recommended)
-        c = build_candidate(cur, t, opt, opt.defaults(), RULES[t.rule_id], profile, results[t.rule_id])
+        c = build_candidate(cur, t, opt, opt.defaults(), RULES[t.rule_id], profile, res[t.rule_id])
         expect(c.ok and c.passes, f"{t.title}: {opt.describe(c.params)} -> {c.verdict}")
-        log.append(f"{t.title} at {t.where}: {opt.describe(c.params)}")
         cur = c.model
-    expect(len(log) == 2, f"{len(log)} fixes applied")
-    final = {rid: RULES[rid].run(cur, profile) for rid in RULES}
+        n += 1
+    expect(n == len(targets), f"{n} fixes applied")
+    final = run(cur, profile)
     for rid, r in final.items():
-        print(f"    [{rid}] {r.worst.name:4s} {r.summary}")
-    # After the steps, check 07 reads amber on purpose: the four corner fillers "print a little rough, nothing
-    # to change" (the same reading as Paul's hand-modelled sample part). Clean means no floating hole left.
-    def clean(res) -> bool:
-        return (res["06"].worst == Severity.OK and count_flagged(res["07"], "floating hole") == 0
-                and res["07"].worst <= Severity.WARN)
-    expect(clean(final), "no horizontal hole and no floating hole left after the fixes")
-    cur.export_step(EXPORT)
-    back = load_model(EXPORT)
-    again = {rid: RULES[rid].run(back, profile) for rid in ("06", "07")}
-    expect(clean(again), "still clean after the STEP round trip")
+        print(f"      [{rid}] {r.worst.name:4s} {r.summary}")
+    expect(clean(final), "nothing flagged left for the wizard")
+    out = MODELS / (src.stem + "_fixed.step")
+    cur.export_step(out)
+    back = load_model(out)
+    expect(clean(run(back, profile)), "still clean after the STEP round trip")
     if "--keep" not in sys.argv:
-        EXPORT.unlink(missing_ok=True)
+        out.unlink(missing_ok=True)
+
+
+def main() -> None:
+    profile = PrinterProfile(layer_height_mm=0.2)
+    for name, kinds in PARTS.items():
+        check_part(name, kinds, profile)
     print("all good")
 
 

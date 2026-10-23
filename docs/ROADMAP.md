@@ -37,7 +37,7 @@ there for looks can become a 2 mm fillet, a chamfer, or nothing at all, and the 
 | Which faces are the fillet, the drafted wall, the hole, the shoulder | Done. Rules 03, 05, 06 and 07 already work from the B-rep face metadata (`model/step_loader.py` records surface type, axis and radius per face, and every triangle knows its face). |
 | Camera flown to a finding, faces highlighted | Partly. The viewport can colour faces per check and the hover tip finds the face under the cursor; a "fly to this face set" camera move is new. |
 | The B-rep solid kept in memory after loading | **Done (phase 0, 23/10/2026).** `LoadedModel.shape` holds the `TopoDS_Shape` in the same frame as the mesh (seated on the plate, orientation changes applied to both), and `brep_face(index)` returns the `TopoDS_Face` behind a `FaceInfo`. |
-| Fix operations (boolean cut and fuse, fillet, chamfer, defeaturing, draft) | **Hole fixes done (phase 1).** `fix/holes.py`: oversize, teardrop, diamond, bridging steps, countersink, all boolean cuts. Fillet, chamfer, defeaturing and draft still to wire in. |
+| Fix operations (boolean cut and fuse, fillet, chamfer, defeaturing, draft) | **Hole fixes done (phase 1), fillet fixes done (phase 2).** `fix/holes.py`: oversize, teardrop, diamond, bridging steps, countersink, all boolean cuts. `fix/fillets.py`: defeaturing, then chamfer, fillet or nothing on the recovered edge. Draft still to wire in. |
 | Re-tessellate and re-run the checks on a changed solid | **Done (phase 0).** `LoadedModel.rebuild_from_shape(shape)` gives a fresh model from an edited solid; the caller re-runs the checks. |
 | STEP export | **Done (phase 0).** `LoadedModel.export_step(path)` writes AP214 in millimetres. |
 | Solid validity check | **Done (phase 0).** `LoadedModel.validate_shape()` wraps the kernel's analyzer and counts solids. |
@@ -138,9 +138,11 @@ scripted run of the real window through apply, undo, skip and done. The bracket 
 six targets including a blind hole and a hole through two bodies on one axis) goes clean through it with Apply to
 all similar. Still to see: a real customer part, and the sample test part with its hand-modelled steps.
 
-**Phase 2: fillet and chamfer options.** The check 03 options on top of a fillet-removal step proven on real parts.
-Done looks like: the fillet test part and the everything part through the wizard, with the failure cases greyed out
-with a note rather than crashing.
+**Phase 2: fillet and chamfer options. DONE 24/10/2026 (0.5.1).** The check 03 options on top of the kernel's
+defeaturing: Chamfer (recommended), Smaller fillet, Remove, for cylinder and torus fillets. The recovered edge is
+found from the fillet's two neighbours. Proof: `tests/check_fix.py` over `dfam_test_fillet.step` (chamfer clears
+03 with 01, 02 and 10 no worse; the other two carry their stated knock-ons) and a scripted window run. Not yet
+seen: a fillet that blends into other fillets at a corner (the refusal path is handled, the success path untried).
 
 **Phase 3: draft straightening.** The check 05 options. Done looks like: the draft test part through the wizard, and
 the friend's part and the housing (the real parts with drafted walls) surviving it.

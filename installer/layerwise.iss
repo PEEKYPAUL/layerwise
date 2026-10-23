@@ -1,10 +1,10 @@
 ﻿; Inno Setup 6 script for LayerWise.
 ; Compile with build.cmd (which passes /DAppVersion=...) or by hand:
-;   ISCC.exe /DAppVersion=0.5.0 installer\layerwise.iss
+;   ISCC.exe /DAppVersion=0.5.1 installer\layerwise.iss
 ; Expects the PyInstaller output in dist\LayerWise\ (see layerwise.spec).
 
 #ifndef AppVersion
-  #define AppVersion "0.5.0"
+  #define AppVersion "0.5.1"
 #endif
 #define AppName "LayerWise"
 #define AppPublisher "CDG 3D TECH"
