@@ -41,6 +41,9 @@ class LoadedModel:
     faces: dict[int, FaceInfo] = field(default_factory=dict)
     load_notes: list[str] = field(default_factory=list)
     cache: dict = field(default_factory=dict)   # per-model analysis cache (see rules/geometry.py)
+    shape: object | None = field(default=None, repr=False)   # the OpenCascade TopoDS_Shape (brep only),
+                                                             # kept in the same frame as the mesh
+    _brep_faces: list | None = field(default=None, repr=False)
 
     # ---- convenience -------------------------------------------------------------
     @property
@@ -75,7 +78,51 @@ class LoadedModel:
                 info.axis = R @ info.axis
             if info.location is not None:
                 info.location = R @ info.location + m[:3, 3] + shift
+        if self.shape is not None:
+            from layerwise.model.step_loader import transform_shape
+            full = np.eye(4)
+            full[:3, 3] = shift
+            try:
+                self.shape = transform_shape(self.shape, full @ m)
+            except ValueError as exc:   # a scaled or sheared matrix: the mesh moves, the solid is dropped
+                self.shape = None
+                self.load_notes.append(f"B-rep solid dropped: {exc}")
+            self._brep_faces = None
         self.cache.clear()
+
+    # ---- B-rep (STEP only) ---------------------------------------------------------------------
+    def brep_face(self, index: int):
+        """The OpenCascade face behind FaceInfo.index (None for mesh formats)."""
+        if self.shape is None:
+            return None
+        if self._brep_faces is None:
+            from layerwise.model.step_loader import brep_faces
+            self._brep_faces = brep_faces(self.shape)
+        return self._brep_faces[index]
+
+    def rebuild_from_shape(self, shape, note: str | None = None) -> "LoadedModel":
+        """A new LoadedModel from an edited solid: re-tessellated, re-seated on the plate, empty cache.
+
+        The returned model keeps this one's path; its load notes are the given note plus whatever the
+        tessellation reports. The caller re-runs the checks on it.
+        """
+        return model_from_shape(self.path, shape, [note] if note else [])
+
+    def validate_shape(self) -> tuple[bool, int]:
+        """(valid, number of solids) from the kernel's own check; (False, 0) for mesh formats."""
+        if self.shape is None:
+            return False, 0
+        from layerwise.model.step_loader import check_shape
+        return check_shape(self.shape)
+
+    def export_step(self, path: str | Path) -> Path:
+        """Write the solid as it stands (seated on the plate, any orientation applied) to a STEP file."""
+        if self.shape is None:
+            raise ValueError("Only models loaded from STEP can be exported as STEP")
+        from layerwise.model.step_loader import write_step
+        path = Path(path)
+        write_step(self.shape, path)
+        return path
 
     def describe(self) -> str:
         x, y, z = self.size
@@ -84,15 +131,23 @@ class LoadedModel:
         return f"{self.name}" + chr(10) + f"{src}  |  {x:.1f} x {y:.1f} x {z:.1f} mm  |  {self.triangle_count:,} triangles  |  {wt}"
 
 
-def _finish(mesh: trimesh.Trimesh, notes: list[str]) -> trimesh.Trimesh:
-    """Clean-ups every loaded mesh gets, plus sit it on Z = 0 (the build plate)."""
+def _finish(mesh: trimesh.Trimesh, notes: list[str],
+            face_ids: np.ndarray | None = None) -> tuple[trimesh.Trimesh, np.ndarray | None, float]:
+    """Clean-ups every loaded mesh gets, plus sit it on Z = 0 (the build plate).
+
+    Returns the mesh, the per-triangle face ids filtered the same way the triangles were, and the Z
+    shift that seated the mesh (so a B-rep solid can be moved by the same amount).
+    """
     if not isinstance(mesh, trimesh.Trimesh):
         raise ValueError("Not a triangle mesh")
     # STL stores every triangle on its own, so merge coincident vertices first or adjacency is empty
     mesh.merge_vertices()
     mesh.remove_unreferenced_vertices()
-    mesh.update_faces(mesh.nondegenerate_faces())
-    mesh.update_faces(mesh.unique_faces())
+    for mask in (mesh.nondegenerate_faces(), mesh.unique_faces()):
+        mask = np.asarray(mask, dtype=bool)
+        mesh.update_faces(mask)
+        if face_ids is not None:
+            face_ids = face_ids[mask]
     if len(mesh.faces) == 0:
         raise ValueError("Mesh has no triangles")
     if not mesh.is_winding_consistent:
@@ -103,10 +158,30 @@ def _finish(mesh: trimesh.Trimesh, notes: list[str]) -> trimesh.Trimesh:
     if not trimesh.ray.has_embree:
         notes.append("Fast ray engine (embree) not loaded: thickness and support checks use a sample of the faces.")
     # Rest the model on the plate: translate so min Z = 0 (X/Y left alone so STEP origins are kept)
-    zmin = mesh.bounds[0][2]
+    zmin = float(mesh.bounds[0][2])
+    shift = 0.0
     if abs(zmin) > 1e-9:
-        mesh.apply_translation([0.0, 0.0, -zmin])
-    return mesh
+        shift = -zmin
+        mesh.apply_translation([0.0, 0.0, shift])
+    return mesh, face_ids, shift
+
+
+def model_from_shape(path: Path, shape, notes: list[str] | None = None) -> LoadedModel:
+    """A LoadedModel from an OpenCascade solid: tessellated, cleaned, seated on the plate.
+
+    The shape is moved by the same Z shift as the mesh, so the two stay in one frame and a face's
+    FaceInfo, its triangles and its TopoDS_Face all describe the same thing in the same place.
+    """
+    from layerwise.model.step_loader import tessellate, transform_shape
+    notes = list(notes or [])
+    mesh, face_ids, faces = tessellate(shape)
+    mesh, face_ids, shift = _finish(mesh, notes, face_ids)
+    if shift:
+        seat = np.eye(4)
+        seat[2, 3] = shift
+        shape = transform_shape(shape, seat)
+    return LoadedModel(path=path, mesh=mesh, kind="brep", face_ids=face_ids, faces=faces,
+                       load_notes=notes, shape=shape)
 
 
 def load_model(path: str | Path) -> LoadedModel:
@@ -117,11 +192,10 @@ def load_model(path: str | Path) -> LoadedModel:
     notes: list[str] = []
 
     if ext in (".step", ".stp"):
-        from layerwise.model.step_loader import load_step
-        mesh, face_ids, faces, step_notes = load_step(path)
+        from layerwise.model.step_loader import read_step
+        shape, step_notes = read_step(path)
         notes.extend(step_notes)
-        mesh = _finish(mesh, notes)
-        return LoadedModel(path=path, mesh=mesh, kind="brep", face_ids=face_ids, faces=faces, load_notes=notes)
+        return model_from_shape(path, shape, notes)
 
     loaded = trimesh.load(str(path), force="mesh", process=False)
     if isinstance(loaded, trimesh.Scene):
@@ -131,5 +205,5 @@ def load_model(path: str | Path) -> LoadedModel:
         if len(geoms) > 1:
             notes.append(f"File contained {len(geoms)} meshes; they were merged into one.")
         loaded = trimesh.util.concatenate(geoms)
-    mesh = _finish(loaded, notes)
+    mesh, _, _ = _finish(loaded, notes)
     return LoadedModel(path=path, mesh=mesh, kind="mesh", load_notes=notes)

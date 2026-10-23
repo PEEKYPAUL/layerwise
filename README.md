@@ -101,12 +101,16 @@ what to change. Windows desktop app in the CDG 3D TECH colours.
 
 ## Running from source
 
-Requires Python 3.12 on Windows.
+Requires Python 3.12 or 3.13 on Windows (3.13 since 23/10/2026: cadquery-ocp 8.0, PySide6 6.12, trimesh 5.1).
 
 ```bat
 setup.cmd
 run.cmd
 ```
+
+`setup.cmd` installs the app plus the `dev` extras (`mapbox-earcut` and `manifold3d` for the test-model generator,
+`embreex` for the fast ray engine). Without `embreex` the thickness and support checks fall back to a sample of
+the faces and say so in the model notes.
 
 `run.cmd path\to\model.step` opens a model straight away.
 `run.cmd model.stl --screenshot out.png` renders the window to a file and exits (used for smoke tests); add
@@ -121,6 +125,8 @@ Developer scripts:
 - `python tests\models\make_test_models.py` builds one test part per rule (bracket, bridge, fillet, draft, holes
   as STL and as STEP written through OpenCascade, thin walls).
 - `python tests\check_rules.py [name] [--layer 0.2] [--geometry] [-v]` runs every rule over the test models headless.
+- `python tests\check_brep.py` proves the B-rep path on the holes STEP part: the solid kept after loading, rotated
+  with the mesh, cut, rebuilt, re-checked, written to STEP and read back with the same verdicts.
 
 ## Stack
 
@@ -263,7 +269,8 @@ src/layerwise/
   app.py            entry point, Qt setup, --screenshot / --preview smoke flags
   report.py         HTML and PDF report export (inline CSS / QTextDocument, embedded PNG views)
   brand.py          CDG palette, light + dark themes, stylesheet builder
-  model/            loader.py (all formats -> LoadedModel, transform()), step_loader.py (OpenCascade)
+  model/            loader.py (all formats -> LoadedModel, transform(), rebuild_from_shape(), export_step()),
+                    step_loader.py (OpenCascade: read, tessellate, transform, check and write the solid)
   rules/            base.py (Rule, RuleResult, Finding, PrinterProfile), geometry.py (ceilings, cylinders, rays, hull),
                     r01_overhang.py ... r10_settings.py
   slicer/           engine.py (find and drive the bundled engine, presets, cache key, failure details),
@@ -278,7 +285,7 @@ tools/              make_branding.py, make_engine.py (the slicing engine bundle)
                     make_licence.py, licence_maker.py
 assets/cheatsheet/  rule_01.png .. rule_10.png, the cheat-sheet panels the hover tip shows
 engine/             the bundled slicing engine (git-ignored; made by tools/make_engine.py)
-tests/              check_rules.py, models/make_test_models.py
+tests/              check_rules.py, check_brep.py, models/make_test_models.py
 docs/screenshots/
 docs/ROADMAP.md     where the app goes next: the Scan and fix wizard, phased
 ```
@@ -290,7 +297,8 @@ the cheat-sheet pictures, View > UI size, licensing, the Licence Maker and the G
 engine inside the installer) are built and verified on the eight generated test parts and five real ones, and the
 installer runs from its folder on the build PC. Paul installed 0.4.1 on his PC at the end of the day to test.
 Read down for each release. Where the app goes next (Scan and fix, the STEP-only repair wizard) is in
-[docs/ROADMAP.md](docs/ROADMAP.md).
+[docs/ROADMAP.md](docs/ROADMAP.md); its phase 0 (the B-rep solid kept on the loaded model, rebuilt after an edit,
+written back to STEP) landed on 23/10/2026 with no visible change.
 
 First real part (20/10/2026, a 35k-triangle STL): the installed 0.1.0 sat at "operation 10" for ever. The frozen
 build was missing the `embreex` package metadata that its import reads, so trimesh fell back without a word to its

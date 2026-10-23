@@ -36,10 +36,11 @@ there for looks can become a 2 mm fillet, a chamfer, or nothing at all, and the 
 |---|---|
 | Which faces are the fillet, the drafted wall, the hole, the shoulder | Done. Rules 03, 05, 06 and 07 already work from the B-rep face metadata (`model/step_loader.py` records surface type, axis and radius per face, and every triangle knows its face). |
 | Camera flown to a finding, faces highlighted | Partly. The viewport can colour faces per check and the hover tip finds the face under the cursor; a "fly to this face set" camera move is new. |
-| The B-rep solid kept in memory after loading | **Missing.** `load_step()` tessellates the shape and returns only the mesh, the face ids and the face metadata. The wizard needs the `TopoDS_Shape` and a map from face index to `TopoDS_Face` kept on the loaded model. |
+| The B-rep solid kept in memory after loading | **Done (phase 0, 23/10/2026).** `LoadedModel.shape` holds the `TopoDS_Shape` in the same frame as the mesh (seated on the plate, orientation changes applied to both), and `brep_face(index)` returns the `TopoDS_Face` behind a `FaceInfo`. |
 | Fix operations (boolean cut and fuse, fillet, chamfer, defeaturing, draft) | Missing. All are in OpenCascade; none are wired in. |
-| Re-tessellate and re-run the checks on a changed solid | Partly. The loader's tessellation and the per-model analysis cache exist; re-running on a new shape means rebuilding the `LoadedModel` from it. |
-| STEP export | Missing. `STEPControl_Writer` in the same kernel. |
+| Re-tessellate and re-run the checks on a changed solid | **Done (phase 0).** `LoadedModel.rebuild_from_shape(shape)` gives a fresh model from an edited solid; the caller re-runs the checks. |
+| STEP export | **Done (phase 0).** `LoadedModel.export_step(path)` writes AP214 in millimetres. |
+| Solid validity check | **Done (phase 0).** `LoadedModel.validate_shape()` wraps the kernel's analyzer and counts solids. |
 | Undo | Missing. A stack of solids is enough. |
 
 ## The wizard, step by step
@@ -121,10 +122,11 @@ greys out rather than forces.
 
 ## Phases
 
-**Phase 0: keep the B-rep.** `load_step()` keeps the `TopoDS_Shape` and a face-index map on the `LoadedModel`; a
-`rebuild_from_shape()` path re-tessellates and re-runs the checks on a changed solid; a STEP writer; a solid validity
-check. No visible change. Done looks like: a scratch script that loads a STEP, cuts a cylinder out of it, re-runs the
-checks and writes a STEP that opens in the app.
+**Phase 0: keep the B-rep. DONE 23/10/2026.** The STEP loader is split into `read_step()` and `tessellate()`, the
+`LoadedModel` keeps the solid and a face-index map, `rebuild_from_shape()` re-tessellates an edited solid, plus a
+STEP writer and a validity check. No visible change. Proof: `tests/check_brep.py` loads the holes test part, rotates
+it (the solid follows the mesh), cuts a new hole through the solid, rebuilds, sees rule 06 count one more hole, writes
+the STEP, reads it back and gets the same ten verdicts.
 
 **Phase 1: the wizard shell with the hole fixes.** The Scan and fix button, the queue, the camera tour, the option
 card with ghost previews, Apply, Skip, Apply to all similar, Undo, Finish with export and the change summary. Ships with

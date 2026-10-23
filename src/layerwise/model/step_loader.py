@@ -1,7 +1,9 @@
-"""STEP import through OpenCascade (the `OCP` module from the cadquery-ocp wheel).
+"""STEP import and export through OpenCascade (the `OCP` module from the cadquery-ocp wheel).
 
-Reads the file, tessellates every face, and returns a single triangle mesh plus the per-face
-metadata (surface type, axis, radius) that lets the rules reason about real holes and fillets.
+`read_step` reads the file into a B-rep shape. `tessellate` turns a shape into a single triangle mesh plus
+the per-face metadata (surface type, axis, radius) that lets the rules reason about real holes and fillets.
+The shape itself stays on the LoadedModel (see loader.py) so it can be edited, re-tessellated and written
+back out: `transform_shape`, `brep_faces`, `check_shape` and `write_step` are the pieces for that.
 """
 from __future__ import annotations
 
@@ -29,24 +31,30 @@ def _ocp():
         raise ImportError("STEP support needs the cadquery-ocp package (pip install cadquery-ocp)") from exc
     from OCP.BRep import BRep_Tool
     from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
+    from OCP.BRepCheck import BRepCheck_Analyzer
     from OCP.BRepGProp import BRepGProp
     from OCP.BRepMesh import BRepMesh_IncrementalMesh
     from OCP.GeomAbs import (GeomAbs_BezierSurface, GeomAbs_BSplineSurface, GeomAbs_Cone,
                              GeomAbs_Cylinder, GeomAbs_Plane, GeomAbs_Sphere, GeomAbs_Torus)
+    from OCP.gp import gp_Trsf
     from OCP.GProp import GProp_GProps
     from OCP.IFSelect import IFSelect_RetDone
-    from OCP.STEPControl import STEPControl_Reader
-    from OCP.TopAbs import TopAbs_FACE, TopAbs_REVERSED
+    from OCP.Interface import Interface_Static
+    from OCP.STEPControl import STEPControl_AsIs, STEPControl_Reader, STEPControl_Writer
+    from OCP.TopAbs import TopAbs_FACE, TopAbs_REVERSED, TopAbs_SOLID
     from OCP.TopExp import TopExp_Explorer
     from OCP.TopLoc import TopLoc_Location
     from OCP.TopoDS import TopoDS
     return locals()
 
 
-def load_step(path: Path) -> tuple[trimesh.Trimesh, np.ndarray, dict[int, FaceInfo], list[str]]:
+# ---- reading ---------------------------------------------------------------------------------
+
+def read_step(path: Path) -> tuple[object, list[str]]:
+    """Read a STEP file into one OpenCascade shape (several roots are compounded into one)."""
     o = _ocp()
     notes: list[str] = []
-
     reader = o["STEPControl_Reader"]()
     status = reader.ReadFile(str(path))
     if status != o["IFSelect_RetDone"]:
@@ -57,7 +65,19 @@ def load_step(path: Path) -> tuple[trimesh.Trimesh, np.ndarray, dict[int, FaceIn
     shape = reader.OneShape()
     if n_roots > 1:
         notes.append(f"STEP file had {n_roots} root shapes; they were merged into one model.")
+    return shape, notes
 
+
+# ---- tessellation ----------------------------------------------------------------------------
+
+def tessellate(shape) -> tuple[trimesh.Trimesh, np.ndarray, dict[int, FaceInfo]]:
+    """Triangulate every face of the shape into one mesh.
+
+    Returns the mesh, one B-rep face index per triangle, and a FaceInfo per face. Face indices count
+    every face the explorer visits (including any that failed to triangulate), so they line up with
+    `brep_faces(shape)`.
+    """
+    o = _ocp()
     o["BRepMesh_IncrementalMesh"](shape, LINEAR_DEFLECTION, False, ANGULAR_DEFLECTION, True)
 
     type_names = {
@@ -150,4 +170,57 @@ def load_step(path: Path) -> tuple[trimesh.Trimesh, np.ndarray, dict[int, FaceIn
 
     # Merge the duplicated vertices along face boundaries so adjacency works, keeping triangle order.
     mesh.merge_vertices()
-    return mesh, face_ids, faces, notes
+    return mesh, face_ids, faces
+
+
+# ---- working on the shape --------------------------------------------------------------------
+
+def brep_faces(shape) -> list:
+    """Every face of the shape in explorer order, so list index == FaceInfo.index."""
+    o = _ocp()
+    out = []
+    explorer = o["TopExp_Explorer"](shape, o["TopAbs_FACE"])
+    while explorer.More():
+        out.append(_static(o["TopoDS"], "Face")(explorer.Current()))
+        explorer.Next()
+    return out
+
+
+def transform_shape(shape, matrix: np.ndarray):
+    """Apply a rigid 4x4 (rotation + translation) to the shape.
+
+    The geometry is shared, only the shape's location changes, so this is cheap and keeps any
+    triangulation. A matrix with scale or shear is refused by the kernel (ValueError here).
+    """
+    o = _ocp()
+    m = np.asarray(matrix, dtype=float)
+    trsf = o["gp_Trsf"]()
+    try:
+        trsf.SetValues(*(float(v) for v in m[:3, :4].ravel()))
+    except Exception as exc:
+        raise ValueError("Only rotations and translations can be applied to a B-rep shape") from exc
+    return o["BRepBuilderAPI_Transform"](shape, trsf, False).Shape()
+
+
+def check_shape(shape) -> tuple[bool, int]:
+    """(valid, number of solids): the kernel's own topology check plus a solid count."""
+    o = _ocp()
+    valid = bool(o["BRepCheck_Analyzer"](shape).IsValid())
+    n_solids = 0
+    explorer = o["TopExp_Explorer"](shape, o["TopAbs_SOLID"])
+    while explorer.More():
+        n_solids += 1
+        explorer.Next()
+    return valid, n_solids
+
+
+def write_step(shape, path: Path) -> None:
+    """Write the shape as an AP214 STEP file in millimetres."""
+    o = _ocp()
+    writer = o["STEPControl_Writer"]()
+    _static(o["Interface_Static"], "SetCVal")("write.step.schema", "AP214")
+    _static(o["Interface_Static"], "SetCVal")("write.step.unit", "MM")
+    if writer.Transfer(shape, o["STEPControl_AsIs"]) != o["IFSelect_RetDone"]:
+        raise ValueError("OpenCascade could not translate the shape for STEP export")
+    if writer.Write(str(path)) != o["IFSelect_RetDone"]:
+        raise ValueError(f"OpenCascade could not write {path}")
