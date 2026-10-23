@@ -59,7 +59,11 @@ The options, every one a boolean cut by OpenCascade (`src/layerwise/fix/holes.py
 Tools are cut 0.02 mm proud of the faces they replace so the kernel never resolves two coincident surfaces, and
 run 1 mm past an open end of a hole (a blind end is found by probing just beyond it) so no skin is left. Every
 candidate is validated by the kernel before it is offered; one it cannot build is reported on the card, never
-applied. Checks 01, 02 and 10 are confirmed clean after every option on the holes test part (`tests\check_fix.py`).
+applied. The card judges the hole in front of you, not the count: after the cut it looks for a flagged hole of the
+same kind on the same axis at the same place. Checks 01, 02 and 10 are confirmed clean after every option on the
+holes test part (`tests\check_fix.py`), and the bracket test part (six targets, a blind hole, a hole that runs
+through a boss and the wall on one axis) goes fully clean on 06 and 07 through the wizard: four teardrops and two
+pairs of steps, 0.05 to 0.1 s per candidate.
 
 ## How it works
 
@@ -151,7 +155,9 @@ Developer scripts:
 - `python tools\make_arrows.py` regenerates the spin-box and dropdown arrow icons in `assets\ui` (Qt drops the
   native arrows once a border is styled).
 - `python tests\models\make_test_models.py` builds one test part per rule (bracket, bridge, fillet, draft, holes
-  as STL and as STEP written through OpenCascade, thin walls).
+  as STL and as STEP written through OpenCascade, thin walls, everything) plus `dfam_test_bracket.step`, a mounting
+  bracket with six hole targets for Scan and fix (Ø5 / Ø8 / Ø12 through a wall, a blind Ø6 in a boss, two
+  counterbores from below, one from above, an overhanging shelf, a filleted inner corner).
 - `python tests\check_rules.py [name] [--layer 0.2] [--geometry] [-v]` runs every rule over the test models headless.
 - `python tests\check_brep.py` proves the B-rep path on the holes STEP part: the solid kept after loading, rotated
   with the mesh, cut, rebuilt, re-checked, written to STEP and read back with the same verdicts.
@@ -476,8 +482,12 @@ part, and no installer has been built from it.
 
 Not yet done:
 
-- Scan and fix on a real part, and on the sample test part with its hand-modelled steps (the wizard should find
-  nothing to do there). The fillet, chamfer and draft options are roadmap phases 2 and 3.
+- Scan and fix on a real customer part (the generated bracket is the most realistic so far), and on the sample test
+  part with its hand-modelled steps (the wizard should find nothing to do there). The fillet, chamfer and draft
+  options are roadmap phases 2 and 3.
+- Check 06 reports two holes on one axis (the bracket's Ø5 through the boss and the wall) as one hole with its
+  centre between them; the wizard's tool spans both, which is right, but the finding's text and camera framing
+  treat them as one.
 - An installer for 0.5.0 (the build box holds the signing key and the engine bundle).
 
 - The installer has not been run end to end on a clean PC (expect a SmartScreen warning; nothing is code-signed);

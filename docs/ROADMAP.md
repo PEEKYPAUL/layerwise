@@ -134,8 +134,9 @@ File menu entry, the queue, the camera flight, the card with the option tabs, nu
 candidate drawn over the ghosted original, Apply, Skip, Apply to all N similar, Undo, Finish with the STEP export and
 the change summary (with Copy). Check 06 and 07 options only. Proof: `tests/check_fix.py` (every option builds,
 validates and judges as expected; the recommended ones leave the holes part clean through a STEP round trip) and a
-scripted run of the real window through apply, undo, skip and done. Still to see: a real part through it, and the
-sample test part with its hand-modelled steps.
+scripted run of the real window through apply, undo, skip and done. The bracket test part (`dfam_test_bracket.step`,
+six targets including a blind hole and a hole through two bodies on one axis) goes clean through it with Apply to
+all similar. Still to see: a real customer part, and the sample test part with its hand-modelled steps.
 
 **Phase 2: fillet and chamfer options.** The check 03 options on top of a fillet-removal step proven on real parts.
 Done looks like: the fillet test part and the everything part through the wizard, with the failure cases greyed out

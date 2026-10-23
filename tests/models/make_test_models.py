@@ -9,6 +9,9 @@ Each model targets one rule (all of them are valid, watertight parts):
   dfam_test_holes.step    the same part written through OpenCascade (exercises the STEP path)
   dfam_test_thin.stl      rule 10: a box with 0.6 / 1.2 / 2.0 / 3.0 mm walls
   dfam_test_everything.stl  every check at once (hover tips, reports): overhang, cantilever + fillet, draft, holes, fin
+  dfam_test_bracket.step  Scan and fix: a mounting bracket with three horizontal holes through the wall (Ø5, Ø8,
+                          Ø12), a blind Ø6 horizontal hole in a boss, two counterbores from below, one from
+                          above, a shelf that overhangs and a filleted inner corner (written through OpenCascade)
 """
 from __future__ import annotations
 
@@ -137,6 +140,74 @@ def everything() -> trimesh.Trimesh:
     return _cut(body, hole_h, hole_v, cbore)
 
 
+def bracket_step(path: Path) -> None:
+    """A mounting bracket for Scan and fix: enough real features for six hole targets of both kinds.
+
+    Base plate 120 x 60 x 10 with a 50 mm back wall along y = 50..60, a 30 x 20 x 25 boss on the plate, a 30 x 15 x 5
+    shelf sticking out of the wall (a 15 mm cantilever for checks 02 and 08), the plate/wall inner corner filleted
+    R4 (check 03 lists it, nothing under it). Holes: Ø5, Ø12 and Ø8 through the wall along Y (check 06: amber,
+    red, amber); a blind Ø6 along X into the boss (amber, and the wizard must stop its tool at the blind end);
+    Ø5 and Ø6.5 through the plate with Ø10 x 4 and Ø11 x 5 counterbores from BELOW (check 07, floating); Ø4 with
+    a Ø8 x 3 counterbore from ABOVE (listed OK, not floating).
+    """
+    from OCP.Bnd import Bnd_Box
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
+    from OCP.BRepBndLib import BRepBndLib
+    from OCP.BRepFilletAPI import BRepFilletAPI_MakeFillet
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
+    from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+    from OCP.Interface import Interface_Static
+    from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
+    from OCP.TopAbs import TopAbs_EDGE
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS
+
+    def box(x0, y0, z0, dx, dy, dz):
+        return BRepPrimAPI_MakeBox(gp_Pnt(x0, y0, z0), dx, dy, dz).Shape()
+
+    def cyl(r, p, d, h):
+        return BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(*p), gp_Dir(*d)), r, h).Shape()
+
+    shape = box(0, 0, 0, 120, 60, 10)                                    # plate
+    for tool in (box(0, 50, 0, 120, 10, 50),                             # back wall
+                 box(10, 10, 10, 30, 20, 25),                            # boss
+                 box(70, 35, 35, 30, 15, 5)):                            # shelf out of the wall face (y 35..50)
+        shape = BRepAlgoAPI_Fuse(shape, tool).Shape()
+
+    # Fillet the inner corner where the wall meets the plate top: the edge along X at y = 50, z = 10
+    def static(cls, name):          # OCP builds expose statics as Name_s or Name
+        return getattr(cls, name + "_s", None) or getattr(cls, name)
+
+    fillet = BRepFilletAPI_MakeFillet(shape)
+    explorer = TopExp_Explorer(shape, TopAbs_EDGE)
+    added = 0
+    while explorer.More():
+        edge = static(TopoDS, "Edge")(explorer.Current())
+        explorer.Next()
+        bb = Bnd_Box()
+        static(BRepBndLib, "Add")(edge, bb, False)
+        lo, hi = bb.CornerMin(), bb.CornerMax()
+        if abs(lo.Y() - 50) < 0.01 and abs(hi.Y() - 50) < 0.01 and abs(lo.Z() - 10) < 0.01 and abs(hi.Z() - 10) < 0.01 \
+                and hi.X() - lo.X() > 100:
+            fillet.Add(4.0, edge)
+            added += 1
+    if added:
+        shape = fillet.Shape()
+
+    for tool in (cyl(2.5, (20, -1, 30), (0, 1, 0), 62),                 # Ø5 through the wall
+                 cyl(6.0, (60, -1, 30), (0, 1, 0), 62),                 # Ø12 through the wall
+                 cyl(4.0, (100, -1, 30), (0, 1, 0), 62),                # Ø8 through the wall
+                 cyl(3.0, (9, 20, 22.5), (1, 0, 0), 16),                # Ø6 blind, 15 deep into the boss from x = 10
+                 cyl(2.5, (60, 25, -1), (0, 0, 1), 12), cyl(5.0, (60, 25, -1), (0, 0, 1), 5),      # Ø5 + Ø10 x 4 from below
+                 cyl(3.25, (90, 25, -1), (0, 0, 1), 12), cyl(5.5, (90, 25, -1), (0, 0, 1), 6),     # Ø6.5 + Ø11 x 5 from below
+                 cyl(2.0, (105, 20, -1), (0, 0, 1), 12), cyl(4.0, (105, 20, 7), (0, 0, 1), 4)):    # Ø4 + Ø8 x 3 from above
+        shape = BRepAlgoAPI_Cut(shape, tool).Shape()
+    writer = STEPControl_Writer()
+    Interface_Static.SetCVal_s("write.step.schema", "AP214")
+    writer.Transfer(shape, STEPControl_AsIs)
+    writer.Write(str(path))
+
+
 def main() -> None:
     for name, fn in (("bracket", bracket), ("bridge", bridge), ("fillet", fillet), ("draft", draft),
                      ("holes", holes), ("thin", thin), ("everything", everything)):
@@ -144,9 +215,10 @@ def main() -> None:
         out = HERE / f"dfam_test_{name}.stl"
         m.export(out)
         print(f"wrote {out.name:24s} watertight={m.is_watertight!s:5s} extents={np.round(m.extents, 2)} faces={len(m.faces)}")
-    step = HERE / "dfam_test_holes.step"
-    holes_step(step)
-    print(f"wrote {step.name:24s} {step.stat().st_size:,} bytes")
+    for name, fn in (("holes", holes_step), ("bracket", bracket_step)):
+        step = HERE / f"dfam_test_{name}.step"
+        fn(step)
+        print(f"wrote {step.name:24s} {step.stat().st_size:,} bytes")
 
 
 if __name__ == "__main__":

@@ -152,14 +152,32 @@ def build_candidate(model: LoadedModel, target: Target, option: FixOption, param
         cand.passes = None
         cand.verdict = f"Built, but check {rule.id} failed to run on it ({exc})."
         return cand
-    n_before = count_flagged(before, target.kind)
-    n_after = count_flagged(after, target.kind)
-    cand.passes = n_after < n_before
+    # Judge THIS hole, not the count: find the flagged finding of the same kind at the same place, if any
+    still = [m for f in after.findings for m in _members(f)
+             if m.kind == target.kind and m.severity > Severity.OK and "fix" in m.extra
+             and same_place(target, m.extra["fix"])]
+    cand.passes = not still
     if cand.passes:
         cand.verdict = f"Clears this on check {rule.id}."
     else:
-        sev = max((m.severity for f in after.findings for m in _members(f) if m.kind == target.kind),
-                  default=Severity.OK)
+        sev = max(m.severity for m in still)
         word = "red" if sev == Severity.FAIL else "amber"
         cand.verdict = f"Check {rule.id} still flags it ({word})."
     return cand
+
+
+def same_place(target: Target, data: dict) -> bool:
+    """Does a finding's fix geometry describe the same hole as the target (after the solid was edited)?"""
+    a = np.asarray(target.data["center"], dtype=float)
+    b = np.asarray(data["center"], dtype=float)
+    if target.kind == "horizontal hole":
+        ax_a = np.asarray(target.data["axis"], dtype=float)
+        ax_b = np.asarray(data["axis"], dtype=float)
+        if abs(float(ax_a @ ax_b)) < 0.98:
+            return False
+        off = b - a
+        perp = off - float(off @ ax_a) * ax_a                     # distance between the two axes
+        along = abs(float(off @ ax_a))                              # how far apart along the axis
+        reach = (float(target.data.get("length", 0)) + float(data.get("length", 0))) / 2.0 + 1.0
+        return float(np.linalg.norm(perp)) <= max(float(target.data["radius"]), 0.5) and along <= reach
+    return float(np.linalg.norm(b[:2] - a[:2])) <= 0.5 and abs(float(b[2] - a[2])) <= 1.0

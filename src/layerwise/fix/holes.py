@@ -69,13 +69,24 @@ def _dir(o, d) -> "gp_Dir":
 class _Hole:
     """The hole's axis frame plus how far each end is open (so a tool can run past it)."""
 
-    def __init__(self, model: LoadedModel, data: dict) -> None:
+    def __init__(self, model: LoadedModel, target: Target) -> None:
+        data = target.data
         self.axis = _unit(data["axis"])
         self.center = np.asarray(data["center"], dtype=float)
         self.radius = float(data["radius"])
         self.length = float(data["length"])
-        self.ext = [OPEN_MARGIN, OPEN_MARGIN]
         mesh = model.mesh
+        # The rule's centre comes from triangle centres and its length from vertices, which can leave the tool a
+        # millimetre short at one end (a sliver of round hole survives). Take the extent from the hole's own
+        # triangles instead, keeping only the rule's axis foot.
+        tris = target.finding.triangles
+        if tris is not None and len(tris):
+            proj = mesh.vertices[np.unique(mesh.faces[np.asarray(tris, dtype=np.int64)])] @ self.axis
+            lo, hi = float(proj.min()), float(proj.max())
+            foot = self.center - float(self.center @ self.axis) * self.axis
+            self.center = foot + self.axis * (lo + hi) / 2.0
+            self.length = hi - lo
+        self.ext = [OPEN_MARGIN, OPEN_MARGIN]
         if mesh.is_watertight:
             for i, sign in enumerate((-1.0, 1.0)):
                 probe = self.center + sign * self.axis * (self.length / 2 + 0.5)
@@ -129,7 +140,7 @@ def _profile_prism(o, hole: _Hole, pts2d: list, arcs: set[int]):
 
 def build_oversize(model: LoadedModel, target: Target, params: dict) -> object:
     o = _o()
-    hole = _Hole(model, target.data)
+    hole = _Hole(model, target)
     r = hole.radius + float(params["extra"]) / 2.0
     ax = o["gp_Ax2"](_pnt(o, hole.start), _dir(o, hole.axis))
     tool = o["BRepPrimAPI_MakeCylinder"](ax, r, hole.run).Shape()
@@ -138,7 +149,7 @@ def build_oversize(model: LoadedModel, target: Target, params: dict) -> object:
 
 def build_teardrop(model: LoadedModel, target: Target, params: dict) -> object:
     o = _o()
-    hole = _Hole(model, target.data)
+    hole = _Hole(model, target)
     r = hole.radius + PROUD
     s = r / math.sqrt(2.0)
     # Tangent points at 45° either side of the top, apex straight above the centre
@@ -148,7 +159,7 @@ def build_teardrop(model: LoadedModel, target: Target, params: dict) -> object:
 
 def build_diamond(model: LoadedModel, target: Target, params: dict) -> object:
     o = _o()
-    hole = _Hole(model, target.data)
+    hole = _Hole(model, target)
     r = hole.radius + PROUD
     s = r / math.sqrt(2.0)
     a = r * math.sqrt(2.0)
@@ -157,17 +168,14 @@ def build_diamond(model: LoadedModel, target: Target, params: dict) -> object:
 
 
 def horizontal_hole_options(target: Target, profile: PrinterProfile) -> list[FixOption]:
-    d = 2.0 * float(target.data["radius"])
-    small = d <= profile.hole_ok_mm
     return [
         FixOption("teardrop", "Teardrop",
                   "Re-cuts the hole with a 45° apex on top. The crown becomes two self-supporting slopes and the "
-                  "bottom stays round, so a pin or bolt still seats.",
-                  build_teardrop, recommended=not small),
+                  "bottom stays round, so a pin or bolt still seats. Right for any size.",
+                  build_teardrop, recommended=True),
         FixOption("oversize", "Oversize",
                   "Cuts the hole a little larger so the sag at the crown still leaves the size you need.",
                   build_oversize, params=[FixParam("extra", "Extra", 0.2, 0.05, 1.0, 0.05)],
-                  recommended=small,
                   note="The check will still mark the hole amber: it is still a horizontal hole, just one that prints "
                        "to size."),
         FixOption("diamond", "Diamond",
