@@ -294,6 +294,7 @@ class FixWizard(QObject):
         self.viewport = window.viewport
         self.card = FixCard(self.viewport)
         self.viewport.fix_card = self.card
+        self.viewport.refresh_overlays()
         self._rules = {r.id: r for r in ALL_RULES if r.id in WIZARD_RULES}
         self._results = {}
         self.queue: list[Target] = []
@@ -340,6 +341,7 @@ class FixWizard(QObject):
         self.viewport.clear_highlight()
         self.card.hide()
         self.viewport.fix_card = None
+        self.viewport.refresh_overlays()
         self.card.deleteLater()
         self.win.statusBar().showMessage(
             f"Scan and fix closed: {len(self.log)} fix{'es' if len(self.log) != 1 else ''} applied." if self.log
@@ -529,22 +531,33 @@ class FixWizard(QObject):
         self._show_current()
 
     def finish(self) -> None:
+        """Finish: export the fixed solid as STEP, or just go back to the view with the fixes kept (Paul,
+        24/10/2026). The Export STEP button on the viewport writes the same solid at any later time."""
         if not self.log:
             QMessageBox.information(self.win, APP_NAME, "Nothing has been applied yet, so there is nothing to write.")
             return
-        model = self.win.model
-        src = Path(model.path)
-        default = src.with_name(src.stem + "_fixed.step")
-        path, _ = QFileDialog.getSaveFileName(self.win, "Save the fixed model", str(default), "STEP (*.step *.stp)")
-        if not path:
+        n = len(self.log)
+        box = QMessageBox(self.win)
+        box.setWindowTitle(f"{APP_NAME}: finish Scan and fix")
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setText(f"{n} fix{'es' if n != 1 else ''} applied.")
+        box.setInformativeText("Export the fixed model as a STEP file now, or go back to the view and keep working "
+                               "with the fixes in place? Export STEP on the viewport writes the model at any time.")
+        btn_export = box.addButton("Export STEP...", QMessageBox.ButtonRole.AcceptRole)
+        btn_view = box.addButton("Back to the view", QMessageBox.ButtonRole.ActionRole)
+        box.addButton(QMessageBox.StandardButton.Cancel)
+        box.setDefaultButton(btn_export)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked is btn_view:
+            self.stop()
             return
-        try:
-            model.export_step(path)
-        except Exception as exc:
-            QMessageBox.critical(self.win, APP_NAME, f"Could not write {Path(path).name}:\n\n{exc}")
+        if clicked is not btn_export:
             return
-        self.win.statusBar().showMessage(f"Fixed model saved to {path}")
-        self._summary(Path(path))
+        path = self.win.export_step()
+        if path is None:
+            return
+        self._summary(path)
         self.stop()
 
     def _summary(self, path: Path) -> None:

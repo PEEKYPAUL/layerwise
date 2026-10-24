@@ -90,6 +90,7 @@ class MainWindow(QMainWindow):
         self.panel.resetOrientationRequested.connect(self._reset_orientation)
         self.viewport.modelRotated.connect(self._on_model_rotated)
         self.viewport.rotationPreview.connect(self._on_rotation_preview)
+        self.viewport.exportStepRequested.connect(lambda: self.export_step())
         tp = self.viewport.transform_panel
         tp.rotateRelative.connect(self._rotate_step)
         tp.rotateAbsolute.connect(self._rotate_absolute)
@@ -125,6 +126,12 @@ class MainWindow(QMainWindow):
         self.act_fix.setEnabled(False)
         self.act_fix.triggered.connect(self.scan_and_fix)
         m.addAction(self.act_fix)
+        self.act_export_step = QAction("Export &STEP...", self)
+        self.act_export_step.setShortcut(QKeySequence("Ctrl+S"))
+        self.act_export_step.setToolTip("Save the model as it stands, fixes and orientation included, to a STEP file. STEP files only.")
+        self.act_export_step.setEnabled(False)
+        self.act_export_step.triggered.connect(lambda: self.export_step())
+        m.addAction(self.act_export_step)
         m.addSeparator()
         a = QAction("Save &screenshot...", self)
         a.triggered.connect(self._screenshot)
@@ -257,6 +264,8 @@ class MainWindow(QMainWindow):
         self.panel.set_model_text(model.describe() + ("\n" + "\n".join(model.load_notes) if model.load_notes else ""))
         self.panel.set_fixable(model.shape is not None)
         self.act_fix.setEnabled(model.shape is not None)
+        self.act_export_step.setEnabled(model.shape is not None)
+        self.viewport.set_exportable(model.shape is not None)
         self.viewport.set_model(model, self.panel.profile())
         self._run_rules()
 
@@ -726,6 +735,28 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, APP_NAME, f"Could not write {path.name}:\n\n{exc}")
             return None
         self.statusBar().showMessage(f"PDF report saved to {path}")
+        return path
+
+    def export_step(self, path: str | Path | None = None) -> Path | None:
+        """Export STEP (the viewport button, the File menu, the wizard's Finish): the solid as it stands, with
+        any fixes applied and the orientation as shown. Returns the path written, or None."""
+        if self.model is None or self.model.shape is None:
+            QMessageBox.information(self, APP_NAME, "Export STEP needs a model loaded from a STEP file.")
+            return None
+        if path is None:
+            src = Path(self.model.path)
+            default = src.with_name(src.stem + "_fixed.step")
+            chosen, _ = QFileDialog.getSaveFileName(self, "Export STEP", str(default), "STEP (*.step *.stp)")
+            if not chosen:
+                return None
+            path = chosen
+        path = Path(path)
+        try:
+            self.model.export_step(path)
+        except Exception as exc:
+            QMessageBox.critical(self, APP_NAME, f"Could not write {path.name}:\n\n{exc}")
+            return None
+        self.statusBar().showMessage(f"STEP written to {path}")
         return path
 
     def export_dialog(self) -> Path | None:

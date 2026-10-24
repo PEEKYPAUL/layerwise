@@ -14,8 +14,10 @@ meets a fillet (tangent faces cannot be re-trimmed), and re-trimming a 45° cham
 an invalid solid. So the fillets and chamfers touching the wall, and every blend they run into (the corner
 patches where fillets meet, the chamfers and fillets beyond those), are first removed with the kernel's
 defeaturing, which leaves sharp edges; the wall is straightened; then every removed fillet goes back on the edge
-its two neighbours now share at its old radius (one filleting pass, so the corner blends re-form), and every
-removed chamfer goes back at its old distance. The pivot is taken from the wall as it stands after the fillets
+its two neighbours now share (one filleting pass, so the corner blends re-form), and every removed chamfer goes
+back too. A feature on the wall's own bottom or top keeps its line on the flat face it sits on: the wall's edge has
+moved, so the fillet or chamfer comes back bigger or smaller to meet it (Paul, 24/10/2026: "keep the starting
+point, make the fillet smaller or bigger"); corner fillets between two walls keep their radius. The pivot is taken from the wall as it stands after the fillets
 are gone (its true bottom or top edge), not from the band the check saw between them.
 
 The kernel's history does not report the drafted face itself as modified, so faces are found again in the
@@ -157,9 +159,11 @@ class _TrimNetwork:
 
         # Which cylinder faces are fillets: small radius, a partial wrap (holes and round bosses wrap fully)
         cover: dict[int, float] = {}
+        self.concave: dict[int, bool] = {}
         for c in cylinders(model):
             for fid in np.unique(model.face_ids[c.tris]):
                 cover[int(fid)] = c.coverage_deg
+                self.concave[int(fid)] = bool(c.concave)
 
         def is_fillet(j: int) -> bool:
             info = model.faces[j]
@@ -193,8 +197,8 @@ class _TrimNetwork:
         self.removed = sorted(removed)
 
         # Each removed fillet proper (a cylinder or torus with a radius) and each chamfer goes back between its
-        # two best neighbours: ("fillet", radius, a, b) or ("chamfer", distance, a, b)
-        self.restore: list[tuple[str, float, int, int]] = []
+        # two best neighbours: ("fillet", radius, a, b, convex) or ("chamfer", distance, a, b, convex)
+        self.restore: list[tuple[str, float, int, int, bool]] = []
         seen = set()
         for j in self.removed:
             info = model.faces[j]
@@ -206,11 +210,35 @@ class _TrimNetwork:
                 continue
             if info.surface in ("cylinder", "torus") and info.radius:
                 seen.add((a, b))
-                self.restore.append(("fillet", float(info.radius), a, b))
+                self.restore.append(("fillet", float(info.radius), a, b, not self.concave.get(j, False)))
             elif is_chamfer(j):
                 seen.add((a, b))
                 width = info.area / ranked[0][0]                 # the strip's width across the long edge
-                self.restore.append(("chamfer", width / math.sqrt(2.0), a, b))
+                self.restore.append(("chamfer", width / math.sqrt(2.0), a, b, True))
+
+    def level_of(self, model: LoadedModel, pair: tuple[int, int], wall: set[int], z_lo: float, z_hi: float) -> float | None:
+        """The height of the flat face a feature sits on, when the feature lies between the wall itself and a
+        horizontal face at the wall's bottom or top; None for anything else (a corner fillet, say)."""
+        a, b = pair
+        if a not in wall and b not in wall:
+            return None
+        other = b if a in wall else a
+        info = model.faces[other]
+        if info.surface != "plane" or info.normal is None or abs(float(info.normal[2])) < 0.99:
+            return None
+        z = float(_bbox(self.all_faces[other])[0][2])
+        return z if min(abs(z - z_lo), abs(z - z_hi)) < 1.0 else None
+
+
+def _resized(value: float, convex: bool, z_face: float, z_pivot: float, deg: float, leans_in: bool) -> float:
+    """A fillet or chamfer's new size when its line on the flat face stays put and the wall's edge moves.
+
+    The wall straightened about z_pivot moves its edge at z_face by (z_face - z_pivot) * tan(deg) along its outward
+    normal for a wall that leans in (the other way for one that leans out). A concave fillet lives outside the
+    wall, so an edge moving out eats into it; a convex fillet or chamfer lives inside, so the same move widens it.
+    Never under 0.2 mm."""
+    shift = (1.0 if leans_in else -1.0) * (z_face - z_pivot) * math.tan(math.radians(deg))
+    return max(value + (shift if convex else -shift), 0.2)
 
     def describe(self, model: LoadedModel) -> str:
         radii = sorted({round(model.faces[j].radius, 1) for j in self.removed if model.faces[j].radius})
@@ -248,9 +276,16 @@ def _straighten(model: LoadedModel, target: Target, from_top: bool) -> object:
         wall = [g for f in wall for g in _find(o, now, f)]
         if not wall:
             raise ValueError("the wall disappeared when its fillets were removed")
-        restore = [(kind, v, [g for g in _find(o, now, net.all_faces[a])], [g for g in _find(o, now, net.all_faces[b])])
-                   for kind, v, a, b in net.restore]
         z_lo, z_hi = _face_bounds_z(wall)
+        z_pivot = z_hi if from_top else z_lo
+        deg, leans_in = float(target.data["deg"]), bool(target.data.get("leans_in", True))
+        for kind, v, a, b, convex in net.restore:
+            # A fillet or chamfer on the wall's own top or bottom keeps its line on the flat face: the wall's edge
+            # moves, so the feature grows or shrinks to meet it (Paul, 24/10/2026)
+            z_face = net.level_of(model, (a, b), set(wall_idx), z_lo, z_hi)
+            if z_face is not None:
+                v = _resized(v, convex, z_face, z_pivot, deg, leans_in)
+            restore.append((kind, v, [g for g in _find(o, now, net.all_faces[a])], [g for g in _find(o, now, net.all_faces[b])]))
     else:
         z_lo, z_hi = float(target.data["z_lo"]), float(target.data["z_hi"])
 
@@ -301,25 +336,47 @@ def build_from_bottom(model: LoadedModel, target: Target, params: dict) -> objec
     return _straighten(model, target, from_top=False)
 
 
-def _meets(target: Target) -> str:
-    """One sentence on what the wall meets along its edges, from the check's record (empty if it has none)."""
+def _extent(target: Target) -> tuple[float, float]:
+    """The wall's true bottom and top: the band the check saw, plus the fillet radius at either end (the band
+    stops where the fillet starts; the straightening sees the wall with the fillets gone)."""
+    z_lo, z_hi = float(target.data["z_lo"]), float(target.data["z_hi"])
+    edges = target.data.get("edges") or []
+    r_bot = max((float(e["radius"]) for e in edges if e.get("where") == "bottom" and e["kind"] == "fillet" and e.get("radius")), default=0.0)
+    r_top = max((float(e["radius"]) for e in edges if e.get("where") == "top" and e["kind"] == "fillet" and e.get("radius")), default=0.0)
+    return z_lo - r_bot, z_hi + r_top
+
+
+def _meets(target: Target, from_top: bool) -> str:
+    """One sentence on what the wall meets along its edges, from the check's record (empty if it has none), and
+    what happens to a fillet on the moving end."""
     edges = target.data.get("edges") or []
     if not edges:
         return ""
+    z_lo, z_hi = _extent(target)
+    deg, leans_in = float(target.data["deg"]), bool(target.data.get("leans_in", True))
+    z_pivot = z_hi if from_top else z_lo
     parts = []
     for where in ("bottom", "top", "side"):
         here = [e for e in edges if e.get("where") == where]
         if not here:
             continue
         words = []
+        moving = where in ("bottom", "top") and abs((z_lo if where == "bottom" else z_hi) - z_pivot) > 1e-6
+        z_face = z_lo if where == "bottom" else z_hi
         fil = sorted({round(float(e["radius"]), 1) for e in here if e["kind"] == "fillet" and e.get("radius")})
         if len(fil) == 1:
-            words.append(f"an R{fil[0]:g} fillet")
+            r = fil[0]
+            word = f"an R{r:g} fillet"
+            if moving:
+                convex = any(e.get("convex") for e in here if e["kind"] == "fillet")
+                r2 = _resized(r, convex, z_face, z_pivot, deg, leans_in)
+                word += f" (its line on the flat face stays put, so it comes back as R{r2:.2g})"
+            words.append(word)
         elif fil:
-            words.append(", ".join(f"R{r:g}" for r in fil) + " fillets")
+            words.append(", ".join(f"R{r:g}" for r in fil) + " fillets" + (" (resized to keep their lines on the flat face)" if moving else ""))
         n_ch = sum(1 for e in here if e["kind"] == "chamfer")
         if n_ch:
-            words.append("a chamfer" if n_ch == 1 else f"{n_ch} chamfers")
+            words.append(("a chamfer" if n_ch == 1 else f"{n_ch} chamfers") + (" (resized the same way)" if moving else ""))
         n_wall = sum(1 for e in here if e["kind"] == "wall")
         if n_wall:
             words.append("another drafted wall" if n_wall == 1 else f"{n_wall} other drafted walls")
@@ -344,18 +401,19 @@ def _meets(target: Target) -> str:
 
 def draft_options(target: Target, profile: PrinterProfile) -> list[FixOption]:
     leans_in = bool(target.data.get("leans_in", True))
-    shift = (float(target.data["z_hi"]) - float(target.data["z_lo"])) * math.tan(math.radians(float(target.data["deg"])))
+    z_lo, z_hi = _extent(target)
+    shift = (z_hi - z_lo) * math.tan(math.radians(float(target.data["deg"])))
     bottom_effect = "the bottom moves in" if leans_in else "the bottom moves out"
     top_effect = "the top moves out" if leans_in else "the top moves in"
-    meets = _meets(target)
-    tail = (" " + meets) if meets else ""
+    tail_b = _meets(target, from_top=False)
+    tail_t = _meets(target, from_top=True)
     return [
         FixOption("bottom", "From the bottom edge",
                   f"The wall turns vertical about its bottom edge, which stays put: {top_effect} by about {shift:.2f} mm "
-                  f"and the footprint on the plate is unchanged.{tail}",
+                  f"and the footprint on the plate is unchanged." + (f" {tail_b}" if tail_b else ""),
                   build_from_bottom, recommended=True),
         FixOption("top", "From the top edge",
                   f"The wall turns vertical about its top edge, which stays put: {bottom_effect} by about {shift:.2f} mm "
-                  f"and the top face keeps its size.{tail}",
+                  f"and the top face keeps its size." + (f" {tail_t}" if tail_t else ""),
                   build_from_top),
     ]

@@ -60,7 +60,9 @@ there for looks can become a 2 mm fillet, a chamfer, or nothing at all, and the 
    and rebuilds the queue (a fix can remove other findings or create one). **Skip** leaves the finding and moves on.
    **Apply to all similar** repeats the choice over every finding of the same kind in one go, for the twenty identical
    holes case. **Undo** pops the stack.
-6. **Finish** exports a STEP file beside the original (`name_fixed.step`) and shows the change summary: one line per
+6. **Finish** asks whether to export the STEP now (`name_fixed.step` beside the original, then the change summary) or
+   go back to the view with the fixes in place; **Export STEP** on the viewport (bottom right, Ctrl+S) writes the solid
+   as it stands at any time (0.5.5). The change summary: one line per
    applied fix, with the option and its numbers, ready to copy.
 
 ## Fix options per finding
@@ -160,6 +162,8 @@ or a chamfer. The fix now lifts those features off with the kernel's defeaturing
 runs into), straightens the wall through its true bottom or top edge, and puts the fillets back at their radii in one pass
 and the chamfers at their distances. Check 05 records what each wall meets and the card says what will happen to it.
 Proof: all 28 candidates on the complex part build and clear, and the face census is unchanged after all 14 fixes.
+0.5.5: a fillet or chamfer on the wall's own bottom or top keeps its line on the flat face and is resized to meet the
+moved edge, so the footprint of a base fillet never moves.
 
 **Phase 4, only if ever: learned preferences.** Remember which option is chosen for which kind of finding and put it
 first. Needs apply and skip history from real use before it is worth a line of code.

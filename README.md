@@ -44,7 +44,9 @@ it, and shows a card at the bottom-right of the view with the ways to fix it as 
 a copy of the solid straight away and drawn, in blue, over the faint original; the card says whether the check
 would clear. The numbers an option takes (an oversize amount, a step thickness) sit under the tabs. **Apply** cuts
 it into the model and re-runs every check; **Skip** leaves it; **Apply to all N similar** repeats the choice over the
-rest of that kind; **Undo** puts the previous solid back; **Finish** writes `name_fixed.step` next to the original
+rest of that kind; **Undo** puts the previous solid back; **Finish** asks whether to export the STEP now or go back to
+the view with the fixes in place; **Export STEP** (bottom right of the viewport, Ctrl+S, also in the File menu) writes
+`name_fixed.step` next to the original at any time
 and lists what changed, ready to copy into your CAD (the exported file is a plain solid with no feature tree, so
 your CAD model stays the master). Esc or the cross closes the wizard; applied fixes stay in the model until you
 reload the file.
@@ -56,7 +58,7 @@ The options, every one a boolean cut by OpenCascade (`src/layerwise/fix/holes.py
 | 06 Horizontal hole | **Teardrop** (45° apex on top, the bottom stays round; recommended over Ø8), **Oversize** by 0.05 to 1 mm (recommended at Ø8 and under; the check still marks it amber, it is still a horizontal hole), **Diamond** (apex top and bottom). |
 | 07 Floating hole | **Bridging steps** (a one-layer slot across the bore, then a one-layer square across the slot: Paul's hand-modelled fix, recommended; the check then reads the four corner fillers amber, nothing to change), **Countersink** (a 45° cone from the bore up to the hole; changes the seat of a bolt head). Only a shoulder recessed into the part is a target (0.5.3): a hole through an unsupported underside is that face's problem, grey, never queued. |
 | 03 Fillet under an overhang (0.5.1) | All three start by removing the fillet's faces with the kernel's defeaturing, which extends the faces either side until they meet on a sharp edge (`src/layerwise/fix/fillets.py`). **Chamfer** (a 45° chamfer on that edge, the fillet's size by default; recommended), **Smaller fillet** (a new radius; the check still flags it and the flat left behind can read as a cantilever on 02), **Remove** (the sharp corner). Curved (torus) fillets take the same options. |
-| 05 Drafted wall (0.5.2, fillets and chamfers 0.5.4) | The kernel's draft-angle operation turns the wall vertical about a horizontal pivot line and re-trims the faces either side (`src/layerwise/fix/drafts.py`). **From the bottom edge** (the bottom edge stays put, the top moves, the footprint on the plate is unchanged; recommended), **From the top edge** (the top edge stays put, the bottom moves, the top face keeps its size). The card says how far the moving edge goes and what the wall meets along its edges. A wall that meets fillets or chamfers (corner fillets, a filleted or chamfered top, a fillet at its base, a filleted pocket floor) has them lifted off first with the kernel's defeaturing, together with every blend they run into, is straightened, and gets them back at the same radii and sizes; the pivot is the wall's true bottom or top edge once the fillets are gone. |
+| 05 Drafted wall (0.5.2, fillets and chamfers 0.5.4) | The kernel's draft-angle operation turns the wall vertical about a horizontal pivot line and re-trims the faces either side (`src/layerwise/fix/drafts.py`). **From the bottom edge** (the bottom edge stays put, the top moves, the footprint on the plate is unchanged; recommended), **From the top edge** (the top edge stays put, the bottom moves, the top face keeps its size). The card says how far the moving edge goes and what the wall meets along its edges. A wall that meets fillets or chamfers (corner fillets, a filleted or chamfered top, a fillet at its base, a filleted pocket floor) has them lifted off first with the kernel's defeaturing, together with every blend they run into, is straightened, and gets them back; the pivot is the wall's true bottom or top edge once the fillets are gone. A fillet or chamfer on the wall's own bottom or top keeps its line on the flat face it sits on, so it comes back bigger or smaller to meet the moved edge (0.5.5; the card says the new radius); corner fillets between two walls keep their radius. |
 
 Tools are cut 0.02 mm proud of the faces they replace so the kernel never resolves two coincident surfaces, and
 run 1 mm past an open end of a hole (a blind end is found by probing just beyond it) so no skin is left. The
@@ -348,7 +350,8 @@ solid kept on the loaded model, rebuilt after an edit, written back to STEP) and
 fixes) both landed on 23/10/2026, phase 2 (the fillet fixes, 0.5.1) and phase 3 (draft straightening, 0.5.2) on
 24/10/2026; 0.5.3 (same day) is the first lesson from rotating the bracket in the installed 0.5.2: check 07 now
 tells a recessed shoulder from a hole through an unsupported underside; 0.5.4 (same evening) straightens drafted
-walls that meet fillets and chamfers, proven on the new complex draft part.
+walls that meet fillets and chamfers, proven on the new complex draft part; 0.5.5 (same night) keeps a base fillet's
+line on the plate when the wall's edge moves, asks on Finish, and puts Export STEP on the viewport.
 
 First real part (20/10/2026, a 35k-triangle STL): the installed 0.1.0 sat at "operation 10" for ever. The frozen
 build was missing the `embreex` package metadata that its import reads, so trimesh fell back without a word to its
@@ -546,6 +549,21 @@ chamfers come off, the wall is straightened, and they go back at the same sizes.
 candidates (both pivots on 14 walls) build and clear check 05, and applying all 14 either way leaves the face
 census identical (4 R4, 8 R2, 4 R3, 2 R1.5 fillets, 4 corner blends, 4 chamfers) with the volume up 3.3 % from the
 bottom and down 3.1 % from the top, as the lean demands.
+
+0.5.5 (24/10/2026 night, Paul after running 0.5.4: "it moves the fillet at the bottom... keep the point, make the
+fillet smaller or bigger"; "when you select Finish a prompt box should appear"; "add an Export STEP button"): a
+fillet or chamfer on the drafted wall's own bottom or top now keeps its line on the flat face it sits on. The wall's
+edge at that face moves by (height to the pivot) x tan(draft), so a concave base fillet comes back bigger when the
+edge moves in and smaller when it moves out (boss B's R3 base fillet is R3.7 after From the top edge; the rib's
+R1.5 is R1.9), and a convex top fillet or chamfer the other way round (boss B's 2 mm top chamfer is 2.7 mm after
+From the bottom edge). A circular fillet's height is its radius, so the height follows; corner fillets between two
+walls keep their radius. The card quotes the new size ("its line on the flat face stays put, so it comes back as
+R3.6", from the wall's true extent: the check's band plus the fillet radii either end). Finish now asks: Export
+STEP..., Back to the view (the fixes stay in the model, every check already re-run) or Cancel. Export STEP is a
+button at the bottom right of the viewport with a save icon, shown for STEP models and stepping aside while the
+Scan and fix card has that corner; File > Export STEP... (Ctrl+S) does the same, and the wizard's export goes
+through it. Window check: the button, the card taking its corner, Apply, the prompt, Back to the view with the fix
+kept and the button back.
 
 Not yet done:
 

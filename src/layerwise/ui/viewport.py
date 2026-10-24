@@ -7,8 +7,9 @@ import numpy as np
 import pyvista as pv
 from vtkmodules.vtkRenderingCore import vtkCellPicker
 from pyvistaqt import QtInteractor
-from PySide6.QtCore import QTimer, Signal
-from PySide6.QtWidgets import QWidget
+from PySide6.QtCore import QPointF, QTimer, Qt, Signal
+from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
+from PySide6.QtWidgets import QPushButton, QWidget
 
 from layerwise import brand
 from layerwise.model import LoadedModel
@@ -29,6 +30,24 @@ SEVERITY_RGB = {
 }
 
 
+def _save_icon(colour: str = "#FFFFFF", size: int = 22) -> QIcon:
+    """A floppy disk: the save icon everyone still reads."""
+    pm = QPixmap(size, size)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    pen = QPen(QColor(colour), 2.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+    p.setPen(pen)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawRoundedRect(3.5, 3.5, 15, 15, 2, 2)                  # the body
+    p.drawRect(7, 3.5, 8, 5)                                   # the label at the top
+    p.drawLine(QPointF(7, 18.5), QPointF(7, 13))               # the shutter at the bottom
+    p.drawLine(QPointF(7, 13), QPointF(15, 13))
+    p.drawLine(QPointF(15, 13), QPointF(15, 18.5))
+    p.end()
+    return QIcon(pm)
+
+
 # The drawn plate follows the model: its side is the model's larger footprint dimension plus this margin,
 # so every part sits on a plate with room around it whatever printer profile is selected. The profile's
 # bed size still drives the bed-fit check in rule 10.
@@ -38,6 +57,7 @@ PLATE_MARGIN_MM = 40.0
 class Viewport(QWidget):
     modelRotated = Signal(object)     # 4x4 numpy matrix: the user turned the part with a gizmo
     rotationPreview = Signal(object)  # 4x4 numpy matrix: live while a ring is being dragged
+    exportStepRequested = Signal()    # the Export STEP button, bottom right
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -104,6 +124,15 @@ class Viewport(QWidget):
         self.legend = Legend(self)
         self.legend.hide()
         self.legend.featureToggled.connect(self._on_feature_toggled)
+        # Export STEP, bottom right (Paul, 24/10/2026): the solid as it stands, fixes and orientation included.
+        # Shown for STEP models only, and it steps aside while the Scan and fix card has that corner.
+        self.btn_export = QPushButton("Export STEP", self)
+        self.btn_export.setIcon(_save_icon())
+        self.btn_export.setToolTip("Save the model as it stands, with any fixes applied and the orientation as shown, "
+                                   "to a STEP file (Ctrl+S).")
+        self.btn_export.clicked.connect(self.exportStepRequested.emit)
+        self.btn_export.hide()
+        self._exportable = False
         # Scan and fix: the candidate solid drawn over the ghosted model, the card bottom-right, the camera flight
         self._cand_actor = None
         self.fix_card = None
@@ -530,6 +559,21 @@ class Viewport(QWidget):
         self.legend.move(12, max(12, h - self.legend.height() - 12))
         if self.fix_card is not None:
             self.fix_card.reposition()
+        btn = getattr(self, "btn_export", None)
+        if btn is not None:
+            btn.adjustSize()
+            btn.setVisible(self._exportable and self.fix_card is None)
+            btn.move(max(12, w - btn.width() - 12), max(12, h - btn.height() - 12))
+            btn.raise_()
+
+    def set_exportable(self, on: bool) -> None:
+        """Show the Export STEP button (a STEP model is loaded)."""
+        self._exportable = on
+        self._place_overlays()
+
+    def refresh_overlays(self) -> None:
+        """Re-place the floating widgets (the Scan and fix card came or went)."""
+        self._place_overlays()
 
     def show_toolpaths(self, tp: gcode.Toolpaths) -> None:
         """Draw Orca's toolpaths over the model (ghosted), with the slider and legend."""
