@@ -97,6 +97,9 @@ there for looks can become a 2 mm fillet, a chamfer, or nothing at all, and the 
 - Countersink: replace the flat shoulder with a 45° cone, which needs no support and no post-processing. Changes the
   seat if a bolt head sits on that shoulder, and the card says so.
 - Skip.
+- Only a shoulder RECESSED into the part is a target (0.5.3, the bracket on its side): the ceiling's only free edge is
+  the hole's own rim. A hole through an underside that is open to the air is that face's problem (checks 02 and 08),
+  reads grey on check 07, and is never queued; through a bridge within limits it is simply fine.
 
 **The other checks**
 - 01 (overhangs) and 02 (bridging) are shape problems, not feature problems; the fix is orientation or supports, which
@@ -159,6 +162,9 @@ first. Needs apply and skip history from real use before it is worth a line of c
   read-only and are not a target for editing.
 - The items still open from 0.4.1 in the README: the UI-size restart end to end, a clean-PC install, the course deck's
   extra tips in the hover tips.
+- Orientation proving: `tests/check_rotations.py` runs check 07 over the bracket and the holes part in all 24
+  axis-aligned orientations. The other checks have no such sweep yet; the first real part that is rotated in the app
+  may teach the next lesson, the way the bracket taught 0.5.3.
 
 ## Not on the roadmap
 

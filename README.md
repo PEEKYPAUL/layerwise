@@ -30,7 +30,7 @@ what to change. Windows desktop app in the CDG 3D TECH colours.
 | 04 | Fillets | Advisory. Lists sharp convex edge chains by length, bottom edges separately (elephant's foot); a 0.4 mm fillet or chamfer finishes them. Never fails a part. |
 | 05 | Draft angles | Planar walls tilted 0.5° to 6° from vertical with some height to them. Reports the top/bottom size difference. |
 | 06 | Horizontal holes | Recognises round holes (B-rep faces in STEP, least-squares cylinder fits in meshes). Horizontal ones are amber up to Ø8, red above. Vertical ones listed as OK. |
-| 07 | Floating holes | A flat ceiling touching a vertical hole: a ring shoulder sags into the hole (red); the modelled two-step fix reads as bridged steps (green to 20 mm) with amber corner fillers. |
+| 07 | Floating holes | A flat ceiling touching a vertical hole. A ring shoulder recessed into the part sags into the hole (red); the modelled two-step fix reads as bridged steps (green to 20 mm) with amber corner fillers. A hole that merely passes through an underside open to the air is not floating: through a bridge it lands on the bridged layer (green or amber with the span), through a cantilever or island the face itself needs support and reads grey here (checks 02 and 08 own it). A blind hole printed mouth-down is a small circular bridge, banded by its diameter. |
 | 08 | Custom supports | Groups everything 01, 02 and 03 failed into support regions, drops a ray to see what each stands on (plate: clean, part: scars), estimates the volume, draws the pillars. |
 | 09 | Orientation of part | Scores laying each large hull face down plus the six axes by support area and height. Pick one and click **Apply this orientation**; every check re-runs. |
 | 10 | The 4-5-5 strength check | In the list but unticked by default, and Run Simulation leaves it as set. Measures thickness the way the printer sees it: walls in the layer plane (a horizontal ray into the part, what the perimeters have to fit into) in extrusion lines, floors and roofs straight up or down in layers; a sloped face gets both and keeps the worse verdict. Six rays per face and the median, so a long STL sliver is judged along its length. A ray that leaves through a surface more than 60° off facing back (a slot wall, a corner, a wedge) has crossed no wall and counts as thick. Thin material around a hole that breaks out through a sloped face is reported as one "thin lip" finding per hole. The settings card (4 · 5 · 5 · 30% strong, 2 · 5 · 3 · 5% prototype). |
@@ -54,7 +54,7 @@ The options, every one a boolean cut by OpenCascade (`src/layerwise/fix/holes.py
 | Finding | Options |
 |---|---|
 | 06 Horizontal hole | **Teardrop** (45° apex on top, the bottom stays round; recommended over Ø8), **Oversize** by 0.05 to 1 mm (recommended at Ø8 and under; the check still marks it amber, it is still a horizontal hole), **Diamond** (apex top and bottom). |
-| 07 Floating hole | **Bridging steps** (a one-layer slot across the bore, then a one-layer square across the slot: Paul's hand-modelled fix, recommended; the check then reads the four corner fillers amber, nothing to change), **Countersink** (a 45° cone from the bore up to the hole; changes the seat of a bolt head). |
+| 07 Floating hole | **Bridging steps** (a one-layer slot across the bore, then a one-layer square across the slot: Paul's hand-modelled fix, recommended; the check then reads the four corner fillers amber, nothing to change), **Countersink** (a 45° cone from the bore up to the hole; changes the seat of a bolt head). Only a shoulder recessed into the part is a target (0.5.3): a hole through an unsupported underside is that face's problem, grey, never queued. |
 | 03 Fillet under an overhang (0.5.1) | All three start by removing the fillet's faces with the kernel's defeaturing, which extends the faces either side until they meet on a sharp edge (`src/layerwise/fix/fillets.py`). **Chamfer** (a 45° chamfer on that edge, the fillet's size by default; recommended), **Smaller fillet** (a new radius; the check still flags it and the flat left behind can read as a cantilever on 02), **Remove** (the sharp corner). Curved (torus) fillets take the same options. |
 | 05 Drafted wall (0.5.2) | The kernel's draft-angle operation turns the wall vertical about a horizontal pivot line and re-trims the faces either side (`src/layerwise/fix/drafts.py`). **From the bottom edge** (the top moves, the footprint on the plate stays; recommended), **From the top edge** (the bottom moves, the top face keeps its size). The card says how far the moving edge goes. |
 
@@ -346,7 +346,8 @@ eight generated test parts; everything up to 0.4.1 on five real parts too, and 0
 Read down for each release. Where the app goes next is in [docs/ROADMAP.md](docs/ROADMAP.md): phase 0 (the B-rep
 solid kept on the loaded model, rebuilt after an edit, written back to STEP) and phase 1 (the wizard with the hole
 fixes) both landed on 23/10/2026, phase 2 (the fillet fixes, 0.5.1) and phase 3 (draft straightening, 0.5.2) on
-24/10/2026.
+24/10/2026; 0.5.3 (same day) is the first lesson from rotating the bracket in the installed 0.5.2: check 07 now
+tells a recessed shoulder from a hole through an unsupported underside.
 
 First real part (20/10/2026, a 35k-triangle STL): the installed 0.1.0 sat at "operation 10" for ever. The frozen
 build was missing the `embreex` package metadata that its import reads, so trimesh fell back without a word to its
@@ -485,7 +486,7 @@ diamond and bridging steps / countersink, previews each as a cut solid over the 
 undoes, and writes `name_fixed.step` with a change list. Every option is a boolean cut (`src/layerwise/fix/`), the
 card is a Qt child of the viewport like the hover tip, and the camera flight is `Viewport.focus_on`. Developer
 side: Python 3.13 works, the `dev` extras cover the test-model generator and embree, `tests\check_brep.py` and
-`tests\check_fix.py` prove the two phases, `--fix` is the app's smoke flag for the wizard. Not yet seen on a real
+`tests\check_fix.py` prove the two phases (and `tests\check_rotations.py`, from 0.5.3, proves check 07 against orientation), `--fix` is the app's smoke flag for the wizard. Not yet seen on a real
 part, and no installer has been built from it.
 
 0.5.0 was built and installed on Paul's own PC on 23/10/2026 (the engine bundle from that PC's OrcaSlicer 2.4.0,
@@ -506,10 +507,30 @@ quirk found on the way: it treats a requested angle of zero, or anything under a
 "leave the face alone", so vertical is asked for as 0.01°. Proven on the new `dfam_test_draft.step`: each wall
 clears check 05 either way, and all four from the bottom edge give back a clean cube through a STEP round trip.
 
+0.5.3 (24/10/2026, Paul rotated the bracket in the installed 0.5.2: "it tried to apply a hole bridge under a part that
+would require support"): with the bracket on its side, check 07 painted a whole cantilever underside red and the
+wizard offered bridging steps for the Ø5 hole that passed through it; the steps cut a slot into a face that needs
+support anyway. The check asked only "flat underside touching a vertical hole, wrapping its rim?", which every hole
+through an overhanging face satisfies. It now asks whether the shoulder is recessed into the part: a real shoulder's
+only free edge is the small hole's own rim, everything else is the bore wall going down. A ceiling with free edges
+elsewhere is open to the air and the hole merely passes through it: through a bridge within limits the hole lands on
+the bridged layer (green, amber over 20 mm, with the span); through a cantilever, island or over-long bridge the face
+itself needs support, and that face reads **grey** on check 07 with "hole in an underside that needs support",
+never red and never a wizard target (checks 02 and 08 own it, and the hover tip says NEEDS SUPPORT). Grey is a new
+category (`Severity.SUPPORT`) that never counts as a verdict: the check's dot and the report stay green when that is
+all it found. A blind hole printed mouth-down (the bracket's Ø6 into the boss, on its side) used to read as a floating
+hole over a "Ø6 x 15 mm deep counterbore"; its flat end hangs on its own wall, a 6 mm circular bridge, so it is
+banded like one. Proven by the new `tests\check_rotations.py`: the bracket and the holes part in all 24 axis-aligned
+orientations, the floating holes found are exactly the counterbores that open downwards in each (the plate's Ø5 and
+Ø6.5 as modelled, the Ø4 upside down, none on any side; the holes part's Ø6 either way up), every grey finding sits
+on a face check 02 fails, the wizard's targets match and the recommended fix clears each. The other three test parts
+were run through the same 24 orientations by hand with nothing wrong left.
+
 Not yet done:
 
-- Scan and fix on a real customer part (the generated bracket is the most realistic so far), and on the sample test
-  part with its hand-modelled steps (the wizard should find nothing to do there). The roadmap's three fix phases
+- Scan and fix on a real customer part (the generated bracket is the most realistic so far, and its first rotation
+  found the 0.5.3 bug), and on the sample test part with its hand-modelled steps (the wizard should find nothing to
+  do there). The roadmap's three fix phases
   are in; what is left there is learned preferences, only if ever.
 - A drafted wall that meets a fillet or a curved face has not been through the straightening step (the kernel's
   refusal is handled on the card).

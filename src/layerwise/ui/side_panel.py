@@ -18,7 +18,8 @@ ROTATE_STEPS = [90.0, 45.0, 15.0, 5.0, 1.0]
 NOZZLES = [0.25, 0.4, 0.5, 0.6, 0.8, 1.0]
 LINE_WIDTH_FACTOR = 1.125      # extrusion width as a multiple of the nozzle (0.4 -> 0.45), the slicer default
 
-SEVERITY_COLOUR = {Severity.OK: brand.OK, Severity.WARN: brand.WARN, Severity.FAIL: brand.FAIL, Severity.NEUTRAL: brand.LIGHT_GREY}
+SEVERITY_COLOUR = {Severity.OK: brand.OK, Severity.WARN: brand.WARN, Severity.FAIL: brand.FAIL, Severity.NEUTRAL: brand.LIGHT_GREY,
+                   Severity.SUPPORT: brand.SUPPORT}
 
 
 def _dot(colour: str, size: int = 10) -> QPixmap:

@@ -12,6 +12,15 @@ Detection: a flat ceiling whose boundary touches a vertical round hole. Then, wh
 - a modelled step borders only part of the hole, because the slot or the square breaks the ring, and
   rule 02's boundary walk sees it as a bridge anchored both ends. That is the fix done right: WARN up
   to the profile's clean bridge span (20 mm), FAIL beyond it, with the span in the text.
+
+A shoulder is RECESSED into the part: the only free edge of its ceiling is the small hole's own rim,
+everything else is the bore wall going down. A ceiling with free edges elsewhere is an underside open
+to the air that a hole merely passes through (the bracket rotated on its side, Paul 24/10/2026: the
+whole cantilever came up red and the wizard offered bridging steps). Nothing to bridge at the hole
+there: if the underside is a bridge within limits the hole lands on the bridged layer (OK); otherwise
+the face itself needs support, which checks 02 and 08 own, and it reads grey here. A blind hole
+printed mouth-down has a flat end closed round by its own wall: a small circular bridge, banded like
+one, not a floating hole.
 """
 from __future__ import annotations
 
@@ -22,7 +31,19 @@ from layerwise.rules.base import Finding, PrinterProfile, Rule, RuleResult, Seve
 from layerwise.rules.geometry import ceilings, cylinders
 
 RING_MIN_DEG = 300.0        # a ceiling bordering this much of a hole's rim wraps it: a shoulder, not a step
+OPEN_MM = 1.0               # free boundary beyond the holes' rims longer than this: an underside open to the air
 _BIN_DEG = 10.0
+
+
+def open_edge_mm(cl, owner: np.ndarray) -> float:
+    """Length of the ceiling's free boundary that is NOT a hole's rim: how far it is open to the air."""
+    if cl.free_nbr is None or len(cl.free) == 0:
+        return 0.0
+    not_rim = owner[cl.free_nbr] < 0
+    if not not_rim.any():
+        return 0.0
+    segs = cl.free[not_rim]
+    return float(np.linalg.norm(segs[:, 0, :] - segs[:, 1, :], axis=1).sum())
 
 
 def rim_coverage_deg(mesh, hole, hole_tris: np.ndarray) -> float:
@@ -61,7 +82,7 @@ class CounterboreRule(Rule):
         lh = profile.layer_height_mm
         ok_mm = profile.bridge_ok_mm
         limit_mm = profile.bridge_limit_mm
-        n_ring = n_step = 0
+        n_ring = n_step = n_open = n_support = n_blind = 0
         for cl in ceilings(model):
             inset = np.zeros(len(mesh.faces), dtype=bool)
             inset[cl.tris] = True
@@ -119,6 +140,61 @@ class CounterboreRule(Rule):
                     advice=f"{{area:.0f}} mm² of steps, each anchored both ends. {verdict}"))
                 continue
 
+            open_mm = open_edge_mm(cl, owner)
+            if open_mm > OPEN_MM:
+                # An underside open to the air that the hole passes through: not a shoulder, nothing to bridge
+                through = above or attached
+                if cl.kind == "bridge" and cl.span is not None and cl.span <= limit_mm:
+                    span = float(cl.span)
+                    sev = Severity.OK if span <= ok_mm else Severity.WARN
+                    n_open += len(through)
+                    verdict = ("The hole's first layer lands on the bridged layer and prints round." if sev == Severity.OK
+                               else "That bridge may sag, and the hole's first layer with it.")
+                    for h in through:
+                        cats[h.tris] = int(sev)
+                        findings.append(Finding(
+                            sev, f"Ø{h.diameter:.1f} hole through a {span:.0f} mm bridge",
+                            f"Opens onto a {cl.area:.0f} mm² underside that bridges {span:.0f} mm (check 02). {verdict}",
+                            centroid=h.center.copy(), triangles=h.tris, area_mm2=h.area,
+                            kind="hole through a bridge", value=float(h.diameter),
+                            group="{n} holes through bridged undersides, Ø{lo:.1f} to Ø{hi:.1f}",
+                            advice="Each opens onto a bridged underside (check 02): the first layer lands on the bridge. " + verdict))
+                    continue
+                n_support += len(through)
+                cats[cl.tris] = int(Severity.SUPPORT)
+                face = {"cantilever": "a cantilever", "island": "an island"}.get(cl.kind, "a long bridge")
+                for h in through:
+                    findings.append(Finding(
+                        Severity.SUPPORT, f"Ø{h.diameter:.1f} hole in an underside that needs support",
+                        f"Opens onto {face} of {cl.area:.0f} mm² that needs support whatever the hole does (checks 02 and 08). "
+                        f"Nothing to bridge at the hole: once that face is supported, or the part re-oriented, it prints round.",
+                        centroid=h.center.copy(), triangles=np.concatenate([cl.tris, h.tris]), area_mm2=cl.area,
+                        kind="hole in an unsupported underside", value=float(h.diameter),
+                        group="{n} holes in undersides that need support, Ø{lo:.1f} to Ø{hi:.1f}",
+                        advice=("Each opens onto an underside that needs support whatever the hole does (checks 02 and 08). "
+                                "Nothing to bridge at the holes: support those faces, or re-orient the part, and they print round.")))
+                continue
+
+            if not above:
+                # A blind hole printed mouth-down: its flat end hangs on its own wall, a circular bridge of its diameter
+                n_blind += 1
+                d = float(small.diameter)
+                if d <= ok_mm:
+                    sev, verdict = Severity.OK, "Small enough to bridge cleanly."
+                elif d <= limit_mm:
+                    sev, verdict = Severity.WARN, "Wide for a bridge: expect sag at the end of the hole. Drill it through or print it the other way up."
+                else:
+                    sev, verdict = Severity.FAIL, "Too wide to bridge: the end will fall. Drill it through or print it the other way up."
+                cats[cl.tris] = int(sev)
+                findings.append(Finding(
+                    sev, f"Blind Ø{d:.1f} hole printed mouth-down, {d:.0f} mm end to bridge",
+                    f"The flat end of the hole ({cl.area:.0f} mm²) hangs on its own wall: a {d:.0f} mm circular bridge. {verdict}",
+                    centroid=cl.centroid, triangles=np.concatenate([cl.tris, small.tris]), area_mm2=cl.area,
+                    kind="blind hole end", value=d,
+                    group="{n} blind holes printed mouth-down, Ø{lo:.1f} to Ø{hi:.1f}",
+                    advice="Their flat ends hang on their own walls, circular bridges of their diameter. " + verdict))
+                continue
+
             n_ring += 1
             cats[cl.tris] = int(Severity.FAIL)
             findings.append(Finding(
@@ -149,4 +225,10 @@ class CounterboreRule(Rule):
                        + (f" {corners} corner filler(s) print a little rough." if corners else ""))
         else:
             summary = f"{len(holes)} vertical hole(s), none floating. Fine."
+        if n_support:
+            summary += f" {n_support} open onto undersides that need support (checks 02 and 08), grey."
+        if n_open:
+            summary += f" {n_open} pass through bridged undersides."
+        if n_blind:
+            summary += f" {n_blind} blind hole(s) printed mouth-down."
         return RuleResult(rule_id=self.id, summary=summary, categories=cats, findings=findings, worst=worst)

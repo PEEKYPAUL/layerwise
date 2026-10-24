@@ -10,6 +10,7 @@ from layerwise.model import LoadedModel
 
 
 class Severity(IntEnum):
+    SUPPORT = -2   # an underside that needs support whatever this rule says: checks 02 and 08 own it (grey)
     NEUTRAL = -1   # not relevant to this rule (e.g. upward faces for the overhang rule)
     OK = 0
     WARN = 1

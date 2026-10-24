@@ -31,7 +31,8 @@ CAPTIONS: dict[str, str] = {
     "10": "Strong parts: 4 walls, 5 top, 5 bottom, 30% gyroid. Quick prototypes: 2 walls, 5 top, 3 bottom, 5% gyroid.",
 }
 
-SEVERITY_WORD = {int(Severity.FAIL): ("FAILS", "#E8604C"), int(Severity.WARN): ("STRUGGLES", "#F0B13A")}
+SEVERITY_WORD = {int(Severity.FAIL): ("FAILS", "#E8604C"), int(Severity.WARN): ("STRUGGLES", "#F0B13A"),
+                 int(Severity.SUPPORT): ("NEEDS SUPPORT", "#B9C0CC")}
 
 
 class HoverTip(QFrame):

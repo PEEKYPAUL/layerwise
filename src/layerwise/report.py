@@ -27,8 +27,10 @@ SEVERITY_COLOUR = {
     Severity.WARN: brand.WARN,
     Severity.FAIL: brand.FAIL,
     Severity.NEUTRAL: L["LIGHT_GREY"],
+    Severity.SUPPORT: L["SUPPORT"],
 }
-SEVERITY_LABEL = {Severity.OK: "OK", Severity.WARN: "Struggles", Severity.FAIL: "Fails", Severity.NEUTRAL: "n/a"}
+SEVERITY_LABEL = {Severity.OK: "OK", Severity.WARN: "Struggles", Severity.FAIL: "Fails", Severity.NEUTRAL: "n/a",
+                  Severity.SUPPORT: "Needs support"}
 
 
 @dataclass

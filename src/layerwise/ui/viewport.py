@@ -21,6 +21,7 @@ from layerwise.ui.viewcube import ViewCube
 from layerwise.slicer import gcode
 
 SEVERITY_RGB = {
+    int(Severity.SUPPORT): brand.hex_to_rgb01(brand.SUPPORT),
     int(Severity.NEUTRAL): brand.hex_to_rgb01(brand.NEUTRAL),
     int(Severity.OK): brand.hex_to_rgb01(brand.OK),
     int(Severity.WARN): brand.hex_to_rgb01(brand.WARN),
@@ -244,7 +245,7 @@ class Viewport(QWidget):
             if r.categories is None or face >= len(r.categories):
                 continue
             sev = int(r.categories[face])
-            if sev < int(Severity.WARN):
+            if sev < int(Severity.WARN) and sev != int(Severity.SUPPORT):
                 continue
             finding = ""
             owner = self._owners.get(rid)

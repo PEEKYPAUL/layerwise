@@ -71,6 +71,8 @@ class Ceiling:
     axis: np.ndarray | None     # bridging direction (unit XY vector) for a bridge; None for a corner bridge
     reach: float = 0.0          # farthest any point of the ceiling is from an anchored edge, mm
     corner: bool = False        # a bridge anchored on edges that meet at an angle rather than opposite ones
+    free_nbr: np.ndarray | None = None      # (m,) the neighbouring triangle across each free segment
+    anchored_nbr: np.ndarray | None = None  # (k,) the same for the anchored segments
 
 
 def point_segment_distance(pts: np.ndarray, segs: np.ndarray) -> np.ndarray:
@@ -135,6 +137,7 @@ def _ceilings(model: LoadedModel) -> list[Ceiling]:
         else:
             goes_down = np.zeros(len(rows), dtype=bool)
         anchored, free = segs[goes_down], segs[~goes_down]
+        anchored_nbr, free_nbr = other[goes_down], other[~goes_down]
 
         centroid = region_centroid(model, tris)
         pts = V[np.unique(faces[tris])][:, :2]
@@ -162,7 +165,8 @@ def _ceilings(model: LoadedModel) -> list[Ceiling]:
                 # anchored on edges that meet at an angle: lines run from one to the other, so it bridges;
                 # the span a straight bridge would need to reach the same far point is twice the reach
                 kind, span, axis, corner = "bridge", 2.0 * reach, None, True
-        out.append(Ceiling(tris, z_ceiling, area, centroid, anchored, free, kind, span, axis, reach, corner))
+        out.append(Ceiling(tris, z_ceiling, area, centroid, anchored, free, kind, span, axis, reach, corner,
+                           free_nbr, anchored_nbr))
     out.sort(key=lambda cl: -cl.area)
     return out
 

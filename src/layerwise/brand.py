@@ -43,6 +43,7 @@ THEMES: dict[str, dict[str, str]] = {
         "BUTTON": NAVY,            # primary button background
         "BUTTON_HOVER": BLUE,
         "NEUTRAL": "#C9D3E3",      # model body when no rule colouring is active
+        "SUPPORT": "#8E959E",      # an underside that needs support, grey on a coloured model
         "VIEW_BOTTOM": "#FFFFFF",  # viewport gradient
         "VIEW_TOP": "#EEF2F8",
         "PLATE": "#D9DEE8",
@@ -63,6 +64,7 @@ THEMES: dict[str, dict[str, str]] = {
         "BUTTON": BLUE,
         "BUTTON_HOVER": "#6A95D0",
         "NEUTRAL": "#6F7682",
+        "SUPPORT": "#A9AFB8",
         "VIEW_BOTTOM": "#1E2024",
         "VIEW_TOP": "#2B2E34",
         "PLATE": "#3A3F48",
@@ -77,7 +79,7 @@ THEMES: dict[str, dict[str, str]] = {
 CURRENT = "light"
 
 # Filled in by set_theme(); listed here so editors and linters know the names
-GREY = LIGHT_GREY = TRACK = PAPER = PANEL = DISABLED = HEADING = BUTTON = BUTTON_HOVER = NEUTRAL = ""
+GREY = LIGHT_GREY = TRACK = PAPER = PANEL = DISABLED = HEADING = BUTTON = BUTTON_HOVER = NEUTRAL = SUPPORT = ""
 VIEW_BOTTOM = VIEW_TOP = PLATE = GRID = HIGHLIGHT = GIZMO_DRAG = ""
 LOGO_PATH = ASSETS / "branding" / "layerwise-logo.png"
 STYLESHEET = ""
