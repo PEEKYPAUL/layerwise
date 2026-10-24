@@ -153,6 +153,14 @@ and From the top edge, through the kernel's draft-angle operation with a 0.01° 
 clean cube) and a scripted window run. Not yet seen: a drafted wall next to a fillet or a curved face, and the real
 parts with drafted walls (the friend's part, the housing) which live on the work box.
 
+**Phase 3b: fillets and chamfers round a drafted wall. DONE 24/10/2026 (0.5.4).** The complex draft part
+(`dfam_test_draft_complex.step`: drafted bosses with filleted corners, a filleted or chamfered top and a filleted base, a
+drafted pocket with a filleted floor, a drafted rib) showed the 0.5.2 straightening failing on every wall that met a fillet
+or a chamfer. The fix now lifts those features off with the kernel's defeaturing (following each through the blends it
+runs into), straightens the wall through its true bottom or top edge, and puts the fillets back at their radii in one pass
+and the chamfers at their distances. Check 05 records what each wall meets and the card says what will happen to it.
+Proof: all 28 candidates on the complex part build and clear, and the face census is unchanged after all 14 fixes.
+
 **Phase 4, only if ever: learned preferences.** Remember which option is chosen for which kind of finding and put it
 first. Needs apply and skip history from real use before it is worth a line of code.
 

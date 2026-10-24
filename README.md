@@ -56,7 +56,7 @@ The options, every one a boolean cut by OpenCascade (`src/layerwise/fix/holes.py
 | 06 Horizontal hole | **Teardrop** (45° apex on top, the bottom stays round; recommended over Ø8), **Oversize** by 0.05 to 1 mm (recommended at Ø8 and under; the check still marks it amber, it is still a horizontal hole), **Diamond** (apex top and bottom). |
 | 07 Floating hole | **Bridging steps** (a one-layer slot across the bore, then a one-layer square across the slot: Paul's hand-modelled fix, recommended; the check then reads the four corner fillers amber, nothing to change), **Countersink** (a 45° cone from the bore up to the hole; changes the seat of a bolt head). Only a shoulder recessed into the part is a target (0.5.3): a hole through an unsupported underside is that face's problem, grey, never queued. |
 | 03 Fillet under an overhang (0.5.1) | All three start by removing the fillet's faces with the kernel's defeaturing, which extends the faces either side until they meet on a sharp edge (`src/layerwise/fix/fillets.py`). **Chamfer** (a 45° chamfer on that edge, the fillet's size by default; recommended), **Smaller fillet** (a new radius; the check still flags it and the flat left behind can read as a cantilever on 02), **Remove** (the sharp corner). Curved (torus) fillets take the same options. |
-| 05 Drafted wall (0.5.2) | The kernel's draft-angle operation turns the wall vertical about a horizontal pivot line and re-trims the faces either side (`src/layerwise/fix/drafts.py`). **From the bottom edge** (the top moves, the footprint on the plate stays; recommended), **From the top edge** (the bottom moves, the top face keeps its size). The card says how far the moving edge goes. |
+| 05 Drafted wall (0.5.2, fillets and chamfers 0.5.4) | The kernel's draft-angle operation turns the wall vertical about a horizontal pivot line and re-trims the faces either side (`src/layerwise/fix/drafts.py`). **From the bottom edge** (the bottom edge stays put, the top moves, the footprint on the plate is unchanged; recommended), **From the top edge** (the top edge stays put, the bottom moves, the top face keeps its size). The card says how far the moving edge goes and what the wall meets along its edges. A wall that meets fillets or chamfers (corner fillets, a filleted or chamfered top, a fillet at its base, a filleted pocket floor) has them lifted off first with the kernel's defeaturing, together with every blend they run into, is straightened, and gets them back at the same radii and sizes; the pivot is the wall's true bottom or top edge once the fillets are gone. |
 
 Tools are cut 0.02 mm proud of the faces they replace so the kernel never resolves two coincident surfaces, and
 run 1 mm past an open end of a hole (a blind end is found by probing just beyond it) so no skin is left. The
@@ -347,7 +347,8 @@ Read down for each release. Where the app goes next is in [docs/ROADMAP.md](docs
 solid kept on the loaded model, rebuilt after an edit, written back to STEP) and phase 1 (the wizard with the hole
 fixes) both landed on 23/10/2026, phase 2 (the fillet fixes, 0.5.1) and phase 3 (draft straightening, 0.5.2) on
 24/10/2026; 0.5.3 (same day) is the first lesson from rotating the bracket in the installed 0.5.2: check 07 now
-tells a recessed shoulder from a hole through an unsupported underside.
+tells a recessed shoulder from a hole through an unsupported underside; 0.5.4 (same evening) straightens drafted
+walls that meet fillets and chamfers, proven on the new complex draft part.
 
 First real part (20/10/2026, a 35k-triangle STL): the installed 0.1.0 sat at "operation 10" for ever. The frozen
 build was missing the `embreex` package metadata that its import reads, so trimesh fell back without a word to its
@@ -486,7 +487,7 @@ diamond and bridging steps / countersink, previews each as a cut solid over the 
 undoes, and writes `name_fixed.step` with a change list. Every option is a boolean cut (`src/layerwise/fix/`), the
 card is a Qt child of the viewport like the hover tip, and the camera flight is `Viewport.focus_on`. Developer
 side: Python 3.13 works, the `dev` extras cover the test-model generator and embree, `tests\check_brep.py` and
-`tests\check_fix.py` prove the two phases (and `tests\check_rotations.py`, from 0.5.3, proves check 07 against orientation), `--fix` is the app's smoke flag for the wizard. Not yet seen on a real
+`tests\check_fix.py` prove the two phases (and `tests\check_rotations.py`, from 0.5.3, proves check 07 against orientation; `check_fix.py` takes a part name, `draft_complex` say, to run one part), `--fix` is the app's smoke flag for the wizard. Not yet seen on a real
 part, and no installer has been built from it.
 
 0.5.0 was built and installed on Paul's own PC on 23/10/2026 (the engine bundle from that PC's OrcaSlicer 2.4.0,
@@ -526,14 +527,35 @@ orientations, the floating holes found are exactly the counterbores that open do
 on a face check 02 fails, the wizard's targets match and the recommended fix clears each. The other three test parts
 were run through the same 24 orientations by hand with nothing wrong left.
 
+0.5.4 (24/10/2026 evening, Paul: "work out if it's applied around a fillet or chamfer... create a complex model for
+the next set of tests"): the new `dfam_test_draft_complex.step` is a plate with a 3° boss whose slanted corners are
+filleted R4 and whose top rim is filleted R2 (corner blends included), a 2° boss with a 2 mm top chamfer and an R3
+fillet at its base, a 5° pocket with an R2 fillet round its floor, and a 1.5° rib with R1.5 base fillets: 14 drafted
+walls, every one meeting a fillet or a chamfer. Check 05 finds all 14; the 0.5.2 straightening failed on every
+one (the kernel refuses to re-trim a tangent fillet, and re-trimming the chamfer along a moving edge gave an invalid
+solid). The fix now lifts the fillets and chamfers off the wall first with the kernel's defeaturing, following each
+one through the blends it runs into (the corner patches, and the fillets and chamfers beyond them, so a boss's whole
+top rim or base loop comes off together), straightens the wall through its true bottom or top edge, then puts
+every fillet back at its old radius in one pass (the corner blends re-form) and every chamfer back at its old
+distance. Two kernel lessons: the draft operation's history does not report the drafted face as modified, so
+faces are found again by geometry (same surface type, same normal, nearest centre); and defeaturing's
+`HasErrors` is not on the 8.0 binding. Check 05 now also records what each wall meets along its edges (a fillet
+with its radius, a chamfer, another drafted wall, a flat face; at the bottom, top or sides) and the card says so:
+"Meets an R3 fillet at the bottom; a chamfer along the top; 2 other drafted walls at the sides. The fillets and
+chamfers come off, the wall is straightened, and they go back at the same sizes." Proven headlessly: all 28
+candidates (both pivots on 14 walls) build and clear check 05, and applying all 14 either way leaves the face
+census identical (4 R4, 8 R2, 4 R3, 2 R1.5 fillets, 4 corner blends, 4 chamfers) with the volume up 3.3 % from the
+bottom and down 3.1 % from the top, as the lean demands.
+
 Not yet done:
 
 - Scan and fix on a real customer part (the generated bracket is the most realistic so far, and its first rotation
   found the 0.5.3 bug), and on the sample test part with its hand-modelled steps (the wizard should find nothing to
   do there). The roadmap's three fix phases
   are in; what is left there is learned preferences, only if ever.
-- A drafted wall that meets a fillet or a curved face has not been through the straightening step (the kernel's
-  refusal is handled on the card).
+- A drafted wall that meets a curved wall (a cylinder too big to be a fillet) or a chamfer at an angle other than
+  45° has not been through the straightening step; such a neighbour is left to the kernel's own re-trim, and its
+  refusal is handled on the card.
 - A fillet that blends into other fillets at a corner has not been through the removal step; the kernel's refusal
   is handled, its success on such a corner is not yet seen.
 - Check 06 reports two holes on one axis (the bracket's Ø5 through the boss and the wall) as one hole with its

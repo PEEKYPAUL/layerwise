@@ -5,6 +5,10 @@ printer that same draft gives tapered fits, banded walls (the stair-step shows o
 and dimensions that are only right at one height. Walls modelled at 90 degrees print crisp.
 
 A drafted wall is a planar region tilted 0.5 to 6 degrees from vertical, with some height to it.
+
+On a STEP model the finding also records what the wall meets along its boundary (a fillet with its radius, a
+chamfer, another drafted wall, a flat face; at the bottom, the top or the sides), so Scan and fix can say what
+it will do about them before the kernel is asked.
 """
 from __future__ import annotations
 
@@ -20,6 +24,48 @@ MIN_DRAFT_DEG = 0.5
 MAX_DRAFT_DEG = 6.0
 MIN_AREA_MM2 = 20.0
 MIN_HEIGHT_MM = 4.0
+
+
+def wall_edges(model: LoadedModel, tris: np.ndarray, wall_faces: list[int], normal: np.ndarray,
+               z_lo: float, z_hi: float, drafted: np.ndarray) -> list[dict]:
+    """What the wall meets along its boundary, one entry per neighbouring B-rep face:
+    {"face", "kind" (fillet / chamfer / wall / face), "radius", "where" (bottom / top / side), "convex"}."""
+    mesh = model.mesh
+    adj = mesh.face_adjacency
+    inset = np.zeros(len(mesh.faces), dtype=bool)
+    inset[tris] = True
+    rows = np.flatnonzero(inset[adj[:, 0]] ^ inset[adj[:, 1]])
+    if len(rows) == 0:
+        return []
+    others = np.where(inset[adj[rows, 0]], adj[rows, 1], adj[rows, 0])
+    fids = model.face_ids[others]
+    edge_z = mesh.vertices[mesh.face_adjacency_edges[rows]][:, :, 2].mean(axis=1)
+    convex = mesh.face_adjacency_convex[rows]
+    n = normal / max(np.linalg.norm(normal), 1e-12)
+    band = max(0.5, 0.1 * (z_hi - z_lo))
+    out = []
+    for fid in np.unique(fids):
+        fid = int(fid)
+        if fid in wall_faces:
+            continue
+        info = model.faces.get(fid)
+        if info is None:
+            continue
+        sel = fids == fid
+        z = float(edge_z[sel].mean())
+        where = "bottom" if z < z_lo + band else ("top" if z > z_hi - band else "side")
+        kind = "face"
+        if info.surface in ("cylinder", "torus", "sphere", "bspline", "bezier", "cone"):
+            kind = "fillet"
+        elif info.surface == "plane" and info.normal is not None:
+            dot = abs(float(n @ (info.normal / max(np.linalg.norm(info.normal), 1e-12))))
+            if drafted[others[sel]].any():
+                kind = "wall"
+            elif 0.5 < dot < 0.9:
+                kind = "chamfer"
+        out.append({"face": fid, "kind": kind, "radius": float(info.radius) if info.radius else None,
+                    "where": where, "convex": bool(convex[sel].mean() > 0.5)})
+    return out
 
 
 class DraftAngleRule(Rule):
@@ -57,10 +103,12 @@ class DraftAngleRule(Rule):
             if model.kind == "brep" and model.face_ids is not None:
                 # What Scan and fix needs to straighten this wall: its B-rep faces and its height range
                 normal = np.average(mesh.face_normals[tris], axis=0, weights=mesh.area_faces[tris])
-                extra["fix"] = {"faces": [int(f) for f in np.unique(model.face_ids[tris])],
+                wall_faces = [int(f) for f in np.unique(model.face_ids[tris])]
+                extra["fix"] = {"faces": wall_faces,
                                 "center": np.asarray(centroid, dtype=float), "normal": normal / max(np.linalg.norm(normal), 1e-12),
                                 "z_lo": float(vz.min()), "z_hi": float(vz.max()), "deg": deg, "leans_in": bool(leans_in),
-                                "axis": None}
+                                "axis": None,
+                                "edges": wall_edges(model, tris, wall_faces, normal, float(vz.min()), float(vz.max()), mask)}
             findings.append(Finding(
                 Severity.WARN, f"Drafted wall, {deg:.1f}° off vertical",
                 f"{area:.0f} mm² over {height:.0f} mm, {direction}; top and bottom differ by {offset:.2f} mm. Model it at 90°.",

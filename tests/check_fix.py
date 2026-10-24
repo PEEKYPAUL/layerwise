@@ -7,7 +7,8 @@ countersink, chamfer and remove clear their check; oversize and a smaller fillet
 cantilever for check 02). Then the recommended option is applied to every target in turn, the result written to
 STEP, read back, and the wizard's checks must be clean.
 
-Run:  python tests/check_fix.py [--keep]     (--keep leaves the *_fixed.step files for the app to open)
+Run:  python tests/check_fix.py [--keep] [part ...]   (--keep leaves the *_fixed.step files for the app to open;
+      a part name such as draft_complex runs only that part)
 """
 from __future__ import annotations
 
@@ -33,6 +34,7 @@ PARTS = {
     "dfam_test_fillet.step": ["fillet under an overhang"],
     "dfam_test_draft.step": ["drafted wall"] * 4,
     "dfam_test_bracket.step": ["horizontal hole"] * 4 + ["floating hole"] * 2,
+    "dfam_test_draft_complex.step": ["drafted wall"] * 14,
 }
 
 
@@ -109,7 +111,10 @@ def check_part(name: str, kinds: list[str], profile: PrinterProfile) -> None:
 
 def main() -> None:
     profile = PrinterProfile(layer_height_mm=0.2)
+    only = {a for a in sys.argv[1:] if not a.startswith("--")}
     for name, kinds in PARTS.items():
+        if only and not any(name == f"dfam_test_{a}.step" or name == a for a in only):
+            continue
         check_part(name, kinds, profile)
     print("all good")
 

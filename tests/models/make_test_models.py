@@ -12,6 +12,8 @@ Each model targets one rule (all of them are valid, watertight parts):
   dfam_test_bracket.step  Scan and fix: a mounting bracket with three horizontal holes through the wall (Ø5, Ø8,
                           Ø12), a blind Ø6 horizontal hole in a boss, two counterbores from below, one from
                           above, a shelf that overhangs and a filleted inner corner (written through OpenCascade)
+  dfam_test_draft_complex.step  Scan and fix on check 05: drafted bosses, pocket and rib whose walls meet convex
+                          corner and top fillets, a top chamfer and concave base fillets (written through OpenCascade)
 """
 from __future__ import annotations
 
@@ -297,18 +299,149 @@ def draft_step(path: Path) -> None:
     writer.Write(str(path))
 
 
-def main() -> None:
+def draft_complex_step(path: Path) -> None:
+    """The complex drafted part for Scan and fix on check 05: drafted walls that meet fillets and chamfers.
+
+    Plate 100 x 80 x 8. On it:
+      A  a 30 x 30 boss, 25 tall, walls drafted 3° (lean in), its four slanted corner edges filleted R4 and its
+         top edges filleted R2: every drafted wall sits between two convex fillets and under a third;
+      B  a 30 x 20 boss, 20 tall, drafted 2°, top edges chamfered 2 mm, sharp corners, a concave R3 fillet
+         where it meets the plate;
+      C  a 35 x 25 pocket, 6 deep, walls drafted 5° (narrower at the floor), a concave R2 fillet round the floor;
+      D  a 40 x 4 rib, 15 tall, both long faces drafted 1.5°, concave R1.5 fillets at its base.
+    Check 05 should list every drafted wall; the straightening step has to cope with the fillet or chamfer at
+    each wall's edges.
+    """
+    import math
+    from OCP.Bnd import Bnd_Box
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
+    from OCP.BRepBndLib import BRepBndLib
+    from OCP.BRepFilletAPI import BRepFilletAPI_MakeChamfer, BRepFilletAPI_MakeFillet
+    from OCP.BRepOffsetAPI import BRepOffsetAPI_DraftAngle
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+    from OCP.gp import gp_Dir, gp_Pln, gp_Pnt
+    from OCP.Interface import Interface_Static
+    from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
+    from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS
+
+    def static(cls, name):
+        return getattr(cls, name + "_s", None) or getattr(cls, name)
+
+    def box(x0, y0, z0, dx, dy, dz):
+        return BRepPrimAPI_MakeBox(gp_Pnt(x0, y0, z0), dx, dy, dz).Shape()
+
+    def bbox(shape):
+        bb = Bnd_Box()
+        static(BRepBndLib, "Add")(shape, bb, False)
+        lo, hi = bb.CornerMin(), bb.CornerMax()
+        return (lo.X(), lo.Y(), lo.Z()), (hi.X(), hi.Y(), hi.Z())
+
+    def edges_where(shape, pred):
+        out = []
+        ex = TopExp_Explorer(shape, TopAbs_EDGE)
+        while ex.More():
+            e = static(TopoDS, "Edge")(ex.Current())
+            ex.Next()
+            lo, hi = bbox(e)
+            if pred(lo, hi):
+                out.append(e)
+        return out
+
+    def draft(shape, deg, z_neutral, which=lambda n: abs(n.Z()) < 0.5):
+        """Lean the side walls of a box by `deg` about a horizontal neutral plane (positive = lean in going up)."""
+        op = BRepOffsetAPI_DraftAngle(shape)
+        up = gp_Dir(0, 0, 1)
+        neutral = gp_Pln(gp_Pnt(0, 0, z_neutral), up)
+        ex = TopExp_Explorer(shape, TopAbs_FACE)
+        while ex.More():
+            f = static(TopoDS, "Face")(ex.Current())
+            ex.Next()
+            n = BRepAdaptor_Surface(f).Plane().Axis().Direction()
+            if which(n):
+                op.Add(f, up, math.radians(deg), neutral, True)
+                assert op.AddDone(), "draft refused"
+        op.Build()
+        assert op.IsDone(), "draft failed"
+        return op.Shape()
+
+    def fillet(shape, r, edges):
+        assert edges, "no edges to fillet"
+        mk = BRepFilletAPI_MakeFillet(shape)
+        for e in edges:
+            mk.Add(r, e)
+        mk.Build()
+        assert mk.IsDone(), f"fillet R{r} failed"
+        return mk.Shape()
+
+    def chamfer(shape, d, edges):
+        assert edges, "no edges to chamfer"
+        mk = BRepFilletAPI_MakeChamfer(shape)
+        for e in edges:
+            mk.Add(d, e)
+        mk.Build()
+        assert mk.IsDone(), f"chamfer {d} failed"
+        return mk.Shape()
+
+    near = lambda a, b: abs(a - b) < 0.05
+    inside = lambda lo, hi, x0, x1, y0, y1: lo[0] > x0 and hi[0] < x1 and lo[1] > y0 and hi[1] < y1
+
+    plate = box(0, 0, 0, 100, 80, 8)
+
+    # A: drafted boss, corner fillets R4 on the slanted edges, R2 round the top
+    a = draft(box(10, 10, 8, 30, 30, 25), 3.0, 8.0)
+    a = fillet(a, 4.0, edges_where(a, lambda lo, hi: hi[2] - lo[2] > 20))                 # the four slanted corners
+    a = fillet(a, 2.0, edges_where(a, lambda lo, hi: near(lo[2], 33) and near(hi[2], 33)))  # the top rim
+
+    # B: drafted boss, 2 mm chamfer round the top (the base fillet comes after the fuse)
+    b = draft(box(55, 10, 8, 30, 20, 20), 2.0, 8.0)
+    b = chamfer(b, 2.0, edges_where(b, lambda lo, hi: near(lo[2], 28) and near(hi[2], 28)))
+
+    # D: drafted rib, long faces only
+    d = draft(box(10, 55, 8, 40, 4, 15), 1.5, 8.0, which=lambda n: abs(n.Y()) > 0.5)
+
+    shape = plate
+    for tool in (a, b, d):
+        shape = BRepAlgoAPI_Fuse(shape, tool).Shape()
+
+    # C: drafted pocket: the tool narrows going down (negative lean), cut through the top
+    c = draft(box(55, 45, 2, 35, 25, 7), -5.0, 8.0)
+    shape = BRepAlgoAPI_Cut(shape, c).Shape()
+
+    # concave fillets: B's base (z 8 inside its footprint), C's floor (z 2), D's base (the two long edges at z 8)
+    shape = fillet(shape, 3.0, edges_where(shape, lambda lo, hi: near(lo[2], 8) and near(hi[2], 8)
+                                           and inside(lo, hi, 54, 86, 9, 31)))
+    shape = fillet(shape, 2.0, edges_where(shape, lambda lo, hi: near(lo[2], 2) and near(hi[2], 2)
+                                           and inside(lo, hi, 54, 91, 44, 71)))
+    shape = fillet(shape, 1.5, edges_where(shape, lambda lo, hi: near(lo[2], 8) and near(hi[2], 8)
+                                           and inside(lo, hi, 9, 51, 54, 60) and hi[0] - lo[0] > 30))
+    writer = STEPControl_Writer()
+    Interface_Static.SetCVal_s("write.step.schema", "AP214")
+    writer.Transfer(shape, STEPControl_AsIs)
+    writer.Write(str(path))
+
+
+def main(only: set[str] | None = None) -> None:
+    """Write every model, or only the named ones (python make_test_models.py draft_complex)."""
     for name, fn in (("bracket", bracket), ("bridge", bridge), ("fillet", fillet), ("draft", draft),
                      ("holes", holes), ("thin", thin), ("everything", everything)):
+        if only and name not in only:
+            continue
         m = fn()
         out = HERE / f"dfam_test_{name}.stl"
         m.export(out)
         print(f"wrote {out.name:24s} watertight={m.is_watertight!s:5s} extents={np.round(m.extents, 2)} faces={len(m.faces)}")
-    for name, fn in (("holes", holes_step), ("bracket", bracket_step), ("fillet", fillet_step), ("draft", draft_step)):
+    for name, fn in (("holes", holes_step), ("bracket", bracket_step), ("fillet", fillet_step), ("draft", draft_step),
+                     ("draft_complex", draft_complex_step)):
+        if only and name not in only:
+            continue
         step = HERE / f"dfam_test_{name}.step"
         fn(step)
         print(f"wrote {step.name:24s} {step.stat().st_size:,} bytes")
 
 
 if __name__ == "__main__":
-    main()
+    import sys
+    main(set(sys.argv[1:]) or None)
