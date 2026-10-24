@@ -13,6 +13,11 @@ effect the layer-height dropdown should show.
 
 Faces sitting on the build plate are exempt, as are near-flat faces whose "overhang" is really
 a bridge (rule 02 deals with those; here they are still flagged red if unsupported).
+
+A round boss on its side (a convex cylinder with a horizontal axis, wrapping all the way round) is
+listed as its own finding: its curved underside is the overhang, and the DfAM fix is a shape, not a
+support (make it square with chamfered edges, or flatten its underside; Paul's own parts, 24/10/2026).
+Scan and fix offers both on a STEP model.
 """
 from __future__ import annotations
 
@@ -25,6 +30,9 @@ from layerwise.rules.base import Finding, PrinterProfile, Rule, RuleResult, Seve
 from layerwise.rules.geometry import ceilings, cylinders
 
 PLATE_TOLERANCE_MM = 0.05     # a face this close to Z = 0 counts as on the plate
+BOSS_MIN_COVER_DEG = 300.0    # a convex cylinder wrapping this far round is a boss, not a fillet
+BOSS_MAX_R_MM = 30.0          # wider than this it is a round body, not a boss to square off
+BOSS_MIN_LEN_MM = 2.0
 ELEPHANT_FOOT_MM = 0.5        # a chamfer or fillet this low on the bottom edge is the elephant's-foot fix, not an overhang
 MIN_REPORT_AREA_MM2 = 2.0     # ignore specks smaller than this in the findings list
 
@@ -79,8 +87,33 @@ class OverhangRule(Rule):
         warn_area = float(areas[cats == Severity.WARN].sum())
 
         findings: list[Finding] = []
+        taken = np.zeros(len(mesh.faces), dtype=bool)
+        for cyl in cylinders(model):
+            if cyl.concave or cyl.is_hole or not cyl.horizontal or cyl.coverage_deg < BOSS_MIN_COVER_DEG \
+                    or cyl.radius > BOSS_MAX_R_MM or cyl.length < BOSS_MIN_LEN_MM:
+                continue
+            bad = cyl.tris[cats[cyl.tris] == int(Severity.FAIL)]
+            if len(bad) == 0:
+                continue
+            taken[cyl.tris] = True
+            fail = float(areas[bad].sum())
+            extra: dict = {}
+            if model.kind == "brep" and model.face_ids is not None:
+                extra["fix"] = {"axis": cyl.axis.copy(), "center": cyl.center.copy(), "radius": float(cyl.radius),
+                                "length": float(cyl.length), "faces": [int(f) for f in np.unique(model.face_ids[cyl.tris])]}
+            findings.append(Finding(
+                Severity.FAIL, f"Ø{cyl.diameter:.1f} round boss on its side, {cyl.length:.0f} mm long",
+                f"Its curved underside is {fail:.0f} mm² of overhang past {limit_deg:.0f}°, awkward to support (the support "
+                f"follows the curve and scars it). Make it square with chamfered edges, or flatten its underside, so a "
+                f"plain block of support sits under a flat face.",
+                centroid=cyl.center.copy(), triangles=cyl.tris, area_mm2=cyl.area,
+                kind="round boss on its side", value=float(cyl.diameter),
+                group="{n} round bosses on their sides, Ø{lo:.1f} to Ø{hi:.1f}",
+                advice="Their curved undersides are awkward to support. Make them square with chamfered edges, or "
+                       "flatten their undersides, so a plain block of support sits under a flat face.",
+                extra=extra))
         for sev in (Severity.FAIL, Severity.WARN):
-            for region in connected_regions(model, cats == sev):
+            for region in connected_regions(model, (cats == sev) & ~taken):
                 area = float(areas[region].sum())
                 if area < MIN_REPORT_AREA_MM2:
                     continue

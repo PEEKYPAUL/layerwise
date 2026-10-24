@@ -27,7 +27,7 @@ from layerwise.model import LoadedModel
 from layerwise.rules import ALL_RULES, PrinterProfile
 
 CARD_WIDTH = 400
-WIZARD_RULES = ("03", "05", "06", "07")        # phase 1: holes; phase 2: fillets; phase 3: drafted walls
+WIZARD_RULES = ("01", "03", "05", "06", "07")  # 01: round bosses only; holes; fillets; drafted walls
 
 
 class FixCard(QFrame):

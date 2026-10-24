@@ -24,7 +24,7 @@ what to change. Windows desktop app in the CDG 3D TECH colours.
 
 | # | Rule | What LayerWise does |
 |---|------|---------------------|
-| 01 | The 45° rule | Colours every sloped underside green / amber / red. Thresholds follow the layer height (see below). A chamfer or fillet in the bottom 0.5 mm is the elephant's-foot fix, not an overhang, and stays green. |
+| 01 | The 45° rule | Colours every sloped underside green / amber / red. Thresholds follow the layer height (see below). A chamfer or fillet in the bottom 0.5 mm is the elephant's-foot fix, not an overhang, and stays green. A round boss on its side (a convex cylinder with a horizontal axis) is listed as its own finding: its curved underside is awkward to support, and Scan and fix squares it off (0.5.6). |
 | 02 | Bridging | Finds flat undersides, walks their boundary to see which edges have material below, and measures the free span. Bridge (opposite or meeting anchors), short lip, cantilever or island. |
 | 03 | Chamfers | Finds concave fillets (cylinder patches, torus faces in STEP) and flags the ones that run to horizontal under an overhang: a 45° chamfer there prints support-free. |
 | 04 | Fillets | Advisory. Lists sharp convex edge chains by length, bottom edges separately (elephant's foot); a 0.4 mm fillet or chamfer finishes them. Never fails a part. |
@@ -39,7 +39,8 @@ what to change. Windows desktop app in the CDG 3D TECH colours.
 
 The repair wizard, 0.5.0 (phase 1 of [docs/ROADMAP.md](docs/ROADMAP.md)). STEP files only: the fixes edit the
 solid's faces, and a mesh has none to edit, so the button only appears for a STEP model. Press **Scan and fix**
-(or Ctrl+F) and the wizard queues every flagged finding of checks 06 and 07, flies the camera to each one, outlines
+(or Ctrl+F) and the wizard queues every flagged finding of checks 03, 05, 06 and 07, and the round bosses of check 01,
+flies the camera to each one, outlines
 it, and shows a card at the bottom-right of the view with the ways to fix it as tabs. The chosen option is cut into
 a copy of the solid straight away and drawn, in blue, over the faint original; the card says whether the check
 would clear. The numbers an option takes (an oversize amount, a step thickness) sit under the tabs. **Apply** cuts
@@ -57,6 +58,7 @@ The options, every one a boolean cut by OpenCascade (`src/layerwise/fix/holes.py
 |---|---|
 | 06 Horizontal hole | **Teardrop** (45° apex on top, the bottom stays round; recommended over Ø8), **Oversize** by 0.05 to 1 mm (recommended at Ø8 and under; the check still marks it amber, it is still a horizontal hole), **Diamond** (apex top and bottom). |
 | 07 Floating hole | **Bridging steps** (a one-layer slot across the bore, then a one-layer square across the slot: Paul's hand-modelled fix, recommended; the check then reads the four corner fillers amber, nothing to change), **Countersink** (a 45° cone from the bore up to the hole; changes the seat of a bolt head). Only a shoulder recessed into the part is a target (0.5.3): a hole through an unsupported underside is that face's problem, grey, never queued. |
+| 01 Round boss on its side (0.5.6) | A cylinder sticking out of a wall with a horizontal axis, wrapping all the way round (`src/layerwise/fix/bosses.py`). **Square with chamfers** (the boss becomes a square of side 2r with a 45° chamfer on its four long edges, the round boss inscribed so nothing is lost; one fuse of an octagonal prism along the axis, then the coaxial hole through it cut again; recommended, Paul's own DfAM move), **Flat underside** (the round top and sides stay, the underside becomes a flat of the chosen width with 45° chamfers up to the round sides; one cut trimmed to the boss's own envelope). Either way a plain block of support sits under a flat face and comes away clean; the card notes that check 02 will read the flat as a cantilever. |
 | 03 Fillet under an overhang (0.5.1) | All three start by removing the fillet's faces with the kernel's defeaturing, which extends the faces either side until they meet on a sharp edge (`src/layerwise/fix/fillets.py`). **Chamfer** (a 45° chamfer on that edge, the fillet's size by default; recommended), **Smaller fillet** (a new radius; the check still flags it and the flat left behind can read as a cantilever on 02), **Remove** (the sharp corner). Curved (torus) fillets take the same options. |
 | 05 Drafted wall (0.5.2, fillets and chamfers 0.5.4) | The kernel's draft-angle operation turns the wall vertical about a horizontal pivot line and re-trims the faces either side (`src/layerwise/fix/drafts.py`). **From the bottom edge** (the bottom edge stays put, the top moves, the footprint on the plate is unchanged; recommended), **From the top edge** (the top edge stays put, the bottom moves, the top face keeps its size). The card says how far the moving edge goes and what the wall meets along its edges. A wall that meets fillets or chamfers (corner fillets, a filleted or chamfered top, a fillet at its base, a filleted pocket floor) has them lifted off first with the kernel's defeaturing, together with every blend they run into, is straightened, and gets them back; the pivot is the wall's true bottom or top edge once the fillets are gone. A fillet or chamfer on the wall's own bottom or top keeps its line on the flat face it sits on, so it comes back bigger or smaller to meet the moved edge (0.5.5; the card says the new radius); corner fillets between two walls keep their radius. |
 
@@ -351,7 +353,8 @@ fixes) both landed on 23/10/2026, phase 2 (the fillet fixes, 0.5.1) and phase 3 
 24/10/2026; 0.5.3 (same day) is the first lesson from rotating the bracket in the installed 0.5.2: check 07 now
 tells a recessed shoulder from a hole through an unsupported underside; 0.5.4 (same evening) straightens drafted
 walls that meet fillets and chamfers, proven on the new complex draft part; 0.5.5 (same night) keeps a base fillet's
-line on the plate when the wall's edge moves, asks on Finish, and puts Export STEP on the viewport.
+line on the plate when the wall's edge moves, asks on Finish, and puts Export STEP on the viewport; 0.5.6 (24/10,
+late) squares off a round boss on its side, the move Paul made by hand on his own part.
 
 First real part (20/10/2026, a 35k-triangle STL): the installed 0.1.0 sat at "operation 10" for ever. The frozen
 build was missing the `embreex` package metadata that its import reads, so trimesh fell back without a word to its
@@ -565,11 +568,26 @@ Scan and fix card has that corner; File > Export STEP... (Ctrl+S) does the same,
 through it. Window check: the button, the card taking its corner, Apply, the prompt, Back to the view with the fix
 kept and the button back.
 
+0.5.6 (24/10/2026, late, Paul's own part before and after his DfAM pass: "we applied the circles to squares... would
+be good if we can add this feature for floating cylinders, make the face flat with chamfers on the edges... it would
+be simple to add support here over trying to support under a circle"): a round boss on its side is now its own
+finding on check 01 (a convex cylinder with a horizontal axis wrapping at least 300°, up to R30, with its underside
+past the limit), listed as "Ø16.0 round boss on its side, 15 mm long" with the overhang area, and Scan and fix
+offers **Square with chamfers** (recommended) and **Flat underside** on a STEP model. The new one-feature
+`dfam_test_boss.step` (a 60 x 8 x 60 wall with a Ø16 boss sticking 15 mm out of it and a Ø6 hole through both) is
+in `check_fix.py`: both options build in under 0.1 s, clear check 01, keep the hole (check 06 still lists it), and
+the square adds 0.7 % of volume while the flat takes 1.4 % off. Check 02 then reads the flat underside as a
+cantilever, which is the point: it still needs support, but a plain block of it; the options say so. Paul's two
+STLs, read as printed (standing on the 47 mm end): the DfAM pass cut the rough overhang area from 148 to 24 mm²
+and the support regions from 26 to 23 at about the same support volume, while the red area went up (the flat
+undersides are 90° to check 01); the mesh cylinder fit only catches round bosses on a STEP, where the faces say
+what they are, so this finding is STEP-first.
+
 Not yet done:
 
 - Scan and fix on a real customer part (the generated bracket is the most realistic so far, and its first rotation
   found the 0.5.3 bug), and on the sample test part with its hand-modelled steps (the wizard should find nothing to
-  do there). The roadmap's three fix phases
+  do there). Paul's own part is an STL: a STEP of it would put the round-boss fix to a real test. The roadmap's three fix phases
   are in; what is left there is learned preferences, only if ever.
 - A drafted wall that meets a curved wall (a cylinder too big to be a fillet) or a chamfer at an angle other than
   45° has not been through the straightening step; such a neighbour is left to the kernel's own re-trim, and its

@@ -103,9 +103,15 @@ there for looks can become a 2 mm fillet, a chamfer, or nothing at all, and the 
   the hole's own rim. A hole through an underside that is open to the air is that face's problem (checks 02 and 08),
   reads grey on check 07, and is never queued; through a bridge within limits it is simply fine.
 
+**Round boss on its side (check 01, 0.5.6): a convex cylinder with a horizontal axis, its curved underside awkward to support**
+- Square with chamfers: the boss becomes a square of side 2r with a 45° chamfer on its four long edges (an octagonal
+  prism fused along the axis, the coaxial hole cut again). Paul's own DfAM move. Recommended.
+- Flat underside: the round top and sides stay, the underside becomes a flat with 45° chamfers up to the round sides.
+- Skip.
+
 **The other checks**
-- 01 (overhangs) and 02 (bridging) are shape problems, not feature problems; the fix is orientation or supports, which
-  checks 08 and 09 already offer. 08, 09 and 10 are not in the wizard.
+- 01's other findings (sloped overhangs) and 02 (bridging) are shape problems, not feature problems; the fix is
+  orientation or supports, which checks 08 and 09 already offer. 08, 09 and 10 are not in the wizard.
 
 ## The fix table
 

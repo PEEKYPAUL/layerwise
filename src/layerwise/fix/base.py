@@ -115,7 +115,9 @@ def count_flagged(result: RuleResult | None, kind: str) -> int:
 
 
 def options_for(target: Target, profile: PrinterProfile) -> list[FixOption]:
-    from layerwise.fix import drafts, fillets, holes
+    from layerwise.fix import bosses, drafts, fillets, holes
+    if target.kind == "round boss on its side":
+        return bosses.boss_options(target, profile)
     if target.kind == "horizontal hole":
         return holes.horizontal_hole_options(target, profile)
     if target.kind == "floating hole":
@@ -174,7 +176,7 @@ def same_place(target: Target, data: dict) -> bool:
     """Does a finding's fix geometry describe the same hole as the target (after the solid was edited)?"""
     a = np.asarray(target.data["center"], dtype=float)
     b = np.asarray(data["center"], dtype=float)
-    if target.kind == "horizontal hole":
+    if target.kind in ("horizontal hole", "round boss on its side"):
         ax_a = np.asarray(target.data["axis"], dtype=float)
         ax_b = np.asarray(data["axis"], dtype=float)
         if abs(float(ax_a @ ax_b)) < 0.98:

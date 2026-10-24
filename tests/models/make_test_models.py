@@ -12,6 +12,8 @@ Each model targets one rule (all of them are valid, watertight parts):
   dfam_test_bracket.step  Scan and fix: a mounting bracket with three horizontal holes through the wall (Ø5, Ø8,
                           Ø12), a blind Ø6 horizontal hole in a boss, two counterbores from below, one from
                           above, a shelf that overhangs and a filleted inner corner (written through OpenCascade)
+  dfam_test_boss.step     Scan and fix on a round boss on its side: a wall with a Ø16 boss sticking out horizontally,
+                          a Ø6 hole through it (written through OpenCascade)
   dfam_test_draft_complex.step  Scan and fix on check 05: drafted bosses, pocket and rib whose walls meet convex
                           corner and top fillets, a top chamfer and concave base fillets (written through OpenCascade)
 """
@@ -423,6 +425,33 @@ def draft_complex_step(path: Path) -> None:
     writer.Write(str(path))
 
 
+def boss_step(path: Path) -> None:
+    """The floating-cylinder part for Scan and fix (Paul, 24/10/2026): one feature only.
+
+    A 60 x 8 x 60 wall standing on the plate, a Ø16 round boss sticking 15 mm out of its face with a horizontal
+    axis (along +Y), a Ø6 hole through the boss and the wall on the same axis. Printed like this, the underside of
+    the round boss is a curved overhang that is awkward to support; the DfAM move is to make the boss square with
+    chamfered edges (or just flatten its underside), so a plain block of support sits under a flat face.
+    """
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
+    from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+    from OCP.Interface import Interface_Static
+    from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
+
+    def cyl(r, p, d, h):
+        return BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(*p), gp_Dir(*d)), r, h).Shape()
+
+    wall = BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), 60, 8, 60).Shape()
+    boss = cyl(8.0, (30, 7.5, 35), (0, 1, 0), 15.5)                # starts inside the wall so the fuse is clean
+    shape = BRepAlgoAPI_Fuse(wall, boss).Shape()
+    shape = BRepAlgoAPI_Cut(shape, cyl(3.0, (30, -1, 35), (0, 1, 0), 26)).Shape()
+    writer = STEPControl_Writer()
+    Interface_Static.SetCVal_s("write.step.schema", "AP214")
+    writer.Transfer(shape, STEPControl_AsIs)
+    writer.Write(str(path))
+
+
 def main(only: set[str] | None = None) -> None:
     """Write every model, or only the named ones (python make_test_models.py draft_complex)."""
     for name, fn in (("bracket", bracket), ("bridge", bridge), ("fillet", fillet), ("draft", draft),
@@ -434,7 +463,7 @@ def main(only: set[str] | None = None) -> None:
         m.export(out)
         print(f"wrote {out.name:24s} watertight={m.is_watertight!s:5s} extents={np.round(m.extents, 2)} faces={len(m.faces)}")
     for name, fn in (("holes", holes_step), ("bracket", bracket_step), ("fillet", fillet_step), ("draft", draft_step),
-                     ("draft_complex", draft_complex_step)):
+                     ("draft_complex", draft_complex_step), ("boss", boss_step)):
         if only and name not in only:
             continue
         step = HERE / f"dfam_test_{name}.step"
