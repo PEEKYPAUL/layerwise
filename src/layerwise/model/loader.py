@@ -143,8 +143,9 @@ def _finish(mesh: trimesh.Trimesh, notes: list[str],
     # STL stores every triangle on its own, so merge coincident vertices first or adjacency is empty
     mesh.merge_vertices()
     mesh.remove_unreferenced_vertices()
-    for mask in (mesh.nondegenerate_faces(), mesh.unique_faces()):
-        mask = np.asarray(mask, dtype=bool)
+    # One mask at a time: each is computed on the mesh as the previous one left it
+    for make_mask in (mesh.nondegenerate_faces, mesh.unique_faces):
+        mask = np.asarray(make_mask(), dtype=bool)
         mesh.update_faces(mask)
         if face_ids is not None:
             face_ids = face_ids[mask]

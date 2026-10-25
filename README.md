@@ -354,7 +354,8 @@ fixes) both landed on 23/10/2026, phase 2 (the fillet fixes, 0.5.1) and phase 3 
 tells a recessed shoulder from a hole through an unsupported underside; 0.5.4 (same evening) straightens drafted
 walls that meet fillets and chamfers, proven on the new complex draft part; 0.5.5 (same night) keeps a base fillet's
 line on the plate when the wall's edge moves, asks on Finish, and puts Export STEP on the viewport; 0.5.6 (24/10,
-late) squares off a round boss on its side, the move Paul made by hand on his own part.
+late) squares off a round boss on its side, the move Paul made by hand on his own part; 0.5.7 (25/10) loads the
+first real CATIA part, which the mesh clean-up had been refusing over two zero-area triangles.
 
 First real part (20/10/2026, a 35k-triangle STL): the installed 0.1.0 sat at "operation 10" for ever. The frozen
 build was missing the `embreex` package metadata that its import reads, so trimesh fell back without a word to its
@@ -583,6 +584,16 @@ and the support regions from 26 to 23 at about the same support volume, while th
 undersides are 90° to check 01); the mesh cylinder fit only catches round bosses on a STEP, where the faces say
 what they are, so this finding is STEP-first.
 
+0.5.7 (25/10/2026, "this model will not import into Layerwise, why is this?"): a real CATIA V5 part (a 149 mm
+cowl inlet, AP203, one solid of 83 faces) read fine through OpenCascade and then died in the loader's mesh
+clean-up with an index error. The clean-up drops degenerate triangles and then duplicate triangles, filtering
+the per-triangle face ids alongside, and both masks were computed up front in one tuple: the second was sized
+for the mesh before the first had removed anything. Every generated test part tessellates without a single
+degenerate triangle, so it never showed; this part's blended surfaces left two. Each mask is now computed on the
+mesh as the previous one left it. The cowl loads (31,622 triangles, watertight) and all ten checks run on it;
+check_rules, check_brep, check_rotations and check_fix unchanged. Generated PDF reports next to the test models
+are ignored like the HTML ones.
+
 Not yet done:
 
 - Scan and fix on a real customer part (the generated bracket is the most realistic so far, and its first rotation
@@ -600,7 +611,7 @@ Not yet done:
 
 - The installer has not been run end to end on a clean PC (expect a SmartScreen warning; nothing is code-signed);
   only the upgrade install on the build PC has been tried.
-- Real parts so far: three STLs (35k, 80k and 218k triangles) and one 20k-triangle STEP; meshes past 40k faces
+- Real parts so far: three STLs (35k, 80k and 218k triangles) and two STEPs (20k and 32k triangles); meshes past 40k faces
   go through the ray-cast checks sampled at 40k faces.
 - A PC where the bundled engine itself crashes has not been seen; the Show details log is what to ask for.
 - OBJ and 3MF loading is untested with real files. Rule 09 has no load-direction input.

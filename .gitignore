@@ -16,6 +16,7 @@ tests/models/*.step
 
 # Generated reports next to the test models
 tests/models/*.html
+tests/models/*.pdf
 # The PyInstaller spec is source, not output
 !layerwise.spec
 !licence_maker.spec
