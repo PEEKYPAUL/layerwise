@@ -18,13 +18,18 @@ STAGES = ["Starting", "Sending", "Working in the kernel", "Loading", "Handing", 
 
 
 class PleaseWait(QDialog):
-    def __init__(self, parent: QWidget | None, what: str) -> None:
+    """Frameless and fixed: no title bar to drag it by, no edges to resize it with, and it sits in the middle of
+    the viewport (or of `anchor`, if given) until the work is done (Paul, 29/10/2026)."""
+
+    def __init__(self, parent: QWidget | None, what: str, anchor: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle("Please wait")
         self.setModal(True)
-        self.setWindowFlags(self.windowFlags() & ~Qt.WindowType.WindowContextHelpButtonHint
-                            & ~Qt.WindowType.WindowCloseButtonHint)
-        self.setMinimumWidth(420)
+        self.setWindowFlags(Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint)
+        self.setObjectName("pleaseWait")
+        self.setStyleSheet(f"QDialog#pleaseWait {{ background: {brand.PANEL}; border: 1px solid {brand.LIGHT_GREY}; border-radius: 8px; }}")
+        self.setFixedWidth(440)
+        self._anchor = anchor if anchor is not None else parent
         self.cancelled = False
         self._t0 = time.perf_counter()
         self._last_paint = 0.0
@@ -73,6 +78,12 @@ class PleaseWait(QDialog):
             self.lbl_time.setText(f"{elapsed:.0f} s" if elapsed >= 1 else "")
             self._last_paint = now
         if not self.isVisible():
+            self.adjustSize()
+            self.setFixedSize(self.size())
+            if self._anchor is not None:
+                g = self._anchor.geometry()
+                centre = self._anchor.mapToGlobal(g.center() - g.topLeft())
+                self.move(centre.x() - self.width() // 2, centre.y() - self.height() // 2)
             self.show()
         QApplication.processEvents()
         return not self.cancelled

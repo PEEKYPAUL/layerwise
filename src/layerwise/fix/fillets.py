@@ -246,25 +246,83 @@ def _fused_ring_chamfer(model: LoadedModel, target: Target, size: float) -> obje
     L = max(float(np.linalg.norm(la)), float(np.linalg.norm(lb)))
     legs = max(float(size), 1.15 * L)                        # at least enough to hold the cove, else the chamfer asked for
     ua, ub = la / max(np.linalg.norm(la), 1e-9), lb / max(np.linalg.norm(lb), 1e-9)
-    bis = ua + ub
-    bis /= max(np.linalg.norm(bis), 1e-9)
-    # The hypotenuse runs past both walls into the material and the third vertex sits deep inside it, so the only
-    # new surface is the chamfer between the walls, each end trimmed by a clean crossing (a leg ending ON a wall
-    # left a 0.02 mm sliver the thin-wall check picked up)
-    Ae, Be = Cc + ua * legs, Cc + ub * legs
-    h = (Be - Ae) / max(np.linalg.norm(Be - Ae), 1e-9)
-    Ae, Be = Ae - h * 0.3, Be + h * 0.3
-    Cin = Cc - bis * max(0.5, 0.25 * legs)
+    # A lip round a hole: the flat face ends at the bore, and the chamfer may run right out to it but not into it
+    from layerwise.rules.geometry import cylinders
+    for cyl in cylinders(model):
+        if not cyl.is_hole or abs(float(cyl.axis @ A)) < 0.99:
+            continue
+        off = cyl.center - C
+        if float(np.linalg.norm(off - float(off @ A) * A)) > 1.0 or cyl.radius >= Cc[0]:
+            continue
+        legs = min(legs, (Cc[0] - cyl.radius - 0.05) / max(abs(float(ua[0])), 1e-9))
     helper = np.array([1.0, 0.0, 0.0]) if abs(A[0]) < 0.9 else np.array([0.0, 1.0, 0.0])
     U = helper - float(helper @ A) * A
     U /= np.linalg.norm(U)
+    h = (ub - ua)
+    h /= max(np.linalg.norm(h), 1e-9)                         # the chamfer's direction, flat face to wall
+    W = np.array([ub[1], -ub[0]])                             # across the wall
+    if float(W @ ua) > 0:
+        W = -W                                                 # into the wall, away from the open corner
+
+    def wall_hit(legs_try: float):
+        """Where a chamfer of these legs really meets the wall: its line cast against the mesh. The wall need not
+        stay the cone or cylinder the ring is tangent to (the cowl's lip flares out on blends just below its cone
+        band, and the hollow under its cap opens to the outside), so a chamfer drawn to the cone's line can end in
+        mid-air with the tool's edges exposed."""
+        a = Cc + ua * legs_try
+        o3 = C + (a[0] + 0.05 * h[0]) * U + (a[1] + 0.05 * h[1]) * A
+        d3 = h[0] * U + h[1] * A
+        try:
+            locs, _, tri = model.mesh.ray.intersects_location(o3[None, :], d3[None, :], multiple_hits=False)
+        except Exception:
+            return None
+        if not len(locs):
+            return None
+        dist = float(np.linalg.norm(locs[0] - o3)) + 0.05
+        if not 0.2 < dist < 4.0 * legs_try:
+            return None
+        n = model.mesh.face_normals[int(tri[0])]
+        return a, a + h * dist, np.array([-float(n @ U), -float(n @ A)])
+
+    hit = wall_hit(legs)
+    if hit is None:
+        # Shrink until the line meets the wall, then tell the user the biggest size that fits here
+        lo, fit = 1.15 * L, None
+        probe = legs
+        for _ in range(12):
+            probe *= 0.85
+            if probe < lo:
+                break
+            fit = wall_hit(probe)
+            if fit is not None:
+                break
+        biggest = probe if fit is not None else lo
+        raise ValueError(f"a {size:.1f} mm chamfer cannot reach the wall here (the corner opens out beyond it); "
+                         f"up to about {biggest:.1f} mm fits")
+    Ae, Be, Wm = hit
+    if np.linalg.norm(Wm) > 0.3:
+        W = Wm / np.linalg.norm(Wm)
+    # The tool hugs the corner from inside the material: the hypotenuse carries 0.3 mm past the wall, the rest of
+    # the loop runs inside the wall, up through the corner and back inside the flat face, so the only new surface
+    # is the chamfer itself, each end a clean crossing (a leg ending ON a wall left a sliver; a third vertex near
+    # the corner let a long chamfer's return edge cross the hollow under a cap)
+    Be_ext = Be + h * 0.3
+    N = -(ub - float(ub @ ua) * ua)
+    N /= max(np.linalg.norm(N), 1e-9)                         # into the flat face's material
+    Wc = np.array([ub[1], -ub[0]])
+    if float(Wc @ ua) > 0:
+        Wc = -Wc
+    P1 = Be_ext + W * 0.5
+    P2 = Cc + Wc * 0.6 + N * 0.4
+    P3 = Ae + N * 0.4
 
     def p3(q):
         p = C + float(q[0]) * U + float(q[1]) * A
         return gp_Pnt(float(p[0]), float(p[1]), float(p[2]))
 
     w = BRepBuilderAPI_MakeWire()
-    for a, b in ((Ae, Be), (Be, Cin), (Cin, Ae)):
+    loop = [Ae, Be_ext, P1, P2, P3]
+    for a, b in zip(loop, loop[1:] + loop[:1]):
         w.Add(BRepBuilderAPI_MakeEdge(p3(a), p3(b)).Edge())
     face = BRepBuilderAPI_MakeFace(w.Wire(), True).Face()
     tool = BRepPrimAPI_MakeRevol(face, gp_Ax1(p3((0.0, 0.0)), gp_Dir(float(A[0]), float(A[1]), float(A[2]))), 2.0 * math.pi).Shape()
@@ -306,6 +364,9 @@ def build_fillet(model: LoadedModel, target: Target, params: dict) -> object:
 def fillet_options(target: Target, profile: PrinterProfile) -> list[FixOption]:
     r = float(target.data["radius"])
     size = round(max(min(r, 20.0), 0.5), 1)
+    # (target.data may carry "cap", the flat face's width out to a hole on the ring's axis; the default stays the
+    # fillet's own size because a wider chamfer under a hollow lip may have no wall to reach, see
+    # _fused_ring_chamfer, which then names the size that fits)
     return [
         FixOption("chamfer", "Chamfer",
                   "Removes the fillet and puts a 45° chamfer on the edge instead, the same size the fillet was. A 45° "

@@ -362,7 +362,9 @@ names the flared lip on that cowl and fills under it with a cone, the first fix 
 0.5.9 (same day) acts on Paul's first screenshots of it: slots are slots, round-overs are not fillets, a torus
 ring is one target, a smooth skin is not a drafted wall, and the mesh is twice as fine; 0.5.10 (same day) puts
 the kernel's work behind a please-wait box in a worker process, so the window never freezes, and chamfers a
-ring fillet the kernel will not remove by filling its corner.
+ring fillet the kernel will not remove by filling its corner; 0.5.11 (same day) fixes that box in place and
+finds the wall for the filled chamfer by casting its line against the mesh, refusing a size that has no wall
+to reach.
 
 First real part (20/10/2026, a 35k-triangle STL): the installed 0.1.0 sat at "operation 10" for ever. The frozen
 build was missing the `embreex` package metadata that its import reads, so trimesh fell back without a word to its
@@ -686,6 +688,25 @@ inside. On the cowl: check 03 clears, the solid stays valid, check 10 unchanged.
 directly on the slot part's boss-root ring as well (the shelf there was widened so the chamfer ring fits).
 Smaller fillet and Remove still need the removal and still say, honestly, that the kernel left the solid
 unchanged. Not done: the slicing preview and the rule runs themselves still happen in the window.
+
+0.5.11 (29/10/2026, Paul on 0.5.10: "the popup box is resizeable i don't like this, it should also be fixed in
+the middle of the view portal", and the ring's chamfer "applied to only a small part of the opening", with a
+Fusion sketch of a wide cone out to the hole): the box is now frameless, fixed in size and centred over the
+window when it appears, so it cannot be dragged or resized. The chamfer turned out to be complete all the way
+round (one 126 mm² cone face), only the size of the fillet it replaced (1 mm) and lit as a crescent; what Paul's
+sketch asked for, a chamfer out to the hole, has no wall to reach on this part. The lip is a hollow eyelet: a
+tube wall rising from the skin, flaring out at about 60°, capped by a 1.8 mm ring with the Ø19 bore, the hollow
+under the cap open to the outside; the R1.0 fillet is the inside corner under that cap, and a 45° line from the
+bore edge leaves through the opening without meeting the wall (a line that did meet it would lean 65° off the
+axis and print worse than the fillet). The filled chamfer now finds the wall by casting its line against the
+mesh instead of extrapolating the cone the ring is tangent to (which ended the 3 mm attempt in mid-air with the
+tool's return edges exposed, 22 mm² of check 10's thin spots), hugs the corner from inside the material (its
+loop runs 0.3 mm past the wall, 0.5 mm inside it, up through the corner and back inside the flat face, and is
+clamped 0.05 mm short of a bore on the ring's axis), and refuses a size that has no wall to reach, naming the
+biggest that fits ("up to about 1.3 mm fits" on the cowl). The rule records the flat face's width out to such a
+bore (`cap`) with the finding, unused for now. Pictures of the lip from outside and a measured section sketch
+were drawn off the mesh for Paul's decision. check_fix (eight parts + the fused-ring check), check_rules,
+check_rotations and check_brep green.
 
 Not yet done:
 

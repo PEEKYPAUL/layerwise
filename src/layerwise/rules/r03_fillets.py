@@ -114,6 +114,14 @@ class ChamferVsFilletRule(Rule):
                     r = info.radius or 0.0
                     area = float(w.sum())
                     centroid = region_centroid(model, tris)
+                    # A ring round a hole on the same axis: how far the flat face runs from the ring to the bore,
+                    # so the chamfer can be offered at that full width
+                    cap = None
+                    for c in cylinders(model):
+                        if c.is_hole and abs(float(c.axis @ ax)) > 0.99 and c.radius < major:
+                            off = c.center - centre
+                            if float(np.linalg.norm(off - float(off @ ax) * ax)) <= 1.0:
+                                cap = float(major + r - c.radius)
                     findings.append(Finding(sev, f"R{r:.1f} curved fillet facing down, runs to {worst_angle:.0f}°",
                                             f"{area:.0f} mm² facing down past the limit. Use a chamfer instead.",
                                             centroid=centroid, triangles=tris, area_mm2=area,
@@ -121,7 +129,8 @@ class ChamferVsFilletRule(Rule):
                                             group="{n} curved fillets facing down, R{lo:.1f} to R{hi:.1f}",
                                             advice="{area:.0f} mm² in all, facing down past the limit. Use chamfers instead.",
                                             extra={"fix": {"faces": [int(f) for f in fids], "radius": float(r),
-                                                           "center": np.asarray(centroid, dtype=float), "axis": None}}))
+                                                           "center": np.asarray(centroid, dtype=float), "axis": None,
+                                                           "cap": cap}}))
 
         findings.sort(key=lambda f: (-int(f.severity), -f.area_mm2))
         worst = worst_of(cats)
