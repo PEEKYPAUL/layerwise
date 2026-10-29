@@ -159,8 +159,128 @@ def _healed(shape):
     return fx.Shape()
 
 
+def _fused_ring_chamfer(model: LoadedModel, target: Target, size: float) -> object:
+    """A chamfer for a concave ring fillet WITHOUT removing it: a triangle in the corner's profile, revolved about
+    the ring's axis and fused in. A concave fillet is a cove of material in an inside corner; the chamfer's triangle
+    (legs along the two walls, hypotenuse across) holds that cove entirely, so fusing it buries the fillet and
+    leaves the straight chamfer face. The walls are read off the ring's neighbours: the flat face it is tangent to,
+    and the cone or cylinder on its other side (a boss root, a countersunk lip). The corner vertex is pushed a
+    little into the material so no face of the tool lies on a face of the solid. Where the second wall is not a
+    cone or cylinder all the way round (a blend into a curved skin), the triangle follows the part it is, and the
+    fill may sit inside the material or stand a hair proud elsewhere; check 10 will say if slivers result.
+    Paul's cowl, 29/10/2026: the inner R1.0 ring the kernel's defeaturing would not touch."""
+    import math
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Fuse
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakeWire
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeRevol
+    from OCP.GeomAbs import GeomAbs_Cone, GeomAbs_Cylinder, GeomAbs_Plane, GeomAbs_Torus
+    from OCP.gp import gp_Ax1, gp_Dir, gp_Pnt
+    o = _o()
+    shape = model.shape
+    ring = [model.brep_face(i) for i in target.data["faces"]]
+    if not ring or any(f is None for f in ring):
+        raise ValueError("the fillet's faces could not be found on the solid")
+    ad = BRepAdaptor_Surface(ring[0])
+    if ad.GetType() != GeomAbs_Torus:
+        raise ValueError("only a ring fillet (a torus) can be chamfered by filling")
+    tor = ad.Torus()
+    pos = tor.Position()
+    C = np.array([pos.Location().X(), pos.Location().Y(), pos.Location().Z()])
+    A = np.array([pos.Direction().X(), pos.Direction().Y(), pos.Direction().Z()])
+    R, r = float(tor.MajorRadius()), float(tor.MinorRadius())
+    # Neighbours ranked by shared edge length
+    amap = o["AncestorMap"]()
+    _static(o["TopExp"], "MapShapesAndAncestors")(shape, o["TopAbs_EDGE"], o["TopAbs_FACE"], amap)
+    shared: dict[int, tuple[float, object]] = {}
+    for ff in ring:
+        for e in _edges(o, ff):
+            idx = amap.FindIndex(e)
+            if idx == 0:
+                continue
+            for nb in _items(o, amap.FindFromIndex(idx)):
+                if any(nb.IsSame(x) for x in ring):
+                    continue
+                h = nb.HashCode(1 << 30) if hasattr(nb, "HashCode") else id(nb)
+                length, _ = shared.get(h, (0.0, nb))
+                shared[h] = (length + _edge_length(o, e), nb)
+    ranked = [_static(o["TopoDS"], "Face")(nb) for _, nb in sorted(shared.values(), key=lambda t: -t[0])]
+    plane = wall = None
+    for nb in ranked:
+        kind = BRepAdaptor_Surface(nb).GetType()
+        if plane is None and kind == GeomAbs_Plane:
+            plane = nb
+        elif wall is None and kind in (GeomAbs_Cone, GeomAbs_Cylinder):
+            wall = nb
+    if plane is None or wall is None:
+        raise ValueError("the ring does not sit between a flat face and a cone or cylinder")
+    # The profile plane: rho out from the axis, t along it, origin at the torus centre
+    pl = BRepAdaptor_Surface(plane).Plane()
+    P0 = np.array([pl.Location().X(), pl.Location().Y(), pl.Location().Z()])
+    t_p = float((P0 - C) @ A)
+    if abs(abs(t_p) - r) > 0.2:
+        raise ValueError("the flat face is not tangent to the ring")
+    wa = BRepAdaptor_Surface(wall)
+    Pc = np.array([R, 0.0])                                   # the tube's centre circle
+    if wa.GetType() == GeomAbs_Cone:
+        cn = wa.Cone()
+        apex = np.array([cn.Apex().X(), cn.Apex().Y(), cn.Apex().Z()])
+        t_apex = float((apex - C) @ A)
+        tan_a = math.tan(abs(float(cn.SemiAngle())))
+        d = np.array([tan_a * (1.0 if t_p > t_apex else -1.0), 1.0])
+        d /= np.linalg.norm(d)
+        Q0 = np.array([0.0, t_apex])
+    else:
+        cy = wa.Cylinder()
+        d = np.array([0.0, 1.0])
+        Q0 = np.array([float(cy.Radius()), 0.0])
+    # Corner: the wall line at t = t_p; tangent points: on the plane straight off the tube centre, on the wall the
+    # foot of the perpendicular from the tube centre
+    s = (t_p - Q0[1]) / d[1]
+    Cc = Q0 + s * d
+    Ap = np.array([R, t_p])
+    Bp = Q0 + float((Pc - Q0) @ d) * d
+    if abs(float(np.linalg.norm(Pc - Bp)) - r) > 0.2:
+        raise ValueError("the second wall is not tangent to the ring")
+    la, lb = Ap - Cc, Bp - Cc
+    L = max(float(np.linalg.norm(la)), float(np.linalg.norm(lb)))
+    legs = max(float(size), 1.15 * L)                        # at least enough to hold the cove, else the chamfer asked for
+    ua, ub = la / max(np.linalg.norm(la), 1e-9), lb / max(np.linalg.norm(lb), 1e-9)
+    bis = ua + ub
+    bis /= max(np.linalg.norm(bis), 1e-9)
+    # The hypotenuse runs past both walls into the material and the third vertex sits deep inside it, so the only
+    # new surface is the chamfer between the walls, each end trimmed by a clean crossing (a leg ending ON a wall
+    # left a 0.02 mm sliver the thin-wall check picked up)
+    Ae, Be = Cc + ua * legs, Cc + ub * legs
+    h = (Be - Ae) / max(np.linalg.norm(Be - Ae), 1e-9)
+    Ae, Be = Ae - h * 0.3, Be + h * 0.3
+    Cin = Cc - bis * max(0.5, 0.25 * legs)
+    helper = np.array([1.0, 0.0, 0.0]) if abs(A[0]) < 0.9 else np.array([0.0, 1.0, 0.0])
+    U = helper - float(helper @ A) * A
+    U /= np.linalg.norm(U)
+
+    def p3(q):
+        p = C + float(q[0]) * U + float(q[1]) * A
+        return gp_Pnt(float(p[0]), float(p[1]), float(p[2]))
+
+    w = BRepBuilderAPI_MakeWire()
+    for a, b in ((Ae, Be), (Be, Cin), (Cin, Ae)):
+        w.Add(BRepBuilderAPI_MakeEdge(p3(a), p3(b)).Edge())
+    face = BRepBuilderAPI_MakeFace(w.Wire(), True).Face()
+    tool = BRepPrimAPI_MakeRevol(face, gp_Ax1(p3((0.0, 0.0)), gp_Dir(float(A[0]), float(A[1]), float(A[2]))), 2.0 * math.pi).Shape()
+    op = BRepAlgoAPI_Fuse(shape, tool)
+    if not op.IsDone():
+        raise ValueError("boolean fuse failed")
+    return _healed(op.Shape())
+
+
 def build_chamfer(model: LoadedModel, target: Target, params: dict) -> object:
-    rem = _Removal(model, target)
+    try:
+        rem = _Removal(model, target)
+    except ValueError as exc:
+        if "unchanged" in str(exc) and target.data.get("axis") is None:
+            return _fused_ring_chamfer(model, target, float(params["size"]))    # a ring the kernel will not remove
+        raise
     o = rem._o
     mk = o["BRepFilletAPI_MakeChamfer"](rem.shape)
     for e in rem.edges:

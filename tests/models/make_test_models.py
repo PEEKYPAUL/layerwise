@@ -551,7 +551,7 @@ def slot_step(path: Path) -> None:
     shape = box(0, 0, 0, 80, 8, 60)
     shape = BRepAlgoAPI_Cut(shape, obround(20, 20, 3.2, 7.0, True)).Shape()
     shape = BRepAlgoAPI_Cut(shape, obround(50, 20, 3.0, 6.0, False)).Shape()
-    shape = BRepAlgoAPI_Fuse(shape, box(30, 7.5, 40, 70, 28, 48)).Shape()         # the shelf
+    shape = BRepAlgoAPI_Fuse(shape, box(30, 7.5, 40, 70, 31, 48)).Shape()         # the shelf (wide enough for a chamfer ring round the boss)
     shape = BRepAlgoAPI_Fuse(shape, cyl(8.0, (50, 18, 30), (0, 0, 1), 10.5)).Shape()  # the boss hanging below it
     # R2 fillet on the circle where the boss meets the shelf's underside (radius 8, at z = 40)
     mk = BRepFilletAPI_MakeFillet(shape)

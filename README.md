@@ -61,7 +61,7 @@ The options, every one a boolean cut by OpenCascade (`src/layerwise/fix/holes.py
 | 07 Floating hole | **Bridging steps** (a one-layer slot across the bore, then a one-layer square across the slot: Paul's hand-modelled fix, recommended; the check then reads the four corner fillers amber, nothing to change), **Countersink** (a 45° cone from the bore up to the hole; changes the seat of a bolt head). Only a shoulder recessed into the part is a target (0.5.3): a hole through an unsupported underside is that face's problem, grey, never queued. |
 | 01 Round boss on its side (0.5.6) | A cylinder sticking out of a wall with a horizontal axis, wrapping all the way round (`src/layerwise/fix/bosses.py`). **Square with chamfers** (the boss becomes a square of side 2r with a 45° chamfer on its four long edges, the round boss inscribed so nothing is lost; one fuse of an octagonal prism along the axis, then the coaxial hole through it cut again; recommended, Paul's own DfAM move), **Flat underside** (the round top and sides stay, the underside becomes a flat of the chosen width with 45° chamfers up to the round sides; one cut trimmed to the boss's own envelope). Either way a plain block of support sits under a flat face and comes away clean; the card notes that check 02 will read the flat as a cantilever. |
 | 01 Flared lip (0.5.8) | A revolved skin (a surface of revolution or a torus on a vertical axis, convex) that leaves its flat lip almost horizontal, so the ring at the bottom is an overhang right where support scars the surface; the skin's profile is read off the B-rep, so the height where it reaches the safe angle is exact (`src/layerwise/fix/flares.py`). **Fill under the flare** (a solid ring revolved about the lip's own axis: a cone at the chosen angle, 45° by default, from the lip's plane up to where the skin reaches that angle, meeting it tangent; one fuse; the opening, the inside and the height stay exactly as they are; recommended), **Extend the lip** (the same cone carried on below the lip until it reaches the opening's radius plus a small flat, so the lip keeps its own radius outside and the part grows longer by the drop), **Trim the lip flat** (one cut at that height; the part gets shorter and the opening wider, and on a thin skin the flat cut leaves a feather edge inside, which check 10 flags and the card says so). All three are bodies of revolution, so features blended into the skin higher up (a side hole) are never touched; notches cut into the lip band are filled by the first two. |
-| 03 Fillet under an overhang (0.5.1) | All three start by removing the fillet's faces with the kernel's defeaturing, which extends the faces either side until they meet on a sharp edge (`src/layerwise/fix/fillets.py`). **Chamfer** (a 45° chamfer on that edge, the fillet's size by default; recommended), **Smaller fillet** (a new radius; the check still flags it and the flat left behind can read as a cantilever on 02), **Remove** (the sharp corner). Curved (torus) fillets take the same options. |
+| 03 Fillet under an overhang (0.5.1) | All three start by removing the fillet's faces with the kernel's defeaturing, which extends the faces either side until they meet on a sharp edge (`src/layerwise/fix/fillets.py`). **Chamfer** (a 45° chamfer on that edge, the fillet's size by default; recommended), **Smaller fillet** (a new radius; the check still flags it and the flat left behind can read as a cantilever on 02), **Remove** (the sharp corner). Curved (torus) fillets take the same options; where the kernel's defeaturing will not remove a ring (it hands the solid back untouched, which the code now detects), **Chamfer** falls back to fusing a revolved triangle into the corner instead, which holds the whole cove, so no removal is needed (0.5.10). |
 | 05 Drafted wall (0.5.2, fillets and chamfers 0.5.4) | The kernel's draft-angle operation turns the wall vertical about a horizontal pivot line and re-trims the faces either side (`src/layerwise/fix/drafts.py`). **From the bottom edge** (the bottom edge stays put, the top moves, the footprint on the plate is unchanged; recommended), **From the top edge** (the top edge stays put, the bottom moves, the top face keeps its size). The card says how far the moving edge goes and what the wall meets along its edges. A wall that meets fillets or chamfers (corner fillets, a filleted or chamfered top, a fillet at its base, a filleted pocket floor) has them lifted off first with the kernel's defeaturing, together with every blend they run into, is straightened, and gets them back; the pivot is the wall's true bottom or top edge once the fillets are gone. A fillet or chamfer on the wall's own bottom or top keeps its line on the flat face it sits on, so it comes back bigger or smaller to meet the moved edge (0.5.5; the card says the new radius); corner fillets between two walls keep their radius. |
 
 Tools are cut 0.02 mm proud of the faces they replace so the kernel never resolves two coincident surfaces, and
@@ -360,7 +360,9 @@ late) squares off a round boss on its side, the move Paul made by hand on his ow
 first real CATIA part, which the mesh clean-up had been refusing over two zero-area triangles; 0.5.8 (29/10)
 names the flared lip on that cowl and fills under it with a cone, the first fix proven on a real customer part;
 0.5.9 (same day) acts on Paul's first screenshots of it: slots are slots, round-overs are not fillets, a torus
-ring is one target, a smooth skin is not a drafted wall, and the mesh is twice as fine.
+ring is one target, a smooth skin is not a drafted wall, and the mesh is twice as fine; 0.5.10 (same day) puts
+the kernel's work behind a please-wait box in a worker process, so the window never freezes, and chamfers a
+ring fillet the kernel will not remove by filling its corner.
 
 First real part (20/10/2026, a 35k-triangle STL): the installed 0.1.0 sat at "operation 10" for ever. The frozen
 build was missing the `embreex` package metadata that its import reads, so trimesh fell back without a word to its
@@ -658,6 +660,32 @@ uses, fine on the generated parts), and a glue mode either does nothing or eats 
 stands 0.05 mm proud and the cut takes every time, after which check 06 reads the slot's ends as
 self-supporting. Not done: a convex round-over on a rim gets no fix of its own (a chamfer in its place would be
 the move, if the specks ever matter).
+
+0.5.10 (29/10/2026, Paul on 0.5.9: "when you click apply ... i want a Box to appear giving you progress bar on
+the fix instead of the screen just freesing", and the inner ring's three options all refused): two things.
+(1) The please-wait box. OpenCascade holds Python's interpreter lock for the whole of a boolean (measured: a
+2.5 s fuse let the main thread run 0.5 s in all), so a thread cannot keep the window painting. The kernel's work
+now runs in a worker PROCESS (`src/layerwise/fix/engine.py`): started on first use (the frozen app re-launches
+itself, `multiprocessing.freeze_support()` in app.py makes that work), kept alive between fixes, fed the current
+solid as a .brep file plus the target, option and parameters, and answering with the edited solid as .brep and
+its tessellation, so the window builds the new model without meshing again. While it works the wizard shows a
+modal box (`ui/please_wait.py`): "Please wait", what is being applied to what, the stage (starting the engine,
+sending the solid, working in the kernel, handing back), a bar that creeps within each stage so it is visibly
+alive, the elapsed seconds, and Cancel, which kills the worker (the next fix starts a fresh one). Measured on
+the generated parts: the first fix pays about 2.5 s to start the engine, later ones about 0.6 s over an
+in-window build, and the results match triangle for triangle. If the engine cannot start the wizard works in the
+window under the wait cursor as before. The headless checks keep building in-process. (2) The ring fillet. On
+the cowl Paul circled the whole raised lip and asked whether selecting the full feature would help; the real
+block is that the ring's outer neighbour is a cone over only 40 % of its circumference and blend surfaces
+elsewhere, which the defeaturing cannot extend, so it refuses. A concave fillet is a cove of material in an
+inside corner, and a chamfer's triangle holds that cove entirely: Chamfer now falls back to FUSING a triangle,
+read off the ring (torus centre, axis, radii), the flat face it is tangent to and the cone or cylinder on its
+other side, revolved about the ring's axis, its hypotenuse carried 0.3 mm past both walls into the material
+(a leg ending on a wall left a 0.02 mm sliver that check 10 called a thin spot) and its third vertex deep
+inside. On the cowl: check 03 clears, the solid stays valid, check 10 unchanged. check_fix calls the fallback
+directly on the slot part's boss-root ring as well (the shelf there was widened so the chamfer ring fits).
+Smaller fillet and Remove still need the removal and still say, honestly, that the kernel left the solid
+unchanged. Not done: the slicing preview and the rule runs themselves still happen in the window.
 
 Not yet done:
 

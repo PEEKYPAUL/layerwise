@@ -418,8 +418,26 @@ class FixWizard(QObject):
 
     # ---- preview ---------------------------------------------------------------------------------
     def _candidate(self, target: Target, opt: FixOption, params: dict[str, float]) -> Candidate:
+        """Build (or fetch) the candidate for one option. The kernel work runs in the fix engine's worker process
+        behind a please-wait box, so the window keeps painting and the box can cancel (Paul, 29/10/2026); if the
+        engine cannot start, the build runs here under the wait cursor as before."""
         key = (target.key, opt.id, tuple(sorted(params.items())))
         c = self._cache.get(key)
+        if c is not None:
+            return c
+        engine = self.win.fix_engine()
+        if engine is not None:
+            from layerwise.ui.please_wait import PleaseWait
+            box = PleaseWait(self.win, f"{opt.label} on {target.title}")
+            try:
+                c = engine.run(self.win.model, target, opt, params, target.rule_id, self.profile, tick=box.tick)
+            except Exception as exc:
+                c = None
+                self.win.statusBar().showMessage(f"The fix engine is not available ({exc}); working in the window instead.")
+            finally:
+                box.done_ok() if (c is not None and c.error != "cancelled") else box.accept()
+            if c is not None and c.error == "cancelled":
+                return c                                     # not cached: the user may try again
         if c is None:
             QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
             try:
@@ -427,7 +445,7 @@ class FixWizard(QObject):
                                     self._results.get(target.rule_id))
             finally:
                 QApplication.restoreOverrideCursor()
-            self._cache[key] = c
+        self._cache[key] = c
         return c
 
     def _preview(self) -> None:

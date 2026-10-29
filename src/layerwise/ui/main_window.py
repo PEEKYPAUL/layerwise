@@ -80,6 +80,7 @@ class MainWindow(QMainWindow):
         self.panel.previewSettingsChanged.connect(self._save_preview_settings)
         self.panel.scanFixRequested.connect(self.scan_and_fix)
         self.wizard: FixWizard | None = None
+        self._fix_engine = None                      # the worker process behind Scan and fix, started on first use
         self.viewport.legend.closeRequested.connect(self.exit_preview)
         QShortcut(QKeySequence(Qt.Key.Key_Escape), self, activated=self._escape)
         self._preview_cache: dict[str, engine.SliceResult] = {}
@@ -297,6 +298,22 @@ class MainWindow(QMainWindow):
     def _stop_wizard(self) -> None:
         if self.wizard is not None and self.wizard.active:
             self.wizard.stop()
+
+    def fix_engine(self):
+        """The fix engine (fix/engine.py): the kernel's work runs in its worker process behind a please-wait box
+        so the window never freezes (Paul, 29/10/2026). None if it cannot be made, and the wizard works inline."""
+        if self._fix_engine is None:
+            try:
+                from layerwise.fix.engine import FixEngine
+                self._fix_engine = FixEngine()
+            except Exception:
+                return None
+        return self._fix_engine
+
+    def shutdown_fix_engine(self) -> None:
+        if self._fix_engine is not None:
+            self._fix_engine.shutdown()
+            self._fix_engine = None
 
     def replace_model(self, model: LoadedModel) -> None:
         """Swap in an edited solid (Scan and fix Apply / Undo): same file, same camera, every check re-run."""

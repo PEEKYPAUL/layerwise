@@ -116,6 +116,26 @@ def check_part(name: str, kinds: list[str], profile: PrinterProfile) -> None:
         out.unlink(missing_ok=True)
 
 
+def check_fused_ring(profile: PrinterProfile) -> None:
+    """The chamfer's fallback for a ring fillet the kernel will not remove (Paul's cowl, 29/10/2026): a revolved
+    triangle fused into the corner. The slot part's boss-root ring removes fine, so the fallback is called directly
+    here: the solid must stay valid, check 03 must clear, and checks 01, 02 and 10 must not go red."""
+    from layerwise.fix.fillets import _fused_ring_chamfer
+    from layerwise.model.step_loader import check_shape
+    src = MODELS / "dfam_test_slot.step"
+    m = load_model(src)
+    t = next(x for x in targets_from(run(m, profile, ("03",))) if x.kind == "curved fillet")
+    print(f"== {src.name}: fused chamfer on {t.title}")
+    red_before = {rid for rid in ("01", "02", "10") if RULES[rid].run(m, profile).worst == Severity.FAIL}
+    shape = _fused_ring_chamfer(m, t, float(t.data["radius"]))
+    valid, n = check_shape(shape)
+    expect(valid and n == 1, f"fused chamfer: valid solid ({n} solid)")
+    new = m.rebuild_from_shape(shape)
+    expect(count_flagged(RULES["03"].run(new, profile), "curved fillet") == 0, "fused chamfer: clears check 03")
+    bad = [rid for rid in ("01", "02", "10") if RULES[rid].run(new, profile).worst == Severity.FAIL and rid not in red_before]
+    expect(not bad, "fused chamfer: checks 01, 02 and 10 no worse" + (f" (newly failing: {bad})" if bad else ""))
+
+
 def main() -> None:
     profile = PrinterProfile(layer_height_mm=0.2)
     only = {a for a in sys.argv[1:] if not a.startswith("--")}
@@ -123,6 +143,8 @@ def main() -> None:
         if only and not any(name == f"dfam_test_{a}.step" or name == a for a in only):
             continue
         check_part(name, kinds, profile)
+    if not only or "slot" in only:
+        check_fused_ring(profile)
     print("all good")
 
 

@@ -39,6 +39,10 @@ def ui_scale() -> float:
 
 
 def main(argv: list[str] | None = None) -> int:
+    # The fix engine runs the kernel in a second process (fix/engine.py). In the frozen app that process is this
+    # same exe re-launched; freeze_support() is what makes the re-launch act as the worker and return.
+    import multiprocessing
+    multiprocessing.freeze_support()
     argv = list(sys.argv if argv is None else argv)
 
     # View > UI size scales every widget, font and picture (and the 3D view's pixel ratio) through Qt's own
@@ -121,4 +125,6 @@ def main(argv: list[str] | None = None) -> int:
         else:
             QTimer.singleShot(3000, _grab)
 
-    return app.exec()
+    rc = app.exec()
+    win.shutdown_fix_engine()
+    return rc

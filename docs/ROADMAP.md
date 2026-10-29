@@ -74,6 +74,8 @@ there for looks can become a 2 mm fillet, a chamfer, or nothing at all, and the 
   resolve less).
 - Remove it: leave the sharp edge.
 - Skip.
+- A ring the kernel will not remove (0.5.10): Chamfer fuses a revolved triangle into the corner instead; the other
+  two say the kernel left the solid unchanged.
 
 **Fillets (check 04): a sharp edge the advisory lists**
 - Not in the wizard. The check never fails a part; adding fillets everywhere would change the design for no print gain.
