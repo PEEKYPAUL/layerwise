@@ -625,9 +625,8 @@ job in one fuse.
 
 Not yet done:
 
-- Scan and fix in the app window on the real cowl (0.5.8 proves the lip fix on it headlessly; the wizard's card,
-  the viewport and the report on it are Paul's to see), and on the sample test part with its hand-modelled steps
-  (the wizard should find nothing to do there). Paul's own part is an STL: a STEP of it would put the round-boss fix to a real test. The roadmap's three fix phases
+- Scan and fix on the sample test part with its hand-modelled steps (the wizard should find nothing to do there).
+  The real cowl has been through the wizard in the installed 0.5.8 (29/10, Paul: "Installed, looks right"). Paul's own part is an STL: a STEP of it would put the round-boss fix to a real test. The roadmap's three fix phases
   are in; what is left there is learned preferences, only if ever.
 - A drafted wall that meets a curved wall (a cylinder too big to be a fillet) or a chamfer at an angle other than
   45° has not been through the straightening step; such a neighbour is left to the kernel's own re-trim, and its
