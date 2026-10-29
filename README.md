@@ -29,7 +29,7 @@ what to change. Windows desktop app in the CDG 3D TECH colours.
 | 03 | Chamfers | Finds concave fillets (cylinder patches, torus faces in STEP) and flags the ones that run to horizontal under an overhang: a 45° chamfer there prints support-free. |
 | 04 | Fillets | Advisory. Lists sharp convex edge chains by length, bottom edges separately (elephant's foot); a 0.4 mm fillet or chamfer finishes them. Never fails a part. |
 | 05 | Draft angles | Planar walls tilted 0.5° to 6° from vertical with some height to them. Reports the top/bottom size difference. |
-| 06 | Horizontal holes | Recognises round holes (B-rep faces in STEP, least-squares cylinder fits in meshes). Horizontal ones are amber up to Ø8, red above. Vertical ones listed as OK. |
+| 06 | Horizontal holes | Recognises round holes (B-rep faces in STEP, least-squares cylinder fits in meshes). Horizontal ones are amber up to Ø8, red above. Vertical ones listed as OK. Slots too (0.5.9): two concave half-cylinders of one radius on parallel axes, arcs facing away from each other, are one obround whose rounded ends are crowns like a hole of its width; a horizontal slot is judged like that hole, and reads as self-supporting once nothing on its arcs leans down past 45°. |
 | 07 | Floating holes | A flat ceiling touching a vertical hole. A ring shoulder recessed into the part sags into the hole (red); the modelled two-step fix reads as bridged steps (green to 20 mm) with amber corner fillers. A hole that merely passes through an underside open to the air is not floating: through a bridge it lands on the bridged layer (green or amber with the span), through a cantilever or island the face itself needs support and reads grey here (checks 02 and 08 own it). A blind hole printed mouth-down is a small circular bridge, banded by its diameter. |
 | 08 | Custom supports | Groups everything 01, 02 and 03 failed into support regions, drops a ray to see what each stands on (plate: clean, part: scars), estimates the volume, draws the pillars. |
 | 09 | Orientation of part | Scores laying each large hull face down plus the six axes by support area and height. Pick one and click **Apply this orientation**; every check re-runs. |
@@ -229,6 +229,11 @@ When ISCC.exe is missing it says where it looked (`%ProgramFiles(x86)%\Inno Setu
   OCP's ~320 re-export subpackages are collected whole. `embreex` also needs its dist-info (`copy_metadata`): its
   import reads its own version, and without it trimesh silently loses embree (see Status). Unused Qt modules
   (WebEngine, Pdf, Qml, Quick, 3D, Charts, Multimedia, designer tooling) are excluded.
+- The fix engine (0.5.10, `src/layerwise/fix/engine.py`) runs the kernel's work for Scan and fix in a second
+  process, which in the frozen app is `LayerWise.exe` re-launched by `multiprocessing` (spawn). That only works
+  because `app.main()` calls `multiprocessing.freeze_support()` before anything else: the re-launched exe then
+  acts as the worker and returns instead of opening a second window. The worker is started on the first fix,
+  kept for the session, and killed on exit or Cancel. Checked by launching the built exe with `--fix`.
 - `installer\layerwise.iss`: installs to `Program Files\LayerWise` (or per-user when the installer is run
   without admin rights), Start Menu shortcut, optional desktop icon, optional "Open with" entries for STEP, STL,
   OBJ and 3MF (never the default handler), uninstaller.
