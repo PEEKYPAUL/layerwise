@@ -56,6 +56,7 @@ The options, every one a boolean cut by OpenCascade (`src/layerwise/fix/holes.py
 
 | Finding | Options |
 |---|---|
+| 06 Horizontal slot (0.5.9) | An obround through-hole with a horizontal axis: two concave half-cylinders of one radius on parallel axes, arcs facing away from each other (`slots()` in `rules/geometry.py`). Its rounded ends are crowns like a hole of the slot's width, its flat top a short bridge. **Teardrop the ends** (each crown re-cut as a 45° slope up to the flat top, or an apex over the top arc of an upright slot; recommended), **Oversize** (the slot cut a little wider; still amber). |
 | 06 Horizontal hole | **Teardrop** (45° apex on top, the bottom stays round; recommended over Ø8), **Oversize** by 0.05 to 1 mm (recommended at Ø8 and under; the check still marks it amber, it is still a horizontal hole), **Diamond** (apex top and bottom). |
 | 07 Floating hole | **Bridging steps** (a one-layer slot across the bore, then a one-layer square across the slot: Paul's hand-modelled fix, recommended; the check then reads the four corner fillers amber, nothing to change), **Countersink** (a 45° cone from the bore up to the hole; changes the seat of a bolt head). Only a shoulder recessed into the part is a target (0.5.3): a hole through an unsupported underside is that face's problem, grey, never queued. |
 | 01 Round boss on its side (0.5.6) | A cylinder sticking out of a wall with a horizontal axis, wrapping all the way round (`src/layerwise/fix/bosses.py`). **Square with chamfers** (the boss becomes a square of side 2r with a 45° chamfer on its four long edges, the round boss inscribed so nothing is lost; one fuse of an octagonal prism along the axis, then the coaxial hole through it cut again; recommended, Paul's own DfAM move), **Flat underside** (the round top and sides stay, the underside becomes a flat of the chosen width with 45° chamfers up to the round sides; one cut trimmed to the boss's own envelope). Either way a plain block of support sits under a flat face and comes away clean; the card notes that check 02 will read the flat as a cantilever. |
@@ -357,7 +358,9 @@ walls that meet fillets and chamfers, proven on the new complex draft part; 0.5.
 line on the plate when the wall's edge moves, asks on Finish, and puts Export STEP on the viewport; 0.5.6 (24/10,
 late) squares off a round boss on its side, the move Paul made by hand on his own part; 0.5.7 (25/10) loads the
 first real CATIA part, which the mesh clean-up had been refusing over two zero-area triangles; 0.5.8 (29/10)
-names the flared lip on that cowl and fills under it with a cone, the first fix proven on a real customer part.
+names the flared lip on that cowl and fills under it with a cone, the first fix proven on a real customer part;
+0.5.9 (same day) acts on Paul's first screenshots of it: slots are slots, round-overs are not fillets, a torus
+ring is one target, a smooth skin is not a drafted wall, and the mesh is twice as fine.
 
 First real part (20/10/2026, a 35k-triangle STL): the installed 0.1.0 sat at "operation 10" for ever. The frozen
 build was missing the `embreex` package metadata that its import reads, so trimesh fell back without a word to its
@@ -622,6 +625,39 @@ writes blended shells this way) are now labelled with their axis, where they wer
 check_brep, check_rotations (230) and check_fix (seven parts) green. Blender was weighed and turned down: it edits
 meshes, so there is no clean STEP back and both skins would need the same hand work; the B-rep boolean does the
 job in one fuse.
+
+0.5.9 (29/10/2026, Paul's three screenshots from the installed 0.5.8 on the cowl: "it select both halfs for
+editing instead of the full circle?", "can the fillet not just be removed easily and applied a chamfer", and an
+amber saw-tooth on the dome): four things, each run down on the kernel before it was touched. (1) The "R3.2
+fillet under an overhang" was the slot's rounded end: a concave half-cylinder that pierces the skin, whose long
+neighbours are the outer and inner skins themselves. Check 03 now asks whether a concave cylinder meets its
+neighbours tangent (the length-weighted dihedral across the patch's boundary, `boundary_dihedral`, under 30°)
+and leaves the square ones alone; check 06 pairs such half-cylinders (one radius, parallel axes, arcs facing
+away from each other) into a slot, lists a horizontal one like a hole of its width, and Scan and fix teardrops
+its ends (a 45° slope from each arc's 45° point up to the flat top, which is a short bridge and stays; an apex
+over the top arc of an upright slot) or oversizes it. (2) The hole's rounded lip is two torus rings, each split
+in halves by CATIA, and each half was a target: the pieces of one ring (same axis, centre and radii) are now one
+finding. The outer R2.5 ring is a CONVEX round-over on the rim, not a fillet under an overhang, and check 03 now
+checks concavity (normals toward the tube's centre circle) before calling a torus a fillet; its underside is
+check 01's, a few square millimetres of overhang on a 2.5 mm radius, which prints. The inner R1.0 ring is
+concave and stays, as one target. The chamfer failed because OCP 8's defeaturing is a SILENT no-op on these
+rings and on the slot end: it reports success and hands the solid back untouched, so the card then said no edge
+was recovered. The removal now counts faces and says the kernel left the solid unchanged. On the new generated
+slot part the ring at a boss root does come off (one circular edge recovered), and the full-size chamfer round
+it comes back with a topology slip that the kernel's ShapeFix mends, so the chamfer and fillet builders heal
+their result when the check fails. (3) The saw-tooth: triangles are coloured whole, and 0.25 rad angular
+deflection meshed the dome in strips up to 14° of slope wide against a 13° amber band. Now 0.10 rad: the cowl
+goes from 31,622 to 67,080 triangles, eight checks from 0.8 to 1.7 s. (4) Not in the screenshots but behind
+"1 of 109": check 05 listed the dome's 0.5° to 6° band as 78 drafted walls (115 at a finer mesh). On a STEP
+model only flat and conical faces can be drafted walls now. The cowl's queue goes from 89 targets to 7 (four
+horizontal holes, the flared lip, the slot, the inner ring); check_rules, check_brep, check_rotations and
+check_fix (eight parts, the new `dfam_test_slot.step` with a sideways slot, an upright slot and an R2 ring
+fillet) green. On the cowl itself the slot's teardrop first came back untouched: the kernel's cut is a silent
+no-op on this imported solid when a tool face runs 0.02 mm from an existing face (the margin every other tool
+uses, fine on the generated parts), and a glue mode either does nothing or eats the tool; the slot tool now
+stands 0.05 mm proud and the cut takes every time, after which check 06 reads the slot's ends as
+self-supporting. Not done: a convex round-over on a rim gets no fix of its own (a chamfer in its place would be
+the move, if the specks ever matter).
 
 Not yet done:
 

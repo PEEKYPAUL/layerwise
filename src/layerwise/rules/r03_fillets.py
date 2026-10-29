@@ -11,8 +11,10 @@ import numpy as np
 
 from layerwise.model import LoadedModel
 from layerwise.rules.base import Finding, PrinterProfile, Rule, RuleResult, Severity, region_centroid, worst_of
-from layerwise.rules.geometry import cylinders, overhang_angle
+from layerwise.rules.geometry import boundary_dihedral, cylinders, overhang_angle
 from layerwise.rules.r01_overhang import thresholds
+
+FILLET_MAX_EDGE_DEG = 30.0   # a blend meets its neighbours tangent; past this it is the wall of a hole, slot or pocket
 
 
 class ChamferVsFilletRule(Rule):
@@ -31,6 +33,8 @@ class ChamferVsFilletRule(Rule):
         for c in cylinders(model):
             if not c.concave or c.is_hole or c.radius > 50:
                 continue
+            if boundary_dihedral(mesh, c.tris) > FILLET_MAX_EDGE_DEG:
+                continue    # meets its neighbours square: the rounded end of a slot, say, which check 06 owns
             down = mesh.face_normals[c.tris][:, 2] < -1e-4
             if not down.any():
                 sev = Severity.OK
@@ -70,31 +74,53 @@ class ChamferVsFilletRule(Rule):
             findings.append(Finding(sev, title, detail, centroid=centroid, triangles=c.tris, area_mm2=c.area,
                                     kind=kind, value=float(c.radius), group=group, advice=advice, extra=extra))
 
-        if model.kind == "brep":
-            # Torus faces are fillets around curved edges; flag the ones that face down and exceed the limit
+        if model.kind == "brep" and model.face_ids is not None:
+            # Torus faces are fillets around curved edges, or round-overs on them. The pieces of one ring (CAD
+            # splits a ring in halves) make one finding; only a CONCAVE ring is a fillet under an overhang, a convex
+            # round-over facing down is a plain overhang and check 01's business (Paul's cowl, 29/10/2026)
+            rings: dict[tuple, list[int]] = {}
             for fid, info in model.faces.items():
-                if info.surface != "torus" or model.face_ids is None:
+                if info.surface != "torus" or info.axis is None or info.location is None:
                     continue
-                tris = np.flatnonzero(model.face_ids == fid)
+                ax = info.axis / max(float(np.linalg.norm(info.axis)), 1e-12)
+                if ax[np.argmax(np.abs(ax))] < 0:
+                    ax = -ax
+                key = (*np.round(ax, 3), *np.round(info.location, 2), round(info.radius or 0.0, 3), round(info.major or 0.0, 3))
+                rings.setdefault(key, []).append(fid)
+            for key, fids in rings.items():
+                tris = np.flatnonzero(np.isin(model.face_ids, fids))
                 if len(tris) == 0:
                     continue
                 down = mesh.face_normals[tris][:, 2] < -1e-4
                 if not down.any():
                     continue
+                info = model.faces[fids[0]]
+                ax = np.array(key[:3], dtype=float)
+                centre = np.array(key[3:6], dtype=float)
+                major = info.major or 0.0
+                p = mesh.triangles_center[tris]
+                q = p - centre
+                radial = q - np.outer(q @ ax, ax)
+                rn = np.maximum(np.linalg.norm(radial, axis=1), 1e-9)
+                outward = p - (centre + major * radial / rn[:, None])          # from the tube's centre circle
+                w = mesh.area_faces[tris]
+                if float(np.average(np.einsum("ij,ij->i", outward, mesh.face_normals[tris]), weights=w)) > 0:
+                    continue                                                    # convex: a round-over
                 worst_angle = float(angle[tris][down].max())
                 sev = Severity.FAIL if worst_angle > limit_deg else Severity.WARN if worst_angle > safe_deg else Severity.OK
                 if sev != Severity.OK:
                     n_bad += sev == Severity.FAIL
                     cats[tris] = int(sev)
                     r = info.radius or 0.0
+                    area = float(w.sum())
                     centroid = region_centroid(model, tris)
                     findings.append(Finding(sev, f"R{r:.1f} curved fillet facing down, runs to {worst_angle:.0f}°",
-                                            f"{info.area:.0f} mm² facing down past the limit. Use a chamfer instead.",
-                                            centroid=centroid, triangles=tris, area_mm2=float(info.area),
+                                            f"{area:.0f} mm² facing down past the limit. Use a chamfer instead.",
+                                            centroid=centroid, triangles=tris, area_mm2=area,
                                             kind="curved fillet", value=float(r),
                                             group="{n} curved fillets facing down, R{lo:.1f} to R{hi:.1f}",
                                             advice="{area:.0f} mm² in all, facing down past the limit. Use chamfers instead.",
-                                            extra={"fix": {"faces": [int(fid)], "radius": float(r),
+                                            extra={"fix": {"faces": [int(f) for f in fids], "radius": float(r),
                                                            "center": np.asarray(centroid, dtype=float), "axis": None}}))
 
         findings.sort(key=lambda f: (-int(f.severity), -f.area_mm2))

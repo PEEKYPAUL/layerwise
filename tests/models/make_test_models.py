@@ -18,6 +18,8 @@ Each model targets one rule (all of them are valid, watertight parts):
                           corner and top fillets, a top chamfer and concave base fillets (written through OpenCascade)
   dfam_test_bellmouth.step  Scan and fix on a flared lip: a 1.5 mm revolved shell shaped like a cowl inlet, whose
                           outer skin leaves the flat lip almost horizontal (written through OpenCascade)
+  dfam_test_slot.step     Scan and fix on slots: a wall with a sideways and an upright obround slot through it (check
+                          06, not check 03) and a boss hanging under a shelf with an R2 ring fillet at its root
 """
 from __future__ import annotations
 
@@ -510,6 +512,68 @@ def bellmouth_step(path: Path) -> None:
     writer.Write(str(path))
 
 
+def slot_step(path: Path) -> None:
+    """Slots and a ring fillet for Scan and fix (Paul's cowl, 29/10/2026): an 80 x 8 x 60 wall standing on the
+    plate with a sideways obround slot (6.4 wide, 14 long, elongated along X) and an upright one (6 wide, 12 tall)
+    through it along Y, so check 06 lists two horizontal slots (not check 03 two "fillets"); and a shelf off the
+    wall's face with a Ø16 boss hanging below it, the boss's root filleted R2: a concave torus facing down, check
+    03's curved fillet, one target however the kernel splits the ring.
+    """
+    from OCP.BRepAdaptor import BRepAdaptor_Curve
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
+    from OCP.BRepFilletAPI import BRepFilletAPI_MakeFillet
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
+    from OCP.GeomAbs import GeomAbs_Circle
+    from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+    from OCP.Interface import Interface_Static
+    from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
+    from OCP.TopAbs import TopAbs_EDGE
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS
+
+    def box(x0, y0, z0, x1, y1, z1):
+        return BRepPrimAPI_MakeBox(gp_Pnt(x0, y0, z0), gp_Pnt(x1, y1, z1)).Shape()
+
+    def cyl(r, p, d, h):
+        return BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(*p), gp_Dir(*d)), r, h).Shape()
+
+    def obround(cx, cz, r, spacing, sideways):
+        """Through the wall along Y: two Y cylinders and the box between them."""
+        if sideways:
+            a, b = (cx - spacing / 2, cz), (cx + spacing / 2, cz)
+            mid = box(a[0], -1, cz - r, b[0], 9, cz + r)
+        else:
+            a, b = (cx, cz - spacing / 2), (cx, cz + spacing / 2)
+            mid = box(cx - r, -1, a[1], cx + r, 9, b[1])
+        tool = BRepAlgoAPI_Fuse(cyl(r, (a[0], -1, a[1]), (0, 1, 0), 10), cyl(r, (b[0], -1, b[1]), (0, 1, 0), 10)).Shape()
+        return BRepAlgoAPI_Fuse(tool, mid).Shape()
+
+    shape = box(0, 0, 0, 80, 8, 60)
+    shape = BRepAlgoAPI_Cut(shape, obround(20, 20, 3.2, 7.0, True)).Shape()
+    shape = BRepAlgoAPI_Cut(shape, obround(50, 20, 3.0, 6.0, False)).Shape()
+    shape = BRepAlgoAPI_Fuse(shape, box(30, 7.5, 40, 70, 28, 48)).Shape()         # the shelf
+    shape = BRepAlgoAPI_Fuse(shape, cyl(8.0, (50, 18, 30), (0, 0, 1), 10.5)).Shape()  # the boss hanging below it
+    # R2 fillet on the circle where the boss meets the shelf's underside (radius 8, at z = 40)
+    mk = BRepFilletAPI_MakeFillet(shape)
+    face = getattr(TopoDS, "Edge_s", None) or TopoDS.Edge
+    ex = TopExp_Explorer(shape, TopAbs_EDGE)
+    while ex.More():
+        e = face(ex.Current())
+        c = BRepAdaptor_Curve(e)
+        if c.GetType() == GeomAbs_Circle:
+            circ = c.Circle()
+            if abs(circ.Radius() - 8.0) < 1e-6 and abs(circ.Location().Z() - 40.0) < 1e-6:
+                mk.Add(2.0, e)
+        ex.Next()
+    mk.Build()
+    if mk.IsDone():
+        shape = mk.Shape()
+    writer = STEPControl_Writer()
+    Interface_Static.SetCVal_s("write.step.schema", "AP214")
+    writer.Transfer(shape, STEPControl_AsIs)
+    writer.Write(str(path))
+
+
 def main(only: set[str] | None = None) -> None:
     """Write every model, or only the named ones (python make_test_models.py draft_complex)."""
     for name, fn in (("bracket", bracket), ("bridge", bridge), ("fillet", fillet), ("draft", draft),
@@ -521,7 +585,8 @@ def main(only: set[str] | None = None) -> None:
         m.export(out)
         print(f"wrote {out.name:24s} watertight={m.is_watertight!s:5s} extents={np.round(m.extents, 2)} faces={len(m.faces)}")
     for name, fn in (("holes", holes_step), ("bracket", bracket_step), ("fillet", fillet_step), ("draft", draft_step),
-                     ("draft_complex", draft_complex_step), ("boss", boss_step), ("bellmouth", bellmouth_step)):
+                     ("draft_complex", draft_complex_step), ("boss", boss_step), ("bellmouth", bellmouth_step),
+                     ("slot", slot_step)):
         if only and name not in only:
             continue
         step = HERE / f"dfam_test_{name}.step"

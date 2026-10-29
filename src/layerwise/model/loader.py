@@ -28,7 +28,8 @@ class FaceInfo:
     normal: np.ndarray | None = None  # planes: outward normal
     axis: np.ndarray | None = None    # cylinders / cones / tori: axis direction
     location: np.ndarray | None = None
-    radius: float | None = None
+    radius: float | None = None       # cylinders / spheres: the radius; tori: the minor (tube) radius
+    major: float | None = None        # tori: the major radius (axis to the tube's centre)
     area: float = 0.0
 
 

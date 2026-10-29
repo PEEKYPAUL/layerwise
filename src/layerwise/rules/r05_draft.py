@@ -81,6 +81,11 @@ class DraftAngleRule(Rule):
         mask = (tilt >= MIN_DRAFT_DEG) & (tilt <= MAX_DRAFT_DEG)
         for c in cylinders(model):
             mask[c.tris] = False
+        if model.kind == "brep" and model.face_ids is not None:
+            # A drafted wall is a flat face (or a tapered round boss, a cone). A smoothly curving skin passes through
+            # these angles on its way round and is not one (Paul's cowl, 29/10/2026: 78 "walls" on one dome)
+            flat_face = {i: info.surface in ("plane", "cone") for i, info in model.faces.items()}
+            mask &= np.array([flat_face.get(int(f), False) for f in model.face_ids], dtype=bool)
         # planar regions only: join neighbours across (nearly) flat edges
         flat = mesh.face_adjacency_angles <= math.radians(0.5)
         cats = np.full(len(mesh.faces), int(Severity.NEUTRAL), dtype=np.int8)

@@ -116,6 +116,12 @@ there for looks can become a 2 mm fillet, a chamfer, or nothing at all, and the 
 - Trim the lip flat: everything below that height comes off; a thin skin gets a feather edge inside (check 10 says so).
 - Skip.
 
+**Horizontal slot (check 06, 0.5.9): an obround through-hole on a horizontal axis, its rounded ends crowns like a hole**
+- Teardrop the ends: each crown re-cut as a 45° slope up to the slot's flat top (an apex over the top arc of an upright
+  slot); the flat top is a short bridge and stays. Recommended.
+- Oversize: the slot cut a little wider; the check still marks it amber.
+- Skip.
+
 **The other checks**
 - 01's other findings (sloped overhangs) and 02 (bridging) are shape problems, not feature problems; the fix is
   orientation or supports, which checks 08 and 09 already offer. 08, 09 and 10 are not in the wizard.

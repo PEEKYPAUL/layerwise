@@ -24,6 +24,8 @@ from layerwise.model import LoadedModel
 from layerwise.rules.base import PrinterProfile
 
 PROUD = 0.02          # mm a tool stands proud of the face it replaces
+SLOT_PROUD = 0.05     # the slot tool's margin: on an imported solid (Paul's cowl, 29/10/2026) a cut whose faces ran
+                      # 0.02 mm from the slot's flat sides came back silently unchanged; 0.05 takes every time
 OPEN_MARGIN = 1.0     # mm a tool runs past an open end of a hole so no skin is left
 
 
@@ -165,6 +167,103 @@ def build_diamond(model: LoadedModel, target: Target, params: dict) -> object:
     a = r * math.sqrt(2.0)
     pts = [(0.0, a), (s, s, (r, 0.0)), (s, -s), (0.0, -a), (-s, -s, (-r, 0.0)), (-s, s)]
     return _cut(o, model.shape, _profile_prism(o, hole, pts, arcs={1, 4}))
+
+
+# ---- horizontal slots (06) ---------------------------------------------------------------------
+
+class _Slot(_Hole):
+    """A slot's frame: the hole's, plus where the second arc centre lies in the profile plane."""
+
+    def __init__(self, model: LoadedModel, target: Target) -> None:
+        super().__init__(model, target)
+        across = _unit(target.data["across"])
+        self.spacing = float(target.data["spacing"])
+        self.e = (float(across @ self.u), float(across @ self.v))       # unit, from arc 1 to arc 2, in (u, v)
+
+    def centres(self) -> list[tuple[float, float]]:
+        h = self.spacing / 2.0
+        return [(-h * self.e[0], -h * self.e[1]), (h * self.e[0], h * self.e[1])]
+
+
+def _add(p, q, k=1.0):
+    return (p[0] + k * q[0], p[1] + k * q[1])
+
+
+def build_slot_teardrop(model: LoadedModel, target: Target, params: dict) -> object:
+    """Re-cut the whole slot a hair proud with its crowns roofed: a sideways slot gets a 45° slope from each arc's
+    45° point up to its flat top (a short bridge, which stays); an upright slot gets the classic apex over its top
+    arc. One prism of one profile, like the hole's teardrop, so the slopes leave the arcs tangent and the kernel
+    never has to trim a plane against a cylinder it almost touches. A slot tilted off level is roofed in its own
+    frame, near enough for a few degrees."""
+    o = _o()
+    slot = _Slot(model, target)
+    r = slot.radius + SLOT_PROUD
+    s = r / math.sqrt(2.0)
+    c1, c2 = slot.centres()
+    e = slot.e                                                             # from arc 1 to arc 2
+    n = (-e[1], e[0])                                                      # across the slot
+    if n[1] < 0:
+        n = (-n[0], -n[1])                                                 # pointing up
+    if abs(e[1]) < 0.5:
+        # Sideways: arc 1 bulges along -e, arc 2 along +e, the top side is +n
+        q = (e[0] + n[0], e[1] + n[1])                                     # the 45° direction between +e and +n
+        p45l = _add(_add(c1, e, -s), n, s)                                 # arc 1's 45° point (outer-top)
+        p45r = _add(_add(c2, e, s), n, s)
+        hitl = _add(p45l, q, r - s)                                        # up the 45° slope to the top side
+        hitr = _add(p45r, (-e[0] + n[0], -e[1] + n[1]), r - s)
+        botl, botr = _add(c1, n, -r), _add(c2, n, -r)
+        pts = [(botl[0], botl[1], _add(c1, e, -r)), p45l, hitl, hitr, (p45r[0], p45r[1], _add(c2, e, r)), botr]
+        return _cut(o, model.shape, _profile_prism(o, slot, pts, arcs={0, 4}))
+    # Upright: the top arc gets an apex; the sides and the bottom arc stay as they are
+    ct, cb = (c2, c1) if e[1] > 0 else (c1, c2)
+    up = (ct[0] - cb[0], ct[1] - cb[1])
+    L = math.hypot(*up)
+    up = (up[0] / L, up[1] / L)
+    left = (-up[1], up[0])
+    if left[0] > 0:
+        left = (-left[0], -left[1])
+    right = (-left[0], -left[1])
+    p45l, p45r = _add(ct, (-s, s)), _add(ct, (s, s))
+    apex = _add(ct, (0.0, r * math.sqrt(2.0)))
+    tl, tr = _add(ct, left, r), _add(ct, right, r)                         # where the straight sides meet the top arc
+    bl, br = _add(cb, left, r), _add(cb, right, r)
+
+    def mid(c, a, b):
+        d = (a[0] + b[0] - 2 * c[0], a[1] + b[1] - 2 * c[1])
+        k = math.hypot(*d)
+        return _add(c, (d[0] / k, d[1] / k), r)
+
+    pts = [(p45l[0], p45l[1], mid(ct, p45l, tl)), tl, (bl[0], bl[1], _add(cb, up, -r)), br,
+           (tr[0], tr[1], mid(ct, tr, p45r)), p45r, apex]
+    return _cut(o, model.shape, _profile_prism(o, slot, pts, arcs={0, 2, 4}))
+
+
+def build_slot_oversize(model: LoadedModel, target: Target, params: dict) -> object:
+    o = _o()
+    slot = _Slot(model, target)
+    r = slot.radius + float(params["extra"]) / 2.0
+    (a_u, a_v), (b_u, b_v) = slot.centres()
+    eu, ev = slot.e
+    nu, nv = -ev, eu                                                       # across the slot's width
+    pts = [(a_u + r * nu, a_v + r * nv),
+           (b_u + r * nu, b_v + r * nv, (b_u + r * eu, b_v + r * ev)),
+           (b_u - r * nu, b_v - r * nv),
+           (a_u - r * nu, a_v - r * nv, (a_u - r * eu, a_v - r * ev))]
+    return _cut(o, model.shape, _profile_prism(o, slot, pts, arcs={1, 3}))
+
+
+def slot_options(target: Target, profile: PrinterProfile) -> list[FixOption]:
+    return [
+        FixOption("teardrop", "Teardrop the ends",
+                  "Re-cuts each rounded end that is a crown with a 45° slope up to the slot's flat top (or an apex, "
+                  "for an upright slot). The flat top is a short bridge and stays; the bottom stays round.",
+                  build_slot_teardrop, recommended=True),
+        FixOption("oversize", "Oversize",
+                  "Cuts the slot a little wider so the sag at its rounded ends still leaves the size you need.",
+                  build_slot_oversize, params=[FixParam("extra", "Extra", 0.2, 0.05, 1.0, 0.05)],
+                  note="The check will still mark the slot amber: it is still a horizontal slot, just one that prints "
+                       "to size."),
+    ]
 
 
 def horizontal_hole_options(target: Target, profile: PrinterProfile) -> list[FixOption]:

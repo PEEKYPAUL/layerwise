@@ -39,6 +39,7 @@ PARTS = {
     "dfam_test_draft_complex.step": ["drafted wall"] * 14,
     "dfam_test_boss.step": ["round boss on its side", "horizontal hole"],
     "dfam_test_bellmouth.step": ["flared lip"],
+    "dfam_test_slot.step": ["horizontal slot", "horizontal slot", "curved fillet"],
 }
 
 
@@ -54,7 +55,8 @@ def run(model, profile, rids=WIZARD):
 
 def clean(res) -> bool:
     """No flagged target kinds left; check 07 may read amber for the corner fillers the steps create."""
-    return (count_flagged(res["06"], "horizontal hole") == 0 and count_flagged(res["07"], "floating hole") == 0
+    return (count_flagged(res["06"], "horizontal hole") == 0 and count_flagged(res["06"], "horizontal slot") == 0
+            and count_flagged(res["07"], "floating hole") == 0
             and count_flagged(res["01"], "round boss on its side") == 0 and count_flagged(res["01"], "flared lip") == 0
             and count_flagged(res["03"], "fillet under an overhang") == 0 and count_flagged(res["03"], "curved fillet") == 0
             and count_flagged(res["05"], "drafted wall") == 0 and res["07"].worst <= Severity.WARN)

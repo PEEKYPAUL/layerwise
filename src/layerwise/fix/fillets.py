@@ -71,6 +71,15 @@ def _edges(o, shape) -> list:
     return out
 
 
+def _count_faces(o, shape) -> int:
+    n = 0
+    ex = o["TopExp_Explorer"](shape, o["TopAbs_FACE"])
+    while ex.More():
+        n += 1
+        ex.Next()
+    return n
+
+
 def _edge_length(o, edge) -> float:
     return float(_static(o["GCPnts_AbscissaPoint"], "Length")(o["BRepAdaptor_Curve"](edge)))
 
@@ -116,6 +125,10 @@ class _Removal:
         if failed:
             raise ValueError("the kernel could not remove this fillet (it blends into something it cannot rebuild)")
         self.shape = op.Shape()
+        # OCP 8's defeaturing reports success and hands the solid back untouched when it cannot rebuild the
+        # neighbours (Paul's cowl, 29/10/2026): count the faces to tell
+        if _count_faces(o, self.shape) >= _count_faces(o, shape):
+            raise ValueError("the kernel could not remove this fillet (it left the solid unchanged)")
 
         # Images of the two neighbours in the new solid, and the edges they now share
         images = []
@@ -134,6 +147,18 @@ def build_remove(model: LoadedModel, target: Target, params: dict) -> object:
     return _Removal(model, target).shape
 
 
+def _healed(shape):
+    """A chamfer or fillet round a full circle can come back with a topology slip the kernel's own ShapeFix
+    mends (the R2 ring at a boss root, 29/10/2026); hand it the solid only when the check fails."""
+    from OCP.BRepCheck import BRepCheck_Analyzer
+    if BRepCheck_Analyzer(shape).IsValid():
+        return shape
+    from OCP.ShapeFix import ShapeFix_Shape
+    fx = ShapeFix_Shape(shape)
+    fx.Perform()
+    return fx.Shape()
+
+
 def build_chamfer(model: LoadedModel, target: Target, params: dict) -> object:
     rem = _Removal(model, target)
     o = rem._o
@@ -143,7 +168,7 @@ def build_chamfer(model: LoadedModel, target: Target, params: dict) -> object:
     mk.Build()
     if not mk.IsDone():
         raise ValueError("the kernel could not chamfer the recovered edge at that size")
-    return mk.Shape()
+    return _healed(mk.Shape())
 
 
 def build_fillet(model: LoadedModel, target: Target, params: dict) -> object:
@@ -155,7 +180,7 @@ def build_fillet(model: LoadedModel, target: Target, params: dict) -> object:
     mk.Build()
     if not mk.IsDone():
         raise ValueError("the kernel could not fillet the recovered edge at that radius")
-    return mk.Shape()
+    return _healed(mk.Shape())
 
 
 def fillet_options(target: Target, profile: PrinterProfile) -> list[FixOption]:

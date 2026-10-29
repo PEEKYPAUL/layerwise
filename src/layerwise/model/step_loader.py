@@ -14,9 +14,11 @@ import trimesh
 
 from layerwise.model.loader import FaceInfo
 
-# Tessellation quality: linear deflection in mm, angular deflection in radians.
+# Tessellation quality: linear deflection in mm, angular deflection in radians. 0.25 rad meshed a curved skin in
+# strips up to 14 degrees of slope wide, so a 13-degree amber band came out as a saw-tooth of whole triangles
+# (Paul's cowl, 29/10/2026); 0.10 costs about twice the triangles and keeps the bands' edges honest.
 LINEAR_DEFLECTION = 0.05
-ANGULAR_DEFLECTION = 0.25
+ANGULAR_DEFLECTION = 0.10
 
 
 def _static(cls, name: str):
@@ -146,6 +148,7 @@ def tessellate(shape) -> tuple[trimesh.Trimesh, np.ndarray, dict[int, FaceInfo]]
                     info.radius = float(geom.Radius())
                 elif stype == "torus":
                     info.radius = float(geom.MinorRadius())
+                    info.major = float(geom.MajorRadius())
             elif stype == "revolution":
                 # A profile curve swept round an axis (CATIA writes blended shells this way): axis + a point on it
                 ax = adaptor.AxeOfRevolution()

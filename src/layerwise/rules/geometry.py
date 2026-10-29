@@ -205,6 +205,81 @@ def cylinders(model: LoadedModel) -> list[Cylinder]:
     return cached(model, "cylinders", lambda: (_cylinders_brep(model) if model.kind == "brep" else _cylinders_mesh(model)))
 
 
+def boundary_dihedral(mesh: trimesh.Trimesh, tris: np.ndarray) -> float:
+    """Length-weighted mean dihedral angle (degrees) across the boundary of a patch of triangles: near zero where
+    the patch is tangent to its surroundings (a fillet), near 90 where it meets them square (the wall of a hole,
+    a slot or a pocket). The end caps of a fillet meet square too, but they are short and barely weigh."""
+    inset = np.zeros(len(mesh.faces), dtype=bool)
+    inset[tris] = True
+    adj = mesh.face_adjacency
+    rows = np.flatnonzero(inset[adj[:, 0]] ^ inset[adj[:, 1]])
+    if len(rows) == 0:
+        return 0.0
+    e = mesh.face_adjacency_edges[rows]
+    length = np.linalg.norm(mesh.vertices[e[:, 0]] - mesh.vertices[e[:, 1]], axis=1)
+    ang = np.degrees(mesh.face_adjacency_angles[rows])
+    return float(np.average(ang, weights=np.maximum(length, 1e-9)))
+
+
+@dataclass
+class Slot:
+    """An obround hole: two concave half-cylinders of one radius on parallel axes, their arcs facing away from
+    each other, joined by flat sides (Paul's cowl, 29/10/2026: check 03 had been calling each end a fillet)."""
+    tris: np.ndarray
+    axis: np.ndarray            # unit direction, along the slot
+    center: np.ndarray          # midway between the two arc centres, mid-length
+    radius: float               # of the arcs: the slot's width is 2 r
+    length: float               # along the axis
+    across: np.ndarray          # unit vector from one arc centre to the other (perpendicular to the axis)
+    spacing: float              # distance between the arc centres: the slot is spacing + 2 r long
+    area: float
+
+    @property
+    def width(self) -> float:
+        return 2.0 * self.radius
+
+    @property
+    def long(self) -> float:
+        return self.spacing + 2.0 * self.radius
+
+
+def slots(model: LoadedModel) -> list[Slot]:
+    return cached(model, "slots", lambda: _slots(model))
+
+
+def _slots(model: LoadedModel) -> list[Slot]:
+    mesh = model.mesh
+    cyls = [c for c in cylinders(model) if c.concave and 120.0 <= c.coverage_deg <= 240.0 and c.radius <= 25.0]
+    out: list[Slot] = []
+    used: set[int] = set()
+    for i, a in enumerate(cyls):
+        if i in used:
+            continue
+        for j in range(i + 1, len(cyls)):
+            b = cyls[j]
+            if j in used or abs(float(a.axis @ b.axis)) < 0.995 or abs(a.radius - b.radius) > 0.05:
+                continue
+            off = b.center - a.center
+            along = float(off @ a.axis)
+            perp = off - along * a.axis
+            d = float(np.linalg.norm(perp))
+            if d < 0.2 or d > 20.0 * a.radius or abs(along) > (a.length + b.length) / 2.0 + 0.5:
+                continue
+            e = perp / d
+            # Each arc bulges away from the other (its triangles sit on the far side of its own axis)
+            ca = mesh.triangles_center[a.tris].mean(axis=0) - a.center
+            cb = mesh.triangles_center[b.tris].mean(axis=0) - b.center
+            if float(ca @ e) > -0.3 * a.radius or float(cb @ e) < 0.3 * a.radius:
+                continue
+            tris = np.concatenate([a.tris, b.tris])
+            v = mesh.vertices[np.unique(mesh.faces[tris])] @ a.axis
+            out.append(Slot(tris, a.axis.copy(), (a.center + b.center) / 2.0, float(a.radius), float(v.max() - v.min()),
+                            e, d, float(a.area + b.area)))
+            used.update((i, j))
+            break
+    return out
+
+
 def _perp_basis(axis: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     helper = np.array([1.0, 0.0, 0.0]) if abs(axis[0]) < 0.9 else np.array([0.0, 1.0, 0.0])
     e1 = np.cross(axis, helper)
