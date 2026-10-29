@@ -24,7 +24,7 @@ what to change. Windows desktop app in the CDG 3D TECH colours.
 
 | # | Rule | What LayerWise does |
 |---|------|---------------------|
-| 01 | The 45° rule | Colours every sloped underside green / amber / red. Thresholds follow the layer height (see below). A chamfer or fillet in the bottom 0.5 mm is the elephant's-foot fix, not an overhang, and stays green. A round boss on its side (a convex cylinder with a horizontal axis) is listed as its own finding: its curved underside is awkward to support, and Scan and fix squares it off (0.5.6). |
+| 01 | The 45° rule | Colours every sloped underside green / amber / red. Thresholds follow the layer height (see below). A chamfer or fillet in the bottom 0.5 mm is the elephant's-foot fix, not an overhang, and stays green. A round boss on its side (a convex cylinder with a horizontal axis) is listed as its own finding: its curved underside is awkward to support, and Scan and fix squares it off (0.5.6). A flared lip (a revolved skin that leaves its flat lip almost horizontal, a bell mouth or a cowl inlet) is one finding too, with the skin's exact profile attached, and Scan and fix fills under it with a cone (0.5.8). |
 | 02 | Bridging | Finds flat undersides, walks their boundary to see which edges have material below, and measures the free span. Bridge (opposite or meeting anchors), short lip, cantilever or island. |
 | 03 | Chamfers | Finds concave fillets (cylinder patches, torus faces in STEP) and flags the ones that run to horizontal under an overhang: a 45° chamfer there prints support-free. |
 | 04 | Fillets | Advisory. Lists sharp convex edge chains by length, bottom edges separately (elephant's foot); a 0.4 mm fillet or chamfer finishes them. Never fails a part. |
@@ -59,6 +59,7 @@ The options, every one a boolean cut by OpenCascade (`src/layerwise/fix/holes.py
 | 06 Horizontal hole | **Teardrop** (45° apex on top, the bottom stays round; recommended over Ø8), **Oversize** by 0.05 to 1 mm (recommended at Ø8 and under; the check still marks it amber, it is still a horizontal hole), **Diamond** (apex top and bottom). |
 | 07 Floating hole | **Bridging steps** (a one-layer slot across the bore, then a one-layer square across the slot: Paul's hand-modelled fix, recommended; the check then reads the four corner fillers amber, nothing to change), **Countersink** (a 45° cone from the bore up to the hole; changes the seat of a bolt head). Only a shoulder recessed into the part is a target (0.5.3): a hole through an unsupported underside is that face's problem, grey, never queued. |
 | 01 Round boss on its side (0.5.6) | A cylinder sticking out of a wall with a horizontal axis, wrapping all the way round (`src/layerwise/fix/bosses.py`). **Square with chamfers** (the boss becomes a square of side 2r with a 45° chamfer on its four long edges, the round boss inscribed so nothing is lost; one fuse of an octagonal prism along the axis, then the coaxial hole through it cut again; recommended, Paul's own DfAM move), **Flat underside** (the round top and sides stay, the underside becomes a flat of the chosen width with 45° chamfers up to the round sides; one cut trimmed to the boss's own envelope). Either way a plain block of support sits under a flat face and comes away clean; the card notes that check 02 will read the flat as a cantilever. |
+| 01 Flared lip (0.5.8) | A revolved skin (a surface of revolution or a torus on a vertical axis, convex) that leaves its flat lip almost horizontal, so the ring at the bottom is an overhang right where support scars the surface; the skin's profile is read off the B-rep, so the height where it reaches the safe angle is exact (`src/layerwise/fix/flares.py`). **Fill under the flare** (a solid ring revolved about the lip's own axis: a cone at the chosen angle, 45° by default, from the lip's plane up to where the skin reaches that angle, meeting it tangent; one fuse; the opening, the inside and the height stay exactly as they are; recommended), **Extend the lip** (the same cone carried on below the lip until it reaches the opening's radius plus a small flat, so the lip keeps its own radius outside and the part grows longer by the drop), **Trim the lip flat** (one cut at that height; the part gets shorter and the opening wider, and on a thin skin the flat cut leaves a feather edge inside, which check 10 flags and the card says so). All three are bodies of revolution, so features blended into the skin higher up (a side hole) are never touched; notches cut into the lip band are filled by the first two. |
 | 03 Fillet under an overhang (0.5.1) | All three start by removing the fillet's faces with the kernel's defeaturing, which extends the faces either side until they meet on a sharp edge (`src/layerwise/fix/fillets.py`). **Chamfer** (a 45° chamfer on that edge, the fillet's size by default; recommended), **Smaller fillet** (a new radius; the check still flags it and the flat left behind can read as a cantilever on 02), **Remove** (the sharp corner). Curved (torus) fillets take the same options. |
 | 05 Drafted wall (0.5.2, fillets and chamfers 0.5.4) | The kernel's draft-angle operation turns the wall vertical about a horizontal pivot line and re-trims the faces either side (`src/layerwise/fix/drafts.py`). **From the bottom edge** (the bottom edge stays put, the top moves, the footprint on the plate is unchanged; recommended), **From the top edge** (the top edge stays put, the bottom moves, the top face keeps its size). The card says how far the moving edge goes and what the wall meets along its edges. A wall that meets fillets or chamfers (corner fillets, a filleted or chamfered top, a fillet at its base, a filleted pocket floor) has them lifted off first with the kernel's defeaturing, together with every blend they run into, is straightened, and gets them back; the pivot is the wall's true bottom or top edge once the fillets are gone. A fillet or chamfer on the wall's own bottom or top keeps its line on the flat face it sits on, so it comes back bigger or smaller to meet the moved edge (0.5.5; the card says the new radius); corner fillets between two walls keep their radius. |
 
@@ -355,7 +356,8 @@ tells a recessed shoulder from a hole through an unsupported underside; 0.5.4 (s
 walls that meet fillets and chamfers, proven on the new complex draft part; 0.5.5 (same night) keeps a base fillet's
 line on the plate when the wall's edge moves, asks on Finish, and puts Export STEP on the viewport; 0.5.6 (24/10,
 late) squares off a round boss on its side, the move Paul made by hand on his own part; 0.5.7 (25/10) loads the
-first real CATIA part, which the mesh clean-up had been refusing over two zero-area triangles.
+first real CATIA part, which the mesh clean-up had been refusing over two zero-area triangles; 0.5.8 (29/10)
+names the flared lip on that cowl and fills under it with a cone, the first fix proven on a real customer part.
 
 First real part (20/10/2026, a 35k-triangle STL): the installed 0.1.0 sat at "operation 10" for ever. The frozen
 build was missing the `embreex` package metadata that its import reads, so trimesh fell back without a word to its
@@ -594,11 +596,38 @@ mesh as the previous one left it. The cowl loads (31,622 triangles, watertight) 
 check_rules, check_brep, check_rotations and check_fix unchanged. Generated PDF reports next to the test models
 are ignored like the HTML ones.
 
+0.5.8 (29/10/2026, Paul on the cowl: "i am trying to see if i can resolve these problems in fusion 360 by importing
+the step file and deleting the bottom curved face to turn it flat"): the cowl's problem is its shape, not its file.
+It is a 1.5 mm skin revolved about its axis, a bell mouth whose outer surface leaves the flat lip almost
+horizontal (82° at the lip) and only reaches 48° 3.5 mm up; the side hole's blends start 10 mm up. Fusion's
+Delete Face fails on it because the healer has to extend both skins and the blends into the gap. Check 01 now
+lists such a band as a flared lip: a surface of revolution or a torus on a vertical axis, convex, flagged from its
+bottom edge, with the skin's (r, z) profile sampled off the B-rep attached to the finding, so the height where it
+reaches the safe angle is exact. Scan and fix offers three bodies of revolution about the lip's own axis
+(`src/layerwise/fix/flares.py`): Fill under the flare (a cone at the chosen angle, 45° by default, from the lip's
+plane up to where the skin reaches that angle, its inner boundary 0.3 mm inside the skin, fused; the opening, the
+inside and the height unchanged; recommended), Extend the lip (the cone carried on below the lip to the opening's
+radius plus a small flat; the part grows by the drop), Trim the lip flat (everything below that height cut off;
+on a thin skin the cut leaves a feather edge inside, which check 10 flags and the option's note admits). The new
+generated `dfam_test_bellmouth.step` (a 1.5 mm revolved shell with a quarter-ellipse flare, a straight band, a
+flange and a slot through the skin) is the first sheet-like test part, and check_fix proves all three options on
+it and the recommended one through the STEP round trip. On the real cowl, lip down (check 09's pick): one finding
+(Ø112, 82° at the lip, 48° at 3.5 mm); Fill clears it with the part's size unchanged, check 01's red area down from
+2361 to 30 mm² (the side hole's own blends), support from 3.5 to 1.5 cm³, the result watertight through a STEP
+round trip; Extend adds 9.1 mm of height; Trim takes 3.9 mm off and reddens check 10 as the note says. Found on
+the way: the loader never moved the B-rep face data when it seated a part on the plate, so a STEP drawn below
+z = 0 in its own frame (the cowl sits at z = -76) carried every axis location that far out; the generated parts
+all sit on z >= 0 and never showed it. Fixed in `model_from_shape`. Faces of type surface of revolution (CATIA
+writes blended shells this way) are now labelled with their axis, where they were "other". check_rules,
+check_brep, check_rotations (230) and check_fix (seven parts) green. Blender was weighed and turned down: it edits
+meshes, so there is no clean STEP back and both skins would need the same hand work; the B-rep boolean does the
+job in one fuse.
+
 Not yet done:
 
-- Scan and fix on a real customer part (the generated bracket is the most realistic so far, and its first rotation
-  found the 0.5.3 bug), and on the sample test part with its hand-modelled steps (the wizard should find nothing to
-  do there). Paul's own part is an STL: a STEP of it would put the round-boss fix to a real test. The roadmap's three fix phases
+- Scan and fix in the app window on the real cowl (0.5.8 proves the lip fix on it headlessly; the wizard's card,
+  the viewport and the report on it are Paul's to see), and on the sample test part with its hand-modelled steps
+  (the wizard should find nothing to do there). Paul's own part is an STL: a STEP of it would put the round-boss fix to a real test. The roadmap's three fix phases
   are in; what is left there is learned preferences, only if ever.
 - A drafted wall that meets a curved wall (a cylinder too big to be a fillet) or a chamfer at an angle other than
   45° has not been through the straightening step; such a neighbour is left to the kernel's own re-trim, and its

@@ -109,6 +109,13 @@ there for looks can become a 2 mm fillet, a chamfer, or nothing at all, and the 
 - Flat underside: the round top and sides stay, the underside becomes a flat with 45° chamfers up to the round sides.
 - Skip.
 
+**Flared lip (check 01, 0.5.8): a revolved skin that leaves its flat lip almost horizontal, the ring at the bottom an overhang**
+- Fill under the flare: a cone at the chosen angle from the lip's plane up to where the skin reaches that angle, fused
+  as a body of revolution about the lip's own axis; the opening, the inside and the height stay. Recommended.
+- Extend the lip: the cone carried on below the lip to the opening's radius plus a small flat; the part grows longer.
+- Trim the lip flat: everything below that height comes off; a thin skin gets a feather edge inside (check 10 says so).
+- Skip.
+
 **The other checks**
 - 01's other findings (sloped overhangs) and 02 (bridging) are shape problems, not feature problems; the fix is
   orientation or supports, which checks 08 and 09 already offer. 08, 09 and 10 are not in the wizard.

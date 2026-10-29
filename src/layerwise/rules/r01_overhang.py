@@ -18,6 +18,11 @@ A round boss on its side (a convex cylinder with a horizontal axis, wrapping all
 listed as its own finding: its curved underside is the overhang, and the DfAM fix is a shape, not a
 support (make it square with chamfered edges, or flatten its underside; Paul's own parts, 24/10/2026).
 Scan and fix offers both on a STEP model.
+
+A flared lip is the other shape finding (29/10/2026, Paul's cowl inlet): a surface of revolution or a torus on
+a vertical axis whose outer skin leaves the flat lip it starts from almost horizontal and only reaches the safe
+angle some millimetres up. The band at the bottom is one finding with the skin's exact profile attached, and
+Scan and fix fills under it with a cone, extends the lip, or trims it flat (fix/flares.py).
 """
 from __future__ import annotations
 
@@ -35,6 +40,8 @@ BOSS_MAX_R_MM = 30.0          # wider than this it is a round body, not a boss t
 BOSS_MIN_LEN_MM = 2.0
 ELEPHANT_FOOT_MM = 0.5        # a chamfer or fillet this low on the bottom edge is the elephant's-foot fix, not an overhang
 MIN_REPORT_AREA_MM2 = 2.0     # ignore specks smaller than this in the findings list
+LIP_PROFILE_SAMPLES = 160     # points along a revolved skin's profile, read off the B-rep
+LIP_BAND_SLACK_MM = 0.3       # flagged triangles this far above the station still belong to the lip band
 
 
 def thresholds(profile: PrinterProfile) -> tuple[float, float]:
@@ -43,6 +50,67 @@ def thresholds(profile: PrinterProfile) -> tuple[float, float]:
     safe = math.degrees(math.atan(0.50 * ratio))
     limit = math.degrees(math.atan(0.80 * ratio))
     return min(safe, 80.0), min(limit, 85.0)
+
+
+def _face_profile(model: LoadedModel, fid: int, axis: np.ndarray, foot: np.ndarray) -> np.ndarray | None:
+    """One face's (r, z) samples along its profile direction (v), read off the B-rep surface."""
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    face = model.brep_face(fid)
+    if face is None:
+        return None
+    ad = BRepAdaptor_Surface(face)
+    u = 0.5 * (ad.FirstUParameter() + ad.LastUParameter())
+    v0, v1 = ad.FirstVParameter(), ad.LastVParameter()
+    pts = []
+    for k in range(LIP_PROFILE_SAMPLES + 1):
+        p = ad.Value(u, v0 + (v1 - v0) * k / LIP_PROFILE_SAMPLES)
+        q = np.array([p.X(), p.Y(), p.Z()]) - foot
+        along = float(q @ axis)
+        pts.append((float(np.linalg.norm(q - along * axis)), float(p.Z())))
+    return np.array(pts)
+
+
+def _revolved_groups(model: LoadedModel) -> list[tuple[np.ndarray, np.ndarray, list[int], np.ndarray]]:
+    """Revolved B-rep faces (surfaces of revolution and tori) on a vertical axis, the pieces of one skin grouped
+    (same axis, same profile ends: the inner and outer skins of a shell share the axis but not the profile):
+    (axis pointing up, a point on the axis, face indices, the skin's (r, z) profile sorted by z)."""
+    if model.kind != "brep" or model.face_ids is None:
+        return []
+    groups: dict[tuple, tuple[np.ndarray, np.ndarray, list[int], list[np.ndarray]]] = {}
+    for fid, info in model.faces.items():
+        if info.surface not in ("revolution", "torus") or info.axis is None or info.location is None:
+            continue
+        ax = info.axis / max(float(np.linalg.norm(info.axis)), 1e-12)
+        if abs(float(ax[2])) < math.cos(math.radians(5)):
+            continue
+        if ax[2] < 0:
+            ax = -ax
+        foot = info.location - ax * float(info.location @ ax)
+        prof = _face_profile(model, fid, ax, foot)
+        if prof is None or len(prof) < 4:
+            continue
+        ends = sorted((tuple(np.round(prof[0], 1)), tuple(np.round(prof[-1], 1))))
+        key = (info.surface, *np.round(foot, 2), *ends[0], *ends[1])
+        if key not in groups:
+            groups[key] = (ax, foot, [], [])
+        groups[key][2].append(fid)
+        groups[key][3].append(prof)
+    out = []
+    for ax, foot, fids, profs in groups.values():
+        prof = np.vstack(profs)
+        prof = prof[np.argsort(prof[:, 1], kind="stable")]
+        keep = np.concatenate([[True], np.diff(prof[:, 1]) > 1e-4])
+        out.append((ax, foot, fids, prof[keep]))
+    return out
+
+
+def _station(prof: np.ndarray, angle_deg: float) -> int | None:
+    """Index of the lowest profile sample above which the skin never leans past angle_deg (None if never)."""
+    dr, dz = np.diff(prof[:, 0]), np.diff(prof[:, 1])
+    slope = np.degrees(np.arctan2(np.abs(dr), np.maximum(dz, 1e-9)))
+    bad = np.flatnonzero(slope > angle_deg)
+    i = int(bad[-1]) + 1 if len(bad) else 0
+    return i if i < len(prof) else None
 
 
 class OverhangRule(Rule):
@@ -112,6 +180,51 @@ class OverhangRule(Rule):
                 advice="Their curved undersides are awkward to support. Make them square with chamfered edges, or "
                        "flatten their undersides, so a plain block of support sits under a flat face.",
                 extra=extra))
+        for axis, foot, fids, prof in _revolved_groups(model):
+            tris = np.flatnonzero(np.isin(model.face_ids, fids))
+            flagged = tris[(cats[tris] >= int(Severity.WARN)) & ~taken[tris]]
+            if len(flagged) == 0 or len(prof) < 4:
+                continue
+            z_lip = float(prof[0, 1])
+            zc = mesh.triangles_center[flagged][:, 2]
+            if float(zc.min()) > z_lip + 1.0:
+                continue                                           # the band does not start at the skin's bottom edge
+            rel = mesh.triangles_center[flagged] - foot
+            radial = rel - np.outer(rel @ axis, axis)
+            if float(np.average(np.einsum("ij,ij->i", radial, normals[flagged]), weights=areas[flagged])) <= 0:
+                continue                                           # an inside skin leaning in: not this fix
+            i_safe = _station(prof, safe_deg - 0.5)
+            if not i_safe:
+                continue
+            z_safe, r_safe = float(prof[i_safe, 1]), float(prof[i_safe, 0])
+            band = flagged[zc <= z_safe + LIP_BAND_SLACK_MM]
+            area = float(areas[band].sum())
+            if len(band) == 0 or area < MIN_REPORT_AREA_MM2:
+                continue
+            taken[band] = True
+            sev = Severity.FAIL if (cats[band] == int(Severity.FAIL)).any() else Severity.WARN
+            worst = float(angle[band].max())
+            centroid = (mesh.triangles_center[band] * areas[band, None]).sum(axis=0) / area
+            r_lip = float(prof[0, 0])
+            vz = mesh.vertices[:, 2]
+            at_lip = np.flatnonzero(np.abs(vz - z_lip) <= 0.1)
+            rv = np.linalg.norm((mesh.vertices[at_lip] - foot) - np.outer((mesh.vertices[at_lip] - foot) @ axis, axis), axis=1)
+            inside = rv[rv <= r_lip + 0.05]
+            r_bore = float(inside.min()) if len(inside) else r_lip
+            h = z_safe - z_lip
+            findings.append(Finding(
+                sev, f"Flared lip Ø{2 * r_lip:.0f}, {worst:.0f}° at the lip, {safe_deg:.0f}° only {h:.1f} mm up",
+                f"This revolved skin leaves its flat lip almost horizontal and only reaches {safe_deg:.0f}° {h:.1f} mm "
+                f"up: {area:.0f} mm² of overhang in a ring right at the bottom, where support scars the surface. Fill "
+                f"under the flare with a cone (the opening and the inside stay as they are), extend the lip at the same "
+                f"angle, or trim the lip flat at that height.",
+                centroid=centroid, triangles=band, area_mm2=area, kind="flared lip", value=worst,
+                group="{n} flared lips, {lo:.0f}° to {hi:.0f}° at the lip",
+                advice=f"Their revolved skins leave the flat lip almost horizontal. Fill under each flare with a cone, "
+                       f"extend the lip, or trim it flat where the skin reaches {safe_deg:.0f}°.",
+                extra={"fix": {"axis": axis.copy(), "center": np.array([foot[0], foot[1], z_lip]), "z_lip": z_lip,
+                               "r_lip": r_lip, "r_bore": r_bore, "z_safe": z_safe, "r_safe": r_safe,
+                               "profile": prof.tolist(), "faces": [int(f) for f in fids]}}))
         for sev in (Severity.FAIL, Severity.WARN):
             for region in connected_regions(model, (cats == sev) & ~taken):
                 area = float(areas[region].sum())

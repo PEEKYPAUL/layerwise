@@ -36,7 +36,8 @@ def _ocp():
     from OCP.BRepGProp import BRepGProp
     from OCP.BRepMesh import BRepMesh_IncrementalMesh
     from OCP.GeomAbs import (GeomAbs_BezierSurface, GeomAbs_BSplineSurface, GeomAbs_Cone,
-                             GeomAbs_Cylinder, GeomAbs_Plane, GeomAbs_Sphere, GeomAbs_Torus)
+                             GeomAbs_Cylinder, GeomAbs_Plane, GeomAbs_Sphere, GeomAbs_SurfaceOfRevolution,
+                             GeomAbs_Torus)
     from OCP.gp import gp_Trsf
     from OCP.GProp import GProp_GProps
     from OCP.IFSelect import IFSelect_RetDone
@@ -86,6 +87,7 @@ def tessellate(shape) -> tuple[trimesh.Trimesh, np.ndarray, dict[int, FaceInfo]]
         o["GeomAbs_Cone"]: "cone",
         o["GeomAbs_Sphere"]: "sphere",
         o["GeomAbs_Torus"]: "torus",
+        o["GeomAbs_SurfaceOfRevolution"]: "revolution",
         o["GeomAbs_BezierSurface"]: "bezier",
         o["GeomAbs_BSplineSurface"]: "bspline",
     }
@@ -144,6 +146,12 @@ def tessellate(shape) -> tuple[trimesh.Trimesh, np.ndarray, dict[int, FaceInfo]]
                     info.radius = float(geom.Radius())
                 elif stype == "torus":
                     info.radius = float(geom.MinorRadius())
+            elif stype == "revolution":
+                # A profile curve swept round an axis (CATIA writes blended shells this way): axis + a point on it
+                ax = adaptor.AxeOfRevolution()
+                d, lp = ax.Direction(), ax.Location()
+                info.axis = np.array([d.X(), d.Y(), d.Z()])
+                info.location = np.array([lp.X(), lp.Y(), lp.Z()])
             elif stype == "sphere":
                 sp = adaptor.Sphere()
                 lp = sp.Location()

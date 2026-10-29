@@ -181,6 +181,11 @@ def model_from_shape(path: Path, shape, notes: list[str] | None = None) -> Loade
         seat = np.eye(4)
         seat[2, 3] = shift
         shape = transform_shape(shape, seat)
+        # The face data moves too (0.5.8: a CATIA part sitting at z = -76 in its own frame had every axis
+        # location 76 mm out, which the generated parts, all drawn on z >= 0, never showed)
+        for info in faces.values():
+            if info.location is not None:
+                info.location = info.location + np.array([0.0, 0.0, shift])
     return LoadedModel(path=path, mesh=mesh, kind="brep", face_ids=face_ids, faces=faces,
                        load_notes=notes, shape=shape)
 

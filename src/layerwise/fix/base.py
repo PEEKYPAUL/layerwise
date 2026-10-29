@@ -126,6 +126,9 @@ def options_for(target: Target, profile: PrinterProfile) -> list[FixOption]:
         return fillets.fillet_options(target, profile)
     if target.kind == "drafted wall":
         return drafts.draft_options(target, profile)
+    if target.kind == "flared lip":
+        from layerwise.fix import flares
+        return flares.flare_options(target, profile)
     return []
 
 

@@ -16,6 +16,8 @@ Each model targets one rule (all of them are valid, watertight parts):
                           a Ø6 hole through it (written through OpenCascade)
   dfam_test_draft_complex.step  Scan and fix on check 05: drafted bosses, pocket and rib whose walls meet convex
                           corner and top fillets, a top chamfer and concave base fillets (written through OpenCascade)
+  dfam_test_bellmouth.step  Scan and fix on a flared lip: a 1.5 mm revolved shell shaped like a cowl inlet, whose
+                          outer skin leaves the flat lip almost horizontal (written through OpenCascade)
 """
 from __future__ import annotations
 
@@ -452,6 +454,62 @@ def boss_step(path: Path) -> None:
     writer.Write(str(path))
 
 
+def bellmouth_step(path: Path) -> None:
+    """A thin revolved shell with a flared lip, the shape of a real cowl inlet (Paul, 29/10/2026): the first
+    sheet-like test part, where every earlier one is a chunky solid.
+
+    A 1.5 mm skin revolved about Z: a flat lip ring (Ø55 opening, 0.6 mm wide) at z = 0, from which the outer skin
+    flares out on a quarter-ellipse (tangent to the flat at the lip, vertical by z = 15, Ø80 there), a straight
+    Ø80 band up to z = 25 and a flange ring out to Ø90. Printed lip down, the outer skin leaves the lip almost
+    horizontal and only reaches 45° about 3 mm up: a ring of overhang right at the bottom, listed by check 01
+    as a flared lip. A slot through the skin higher up proves the lip fixes leave the rest alone.
+    """
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakeWire
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeRevol
+    from OCP.GeomAPI import GeomAPI_PointsToBSpline
+    from OCP.gp import gp_Ax1, gp_Dir, gp_Pnt
+    from OCP.Interface import Interface_Static
+    from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
+    from OCP.collections import Array1_gp_Pnt                 # OCP 8: TColgp_Array1OfPnt lives here
+
+    r_bore, r_lip, t = 27.5, 28.1, 1.5                     # the opening, where the skin leaves the flat, the skin
+    r_out, z_flare, z_top, r_flange = 40.1, 15.0, 25.0, 45.0
+
+    def flare(r0, run, z0, rise):
+        """A quarter-ellipse from (r0, z0), flat there, to (r0 + run, z0 + rise), vertical there, as a B-spline."""
+        n = 25
+        pts = Array1_gp_Pnt(1, n)
+        for i in range(n):
+            a = np.pi / 2 * i / (n - 1)
+            pts.SetValue(i + 1, gp_Pnt(r0 + run * np.sin(a), 0.0, z0 + rise * (1.0 - np.cos(a))))
+        return BRepBuilderAPI_MakeEdge(GeomAPI_PointsToBSpline(pts, 3, 8).Curve()).Edge()
+
+    def line(a, b):
+        return BRepBuilderAPI_MakeEdge(gp_Pnt(a[0], 0.0, a[1]), gp_Pnt(b[0], 0.0, b[1])).Edge()
+
+    wire = BRepBuilderAPI_MakeWire()
+    wire.Add(line((r_bore, 0.0), (r_lip, 0.0)))                                  # the lip ring
+    wire.Add(flare(r_lip, r_out - r_lip, 0.0, z_flare))                         # outer skin
+    wire.Add(line((r_out, z_flare), (r_out, z_top)))                            # outer band
+    wire.Add(line((r_out, z_top), (r_flange, z_top)))                           # flange underside
+    wire.Add(line((r_flange, z_top), (r_flange, z_top + t)))
+    wire.Add(line((r_flange, z_top + t), (r_out - t, z_top + t)))               # flange top
+    wire.Add(line((r_out - t, z_top + t), (r_out - t, z_flare)))                # inner band
+    inner = flare(r_lip, r_out - t - r_lip, t, z_flare - t)                    # inner skin, the outer one lifted by t
+    wire.Add(inner)                                                             # MakeWire orients it
+    wire.Add(line((r_lip, t), (r_bore, t)))                                     # top of the lip ring
+    wire.Add(line((r_bore, t), (r_bore, 0.0)))                                  # the opening
+    face = BRepBuilderAPI_MakeFace(wire.Wire(), True).Face()
+    shape = BRepPrimAPI_MakeRevol(face, gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)), 2.0 * np.pi).Shape()
+    slot = BRepPrimAPI_MakeBox(gp_Pnt(30.0, -3.0, 9.0), 20.0, 6.0, 4.0).Shape()  # a slot through the skin at +X
+    shape = BRepAlgoAPI_Cut(shape, slot).Shape()
+    writer = STEPControl_Writer()
+    Interface_Static.SetCVal_s("write.step.schema", "AP214")
+    writer.Transfer(shape, STEPControl_AsIs)
+    writer.Write(str(path))
+
+
 def main(only: set[str] | None = None) -> None:
     """Write every model, or only the named ones (python make_test_models.py draft_complex)."""
     for name, fn in (("bracket", bracket), ("bridge", bridge), ("fillet", fillet), ("draft", draft),
@@ -463,7 +521,7 @@ def main(only: set[str] | None = None) -> None:
         m.export(out)
         print(f"wrote {out.name:24s} watertight={m.is_watertight!s:5s} extents={np.round(m.extents, 2)} faces={len(m.faces)}")
     for name, fn in (("holes", holes_step), ("bracket", bracket_step), ("fillet", fillet_step), ("draft", draft_step),
-                     ("draft_complex", draft_complex_step), ("boss", boss_step)):
+                     ("draft_complex", draft_complex_step), ("boss", boss_step), ("bellmouth", bellmouth_step)):
         if only and name not in only:
             continue
         step = HERE / f"dfam_test_{name}.step"

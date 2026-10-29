@@ -28,8 +28,9 @@ RULES = {r.id: r for r in ALL_RULES}
 WIZARD = ("01", "03", "05", "06", "07")
 EXPECT_CLEARS = {"teardrop": True, "diamond": True, "oversize": False, "steps": True, "countersink": True,
                  "chamfer": True, "fillet": False, "remove": True, "top": True, "bottom": True,
-                 "square": True, "flat": True}
-MAY_REDDEN = {"remove": {"02"}, "fillet": {"02"}, "square": {"02"}, "flat": {"02"}}   # options whose note admits a knock-on finding
+                 "square": True, "flat": True, "fill": True, "extend": True, "trim": True}
+MAY_REDDEN = {"remove": {"02"}, "fillet": {"02"}, "square": {"02"}, "flat": {"02"},    # options whose note admits a knock-on finding
+              "trim": {"10"}}                                                           # a thin skin cut flat gets a feather edge inside
 PARTS = {
     "dfam_test_holes.step": ["horizontal hole", "floating hole"],
     "dfam_test_fillet.step": ["fillet under an overhang"],
@@ -37,6 +38,7 @@ PARTS = {
     "dfam_test_bracket.step": ["horizontal hole"] * 4 + ["floating hole"] * 2,
     "dfam_test_draft_complex.step": ["drafted wall"] * 14,
     "dfam_test_boss.step": ["round boss on its side", "horizontal hole"],
+    "dfam_test_bellmouth.step": ["flared lip"],
 }
 
 
@@ -53,7 +55,7 @@ def run(model, profile, rids=WIZARD):
 def clean(res) -> bool:
     """No flagged target kinds left; check 07 may read amber for the corner fillers the steps create."""
     return (count_flagged(res["06"], "horizontal hole") == 0 and count_flagged(res["07"], "floating hole") == 0
-            and count_flagged(res["01"], "round boss on its side") == 0
+            and count_flagged(res["01"], "round boss on its side") == 0 and count_flagged(res["01"], "flared lip") == 0
             and count_flagged(res["03"], "fillet under an overhang") == 0 and count_flagged(res["03"], "curved fillet") == 0
             and count_flagged(res["05"], "drafted wall") == 0 and res["07"].worst <= Severity.WARN)
 
