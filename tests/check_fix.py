@@ -25,10 +25,11 @@ from layerwise.rules import ALL_RULES, PrinterProfile, Severity                 
 
 MODELS = Path(__file__).resolve().parent / "models"
 RULES = {r.id: r for r in ALL_RULES}
-WIZARD = ("01", "03", "05", "06", "07")
+WIZARD = ("01", "02", "03", "05", "06", "07")
 EXPECT_CLEARS = {"teardrop": True, "diamond": True, "oversize": False, "steps": True, "countersink": True,
                  "chamfer": True, "fillet": False, "remove": True, "top": True, "bottom": True,
-                 "square": True, "flat": True, "fill": True, "extend": True, "trim": True}
+                 "square": True, "flat": True, "fill": True, "extend": True, "trim": True,
+                 "chamfer_under": True, "trim_lip": True}
 MAY_REDDEN = {"remove": {"02"}, "fillet": {"02"}, "square": {"02"}, "flat": {"02"},    # options whose note admits a knock-on finding
               "trim": {"10"}}                                                           # a thin skin cut flat gets a feather edge inside
 PARTS = {
@@ -40,6 +41,7 @@ PARTS = {
     "dfam_test_boss.step": ["round boss on its side", "horizontal hole"],
     "dfam_test_bellmouth.step": ["flared lip"],
     "dfam_test_slot.step": ["horizontal slot", "horizontal slot", "curved fillet"],
+    "dfam_test_lip.step": ["lip", "lip"],
 }
 
 
@@ -53,13 +55,21 @@ def run(model, profile, rids=WIZARD):
     return {rid: RULES[rid].run(model, profile) for rid in rids}
 
 
+def worst_but_lips(r) -> Severity:
+    """The worst finding that is not a lip: the lips are targets of their own, fixed one at a time, so the ones
+    still waiting must not count as check 02 going red because of a fix."""
+    sev = [f.severity for f in r.findings if f.kind != "lip"]
+    return max(sev) if sev else Severity.OK
+
+
 def clean(res) -> bool:
     """No flagged target kinds left; check 07 may read amber for the corner fillers the steps create."""
     return (count_flagged(res["06"], "horizontal hole") == 0 and count_flagged(res["06"], "horizontal slot") == 0
             and count_flagged(res["07"], "floating hole") == 0
             and count_flagged(res["01"], "round boss on its side") == 0 and count_flagged(res["01"], "flared lip") == 0
             and count_flagged(res["03"], "fillet under an overhang") == 0 and count_flagged(res["03"], "curved fillet") == 0
-            and count_flagged(res["05"], "drafted wall") == 0 and res["07"].worst <= Severity.WARN)
+            and count_flagged(res["05"], "drafted wall") == 0 and count_flagged(res["02"], "lip") == 0
+            and res["07"].worst <= Severity.WARN)
 
 
 def check_part(name: str, kinds: list[str], profile: PrinterProfile) -> None:
@@ -73,7 +83,7 @@ def check_part(name: str, kinds: list[str], profile: PrinterProfile) -> None:
     for t in targets:
         print(f"   [{t.rule_id}] {t.kind}: {t.title} at {t.where}")
     expect(sorted(t.kind for t in targets) == sorted(kinds), f"targets are {kinds}")
-    red_before = {rid for rid in ("01", "02", "10") if RULES[rid].run(m, profile).worst == Severity.FAIL}
+    red_before = {rid for rid in ("01", "02", "10") if worst_but_lips(RULES[rid].run(m, profile)) == Severity.FAIL}
 
     for t in targets:
         opts = options_for(t, profile)
@@ -85,7 +95,7 @@ def check_part(name: str, kinds: list[str], profile: PrinterProfile) -> None:
             expect(c.ok, f"{opt.label}: built in {dt:.2f}s" + (f" ({c.error})" if c.error else ""))
             expect(c.passes == EXPECT_CLEARS[opt.id], f"{opt.label}: {c.verdict}")
             others = {rid: RULES[rid].run(c.model, profile) for rid in ("01", "02", "10")}
-            bad = [rid for rid, r in others.items() if r.worst == Severity.FAIL and rid not in red_before
+            bad = [rid for rid, r in others.items() if worst_but_lips(r) == Severity.FAIL and rid not in red_before
                    and rid not in MAY_REDDEN.get(opt.id, set())]
             expect(not bad, f"{opt.label}: checks 01, 02 and 10 no worse" + (f" (newly failing: {bad})" if bad else ""))
 

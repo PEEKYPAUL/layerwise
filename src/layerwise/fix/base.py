@@ -5,7 +5,7 @@ geometry it measured in `Finding.extra["fix"]`, and the wizard never re-derives 
 that kind of target, with a few numbers the user can set. A Candidate is the result of trying one option: the
 edited solid, a rebuilt LoadedModel for the preview, and the rule's own verdict on it.
 
-Kernel work lives in the per-kind modules (holes.py); this file knows nothing about OpenCascade.
+Kernel work lives in the per-kind modules (holes.py, lips.py and the rest); this file knows nothing about OpenCascade.
 """
 from __future__ import annotations
 
@@ -131,6 +131,9 @@ def options_for(target: Target, profile: PrinterProfile) -> list[FixOption]:
     if target.kind == "flared lip":
         from layerwise.fix import flares
         return flares.flare_options(target, profile)
+    if target.kind == "lip":
+        from layerwise.fix import lips
+        return lips.lip_options(target, profile)
     return []
 
 

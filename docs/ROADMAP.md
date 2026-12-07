@@ -47,7 +47,7 @@ there for looks can become a 2 mm fillet, a chamfer, or nothing at all, and the 
 ## The wizard, step by step
 
 1. **Scan and fix** sits next to **Run Simulation** and is visible only when the loaded model is a STEP file. Pressing it
-   runs the checks if they have not run and builds the queue: every FAIL and WARN finding from checks 03, 05, 06 and 07,
+   runs the checks if they have not run and builds the queue: every FAIL and WARN finding from checks 03, 05, 06 and 07, the round bosses and flared lips of check 01 and the lips of check 02,
    grouped the way the findings list collates them.
 2. For each finding the camera flies to the faces (a short animated move, framed to the finding's bounding box) and the
    faces glow in the check's colour. The rest of the part dims.
@@ -124,9 +124,19 @@ there for looks can become a 2 mm fillet, a chamfer, or nothing at all, and the 
 - Oversize: the slot cut a little wider; the check still marks it amber.
 - Skip.
 
+**Lip (check 02, 0.5.13): a flat strip hanging out sideways from a plane wall, held along its inner edge, free along its outer edge**
+- Chamfer underneath: a triangular prism fused under the lip along its whole length, the slanted face from the
+  lip's outer bottom edge down to the wall at the chosen angle (45° by default, steeper if the wall is tall
+  enough). The lip's top, its outer face and the wall below stay. Recommended.
+- Trim the lip flush: the lip cut off level with the wall under it; the outer face moves in by the lip's width.
+- Skip.
+- Only a straight strip narrower than a quarter of its length off a vertical plane wall is a target; a curved rim,
+  a stepped edge or a wide shelf keeps its plain check 02 reading.
+
 **The other checks**
-- 01's other findings (sloped overhangs) and 02 (bridging) are shape problems, not feature problems; the fix is
-  orientation or supports, which checks 08 and 09 already offer. 08, 09 and 10 are not in the wizard.
+- 01's other findings (sloped overhangs) and 02's bridges, cantilevers and islands are shape problems, not feature
+  problems; the fix is orientation or supports, which checks 08 and 09 already offer. 08, 09 and 10 are not in
+  the wizard.
 
 ## The fix table
 
@@ -140,6 +150,8 @@ there for looks can become a 2 mm fillet, a chamfer, or nothing at all, and the 
 | Smaller fillet | Defeaturing, then a fillet at the new radius | Medium |
 | Remove a fillet | Defeaturing | Medium |
 | Straighten a drafted wall | Draft-angle operation back to vertical about the chosen edge, or rebuild the planar face | Medium, lower next to fillets |
+| Chamfer under a lip | Boolean fuse of a triangular prism along the lip | High |
+| Trim a lip | Boolean cut of a box | High |
 | Export | STEP writer | High |
 
 High means a boolean on a simple primitive, which the kernel does reliably on any solid. Medium means an operation that

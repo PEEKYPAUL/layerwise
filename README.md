@@ -27,7 +27,7 @@ Proprietary software, all rights reserved: see [LICENSE](LICENSE).
 | # | Rule | What LayerWise does |
 |---|------|---------------------|
 | 01 | The 45° rule | Colours every sloped underside green / amber / red. Thresholds follow the layer height (see below). A chamfer or fillet in the bottom 0.5 mm is the elephant's-foot fix, not an overhang, and stays green. A round boss on its side (a convex cylinder with a horizontal axis) is listed as its own finding: its curved underside is awkward to support, and Scan and fix squares it off (0.5.6). A flared lip (a revolved skin that leaves its flat lip almost horizontal, a bell mouth or a cowl inlet) is one finding too, with the skin's exact profile attached, and Scan and fix fills under it with a cone (0.5.8). |
-| 02 | Bridging | Finds flat undersides, walks their boundary to see which edges have material below, and measures the free span. Bridge (opposite or meeting anchors), short lip, cantilever or island. |
+| 02 | Bridging | Finds flat undersides, walks their boundary to see which edges have material below, and measures the free span. Bridge (opposite or meeting anchors), lip, short lip, cantilever or island. A narrow strip held along its whole inner edge by a wall (a lip off the top of a wall, closed by buttresses or not) is a lip judged by its width, not a bridge of its length (0.5.13), and when it is straight Scan and fix chamfers under it. |
 | 03 | Chamfers | Finds concave fillets (cylinder patches, torus faces in STEP) and flags the ones that run to horizontal under an overhang: a 45° chamfer there prints support-free. |
 | 04 | Fillets | Advisory. Lists sharp convex edge chains by length, bottom edges separately (elephant's foot); a 0.4 mm fillet or chamfer finishes them. Never fails a part. |
 | 05 | Draft angles | Planar walls tilted 0.5° to 6° from vertical with some height to them. Reports the top/bottom size difference. |
@@ -41,7 +41,7 @@ Proprietary software, all rights reserved: see [LICENSE](LICENSE).
 
 The repair wizard, 0.5.0 (phase 1 of [docs/ROADMAP.md](docs/ROADMAP.md)). STEP files only: the fixes edit the
 solid's faces, and a mesh has none to edit, so the button only appears for a STEP model. Press **Scan and fix**
-(or Ctrl+F) and the wizard queues every flagged finding of checks 03, 05, 06 and 07, and the round bosses of check 01,
+(or Ctrl+F) and the wizard queues every flagged finding of checks 03, 05, 06 and 07, the round bosses and flared lips of check 01, and the lips of check 02,
 flies the camera to each one, outlines
 it, and shows a card at the bottom-right of the view with the ways to fix it as tabs. The chosen option is cut into
 a copy of the solid straight away and drawn, in blue, over the faint original; the card says whether the check
@@ -63,6 +63,7 @@ The options, every one a boolean cut by OpenCascade (`src/layerwise/fix/holes.py
 | 07 Floating hole | **Bridging steps** (a one-layer slot across the bore, then a one-layer square across the slot: Paul's hand-modelled fix, recommended; the check then reads the four corner fillers amber, nothing to change), **Countersink** (a 45° cone from the bore up to the hole; changes the seat of a bolt head). Only a shoulder recessed into the part is a target (0.5.3): a hole through an unsupported underside is that face's problem, grey, never queued. |
 | 01 Round boss on its side (0.5.6) | A cylinder sticking out of a wall with a horizontal axis, wrapping all the way round (`src/layerwise/fix/bosses.py`). **Square with chamfers** (the boss becomes a square of side 2r with a 45° chamfer on its four long edges, the round boss inscribed so nothing is lost; one fuse of an octagonal prism along the axis, then the coaxial hole through it cut again; recommended, Paul's own DfAM move), **Flat underside** (the round top and sides stay, the underside becomes a flat of the chosen width with 45° chamfers up to the round sides; one cut trimmed to the boss's own envelope). Either way a plain block of support sits under a flat face and comes away clean; the card notes that check 02 will read the flat as a cantilever. |
 | 01 Flared lip (0.5.8) | A revolved skin (a surface of revolution or a torus on a vertical axis, convex) that leaves its flat lip almost horizontal, so the ring at the bottom is an overhang right where support scars the surface; the skin's profile is read off the B-rep, so the height where it reaches the safe angle is exact (`src/layerwise/fix/flares.py`). **Fill under the flare** (a solid ring revolved about the lip's own axis: a cone at the chosen angle, 45° by default, from the lip's plane up to where the skin reaches that angle, meeting it tangent; one fuse; the opening, the inside and the height stay exactly as they are; recommended), **Extend the lip** (the same cone carried on below the lip until it reaches the opening's radius plus a small flat, so the lip keeps its own radius outside and the part grows longer by the drop), **Trim the lip flat** (one cut at that height; the part gets shorter and the opening wider, and on a thin skin the flat cut leaves a feather edge inside, which check 10 flags and the card says so). All three are bodies of revolution, so features blended into the skin higher up (a side hole) are never touched; notches cut into the lip band are filled by the first two. |
+| 02 Lip (0.5.13) | A flat strip hanging out sideways from a plane wall, held along its whole inner edge (the wall under it) and free along its outer edge, closed at its ends or not: the overhanging top of a perimeter wall, a flange along a rim, the proud part of a wall thicker above than below. Read off the ceiling's boundary (`rules/r02_bridging.py`, `lip_geometry`): the inner and outer edges must both be straight, the wall under the inner edge vertical, and the strip narrower than a quarter of its length (`src/layerwise/fix/lips.py`). **Chamfer underneath** (one fuse of a triangular prism the lip's full length: a flat face from the lip's outer bottom edge down to the wall at the chosen angle, 45° by default and up to what the wall's height allows, so the overhang prints as a chamfer; the lip's top, its outer face and the wall below the chamfer are untouched; recommended), **Trim the lip flush** (one cut; the outer face moves in by the lip's width). The prism runs 0.3 mm past the wall, into the lip and into a buttress at a closed end, the cowl's lesson, so the fuse never silently does nothing. |
 | 03 Fillet under an overhang (0.5.1) | All three start by removing the fillet's faces with the kernel's defeaturing, which extends the faces either side until they meet on a sharp edge (`src/layerwise/fix/fillets.py`). **Chamfer** (a 45° chamfer on that edge, the fillet's size by default; recommended), **Smaller fillet** (a new radius; the check still flags it and the flat left behind can read as a cantilever on 02), **Remove** (the sharp corner). Curved (torus) fillets take the same options; where the kernel's defeaturing will not remove a ring (it hands the solid back untouched, which the code now detects), **Chamfer** falls back to fusing a revolved triangle into the corner instead, which holds the whole cove, so no removal is needed (0.5.10). |
 | 05 Drafted wall (0.5.2, fillets and chamfers 0.5.4) | The kernel's draft-angle operation turns the wall vertical about a horizontal pivot line and re-trims the faces either side (`src/layerwise/fix/drafts.py`). **From the bottom edge** (the bottom edge stays put, the top moves, the footprint on the plate is unchanged; recommended), **From the top edge** (the top edge stays put, the bottom moves, the top face keeps its size). The card says how far the moving edge goes and what the wall meets along its edges. A wall that meets fillets or chamfers (corner fillets, a filleted or chamfered top, a fillet at its base, a filleted pocket floor) has them lifted off first with the kernel's defeaturing, together with every blend they run into, is straightened, and gets them back; the pivot is the wall's true bottom or top edge once the fillets are gone. A fillet or chamfer on the wall's own bottom or top keeps its line on the flat face it sits on, so it comes back bigger or smaller to meet the moved edge (0.5.5; the card says the new radius); corner fillets between two walls keep their radius. |
 
@@ -372,7 +373,10 @@ ring is one target, a smooth skin is not a drafted wall, and the mesh is twice a
 the kernel's work behind a please-wait box in a worker process, so the window never freezes, and chamfers a
 ring fillet the kernel will not remove by filling its corner; 0.5.11 (same day) fixes that box in place and
 finds the wall for the filled chamfer by casting its line against the mesh, refusing a size that has no wall
-to reach.
+to reach; 0.5.12 (07/12) makes the built exe ignore the licence-gate switch; 0.5.13 (same day) reads the
+second real part, an 800 x 600 moulding panel from Creo, whose sixteen perimeter lips check 02 had been calling
+bridges, names them lips and chamfers under them, and unwraps the solid from the file's compound so the kernel
+will fuse into it at all.
 
 First real part (20/10/2026, a 35k-triangle STL): the installed 0.1.0 sat at "operation 10" for ever. The frozen
 build was missing the `embreex` package metadata that its import reads, so trimesh fell back without a word to its
@@ -715,6 +719,38 @@ biggest that fits ("up to about 1.3 mm fits" on the cowl). The rule records the 
 bore (`cap`) with the finding, unused for now. Pictures of the lip from outside and a measured section sketch
 were drawn off the mesh for Paul's decision. check_fix (eight parts + the fused-ring check), check_rules,
 check_rotations and check_brep green.
+
+0.5.12 (07/12/2026): the repository went public with a proprietary LICENSE, and `--no-licence-check`, visible in
+the source, is now honoured from source only; the built exe ignores it (see Licensing and Packaging).
+
+0.5.13 (07/12/2026, Paul's second real part: `MD_800X600`, an 800 x 600 x 90 moulding panel from Creo, AP242,
+648 faces, printed flat face down with its rib lattice up; his screenshot from below with arrows on the
+perimeter wall, "strange overhangs which I think could be turned into a 45 chamfer"). Sections through the wall
+showed what the arrows were on: the 4 mm perimeter wall turns outward at its top into an 8 mm lip, 4 mm thick,
+in sixteen stretches of 77 to 184 mm between buttresses at three wall heights. Three things came out of it.
+(1) Check 02 read every lip as a bridge of its full length ("23 bridges, 75 to 370 mm"), because the buttresses
+anchor both ends; its lines hang from the wall, not between the ends. A ceiling that is a cantilever, or a
+"bridge" whose far point is nearer an anchored edge than a quarter of its span, is now put to `lip_geometry`:
+if its anchored boundary runs straight along one long edge over most of its length, its free boundary runs
+straight along the other, the wall under the inner edge is vertical and the strip is narrower than a quarter
+of its length, it is a **lip** (red, judged by its width, with the geometry Scan and fix needs attached:
+frame, both edges, both ends and whether each meets material, the lip's top, how far the wall runs down);
+anything wider is a shelf and keeps its old reading. The reach itself was wrong on a coarse rectangle whose
+every corner touches an anchor (a lip closed at both ends read 0.0 mm): it now samples the free edges and the
+triangle centres too. (2) The lip fix, `fix/lips.py`: **Chamfer underneath** (a triangular prism fused under
+the lip along its whole length, the slanted face from the lip's outer bottom edge to the wall at the chosen
+angle, 45° to as steep as the wall's height allows; refuses honestly when the wall under the lip is too short,
+naming the steepest that fits) and **Trim the lip flush**; the prism runs 0.3 mm past the wall, into the lip
+and into a buttress at a closed end. On the panel: 16 lips found, every one chamfers (1 s each, 15 s in all),
+check 02 lists no lip after, checks 01 and 10 no worse, the STEP round trip clean; the trim works too.
+(3) Every fuse on the panel failed at first, even a box touching nothing, while cuts worked: the Creo file
+arrives as a compound holding the solid and an empty compound of presentation curves, and the kernel's
+booleans refuse to FUSE into a compound of mixed dimension (`BOPAlgo_AlertBOPNotAllowed`; the cowl was a bare
+solid, so every fix until now was spared). `read_step` now hands back the solid alone (several solids as a
+compound of solids only, a file with none as it came). New generated part `dfam_test_lip.step`: a wall with
+a lip closed at both ends by buttresses, a lower lip closed at one end, and a 1.5 mm lip that must stay a
+"short lip". check_fix (nine parts + the fused-ring check), check_rules, check_rotations (230) and check_brep
+green. The panel is a work part and lives off the repo.
 
 Not yet done:
 

@@ -574,6 +574,34 @@ def slot_step(path: Path) -> None:
     writer.Write(str(path))
 
 
+def lip_step(path: Path) -> None:
+    """Lips for Scan and fix (Paul's 800 x 600 panel, 07/12/2026): an 80 x 8 x 60 wall standing on the plate with
+    a buttress at each end, an 8 mm lip 4 mm thick along the top of its front face between the buttresses (closed
+    both ends, the panel's case), a lower 6 mm lip along the back face closed at one end by a block and free at the
+    other, and a 1.5 mm lip off a buttress that must stay a "short lip" (amber, no fix). Check 02 lists two lips
+    and one short lip."""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Fuse
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+    from OCP.gp import gp_Pnt
+    from OCP.Interface import Interface_Static
+    from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
+
+    def box(x0, y0, z0, x1, y1, z1):
+        return BRepPrimAPI_MakeBox(gp_Pnt(x0, y0, z0), gp_Pnt(x1, y1, z1)).Shape()
+
+    shape = box(0, 0, 0, 80, 8, 60)                                     # the wall
+    shape = BRepAlgoAPI_Fuse(shape, box(-6, 0, 0, 0, 16, 60)).Shape()   # buttresses, reaching out as far as the lip
+    shape = BRepAlgoAPI_Fuse(shape, box(80, 0, 0, 86, 16, 60)).Shape()
+    shape = BRepAlgoAPI_Fuse(shape, box(0, 8, 56, 80, 16, 60)).Shape()  # the front lip, 8 out, 4 thick, closed both ends
+    shape = BRepAlgoAPI_Fuse(shape, box(70, -6, 0, 80, 0, 60)).Shape()  # a block on the back, closing one end of the back lip
+    shape = BRepAlgoAPI_Fuse(shape, box(10, -6, 40, 70, 0, 44)).Shape() # the back lip, 6 out, one end closed, one free
+    shape = BRepAlgoAPI_Fuse(shape, box(-6, 16, 57, 0, 17.5, 60)).Shape()   # a 1.5 mm lip off a buttress: short, amber
+    writer = STEPControl_Writer()
+    Interface_Static.SetCVal_s("write.step.schema", "AP214")
+    writer.Transfer(shape, STEPControl_AsIs)
+    writer.Write(str(path))
+
+
 def main(only: set[str] | None = None) -> None:
     """Write every model, or only the named ones (python make_test_models.py draft_complex)."""
     for name, fn in (("bracket", bracket), ("bridge", bridge), ("fillet", fillet), ("draft", draft),
@@ -586,7 +614,7 @@ def main(only: set[str] | None = None) -> None:
         print(f"wrote {out.name:24s} watertight={m.is_watertight!s:5s} extents={np.round(m.extents, 2)} faces={len(m.faces)}")
     for name, fn in (("holes", holes_step), ("bracket", bracket_step), ("fillet", fillet_step), ("draft", draft_step),
                      ("draft_complex", draft_complex_step), ("boss", boss_step), ("bellmouth", bellmouth_step),
-                     ("slot", slot_step)):
+                     ("slot", slot_step), ("lip", lip_step)):
         if only and name not in only:
             continue
         step = HERE / f"dfam_test_{name}.step"

@@ -68,7 +68,40 @@ def read_step(path: Path) -> tuple[object, list[str]]:
     shape = reader.OneShape()
     if n_roots > 1:
         notes.append(f"STEP file had {n_roots} root shapes; they were merged into one model.")
-    return shape, notes
+    return _solids_only(shape, notes), notes
+
+
+def _solids_only(shape, notes: list[str]):
+    """The solid(s) alone, out of whatever else the file wrapped them with.
+
+    A Creo AP242 export (Paul's 800 x 600 panel, 07/12/2026) arrives as a compound holding the solid and a second,
+    empty compound of presentation curves. The kernel's booleans refuse to FUSE anything into a compound of mixed
+    dimension (BOPAlgo_AlertBOPNotAllowed, every fix option "could not build") while a CUT quietly works, so the
+    checks all passed and only Scan and fix failed. One solid becomes the model as a bare solid, as the cowl was;
+    several stay together in a compound of solids only; a file with no solid at all is left as it came.
+    """
+    from OCP.BRep import BRep_Builder
+    from OCP.TopAbs import TopAbs_COMPOUND, TopAbs_SOLID
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS_Compound
+    if shape.ShapeType() != TopAbs_COMPOUND:
+        return shape
+    solids = []
+    ex = TopExp_Explorer(shape, TopAbs_SOLID)
+    while ex.More():
+        solids.append(ex.Current())
+        ex.Next()
+    if not solids:
+        return shape
+    if len(solids) == 1:
+        return solids[0]
+    comp = TopoDS_Compound()
+    b = BRep_Builder()
+    b.MakeCompound(comp)
+    for sol in solids:
+        b.Add(comp, sol)
+    notes.append(f"STEP file holds {len(solids)} solids.")
+    return comp
 
 
 # ---- tessellation ----------------------------------------------------------------------------

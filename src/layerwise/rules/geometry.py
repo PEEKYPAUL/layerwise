@@ -160,7 +160,17 @@ def _ceilings(model: LoadedModel) -> list[Ceiling]:
                         kind, span, axis = "bridge", s, e
         reach, corner = 0.0, False
         if len(anchored):
-            reach = float(point_segment_distance(pts, anchored[:, :, :2]).max())
+            # The far point of a coarse rectangle is never a vertex when every corner touches an anchor (a lip
+            # closed at both ends read as reach 0): sample the free edges and the triangle centres as well
+            extra = [mesh.triangles_center[tris][:, :2]]
+            if len(free):
+                d = free[:, 1, :2] - free[:, 0, :2]
+                n = np.maximum((np.linalg.norm(d, axis=1) / 2.0).astype(int), 1)
+                for (a, b), k in zip(free[:, :, :2], n):
+                    f = np.linspace(0.0, 1.0, k + 2)[1:-1]
+                    extra.append(a + f[:, None] * (b - a))
+            reach_pts = np.vstack([pts, *extra])
+            reach = float(point_segment_distance(reach_pts, anchored[:, :, :2]).max())
             if kind == "cantilever" and _between_anchors(pts, anchored):
                 # anchored on edges that meet at an angle: lines run from one to the other, so it bridges;
                 # the span a straight bridge would need to reach the same far point is twice the reach
