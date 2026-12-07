@@ -1,0 +1,19 @@
+LayerWise
+Copyright (c) 2026 Paul Sharman. All rights reserved.
+
+This software, its source code, documentation, test models and assets (together "the Software") are
+proprietary and confidential.
+
+No licence, express or implied, is granted to any person or company to copy, clone, fork, download,
+modify, translate, reverse engineer, decompile, distribute, sublicense, sell, rent, host or otherwise
+use the Software or any part of it, in source or binary form, for any purpose, without prior written
+permission from the copyright holder.
+
+Being granted access to the repository that holds the Software does not grant any right in the Software.
+Any copy made in the course of such access must be deleted when that access ends.
+
+The Software is provided "as is", without warranty of any kind.
+
+Third-party components bundled with the Software are distributed under their own licences, which are
+unaffected by this notice: see engine/LICENSE.txt and engine/NOTICE.txt for the bundled slicing engine,
+and the notices shipped with each Python package in the installer.

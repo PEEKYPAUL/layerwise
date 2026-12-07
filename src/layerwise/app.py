@@ -80,8 +80,9 @@ def main(argv: list[str] | None = None) -> int:
     win = MainWindow()
     win.show()
 
-    # Licence: first run offers the trial, an ended trial asks for a key; "--no-licence-check" skips it for tests
-    if "--no-licence-check" not in argv:
+    # Licence: first run offers the trial, an ended trial asks for a key. "--no-licence-check" skips it for tests
+    # from source only: the frozen exe ignores the switch (the source is readable, the switch must not be a bypass).
+    if "--no-licence-check" not in argv or getattr(sys, "frozen", False):
         from layerwise import licence
         st = licence.status()
         if st.state != "licensed":

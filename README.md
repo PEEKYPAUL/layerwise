@@ -6,6 +6,8 @@
 ten rules of the DfAM cheat sheet, colours the model so you can see exactly where it breaks them, and tells you
 what to change. Windows desktop app in the CDG 3D TECH colours.
 
+Proprietary software, all rights reserved: see [LICENSE](LICENSE).
+
 > Design for the process, not against it.
 
 <p align="center">
@@ -156,7 +158,8 @@ the faces and say so in the model notes.
 `run.cmd path\to\model.step` opens a model straight away.
 `run.cmd model.stl --screenshot out.png` renders the window to a file and exits (used for smoke tests); add
 `--preview` to press Preview G-code first and grab once the toolpaths are up, which is how the frozen build's
-bundled slicing engine is checked (`dist\LayerWise\LayerWise.exe part.stp --no-licence-check --preview --screenshot out.png`),
+bundled slicing engine is checked (`dist\LayerWise\LayerWise.exe part.stp --preview --screenshot out.png`; the frozen exe
+ignores `--no-licence-check` since 0.5.12, so the build PC needs its own licence key or a live trial),
 or `--fix` to open Scan and fix on the loaded STEP and grab once the first preview is up. Run these bare: wrapped
 in Git Bash's `timeout` the window never renders and the grab never comes.
 
