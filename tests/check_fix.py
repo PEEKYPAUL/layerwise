@@ -42,6 +42,8 @@ PARTS = {
     "dfam_test_bellmouth.step": ["flared lip"],
     "dfam_test_slot.step": ["horizontal slot", "horizontal slot", "curved fillet"],
     "dfam_test_lip.step": ["lip", "lip"],
+    "dfam_test_tutorial.step": ["drafted wall"] * 4 + ["floating hole", "horizontal hole", "horizontal hole",
+                                "round boss on its side", "horizontal slot", "lip", "fillet under an overhang"],
 }
 
 

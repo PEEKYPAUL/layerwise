@@ -155,7 +155,7 @@ class FixCard(QFrame):
 
     def show_done(self, n_applied: int, can_undo: bool) -> None:
         self.lbl_head.setText("SCAN AND FIX   ·   done")
-        self.lbl_title.setText("Nothing left to fix on checks 03, 05, 06 and 07.")
+        self.lbl_title.setText("Nothing left to fix on checks 01, 02, 03, 05, 06 and 07.")
         self._set_options([], "")
         self.lbl_blurb.setText(f"{n_applied} fix{'es' if n_applied != 1 else ''} applied. Finish writes the fixed model to a "
                                "STEP file next to the original and lists the changes." if n_applied
@@ -485,6 +485,8 @@ class FixWizard(QObject):
         self._preview()
 
     # ---- actions ---------------------------------------------------------------------------------
+    applied = Signal()           # a fix landed (the tutorial listens)
+
     def _apply_candidate(self, c: Candidate, rerun: bool = True) -> bool:
         """Swap the fixed solid in. `rerun` False (a run of fixes) leaves the window's checks for the end."""
         if not c.ok:
@@ -493,6 +495,7 @@ class FixWizard(QObject):
         self.log.append(self.undo[-1][1])
         self.win.replace_model(c.model, rerun=rerun)
         self._rebuild_queue()
+        self.applied.emit()
         return True
 
     def apply(self) -> None:

@@ -7,7 +7,7 @@ import numpy as np
 import trimesh.transformations as tf
 from PySide6.QtCore import QSettings, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QAction, QDragEnterEvent, QDropEvent, QKeySequence, QShortcut
-from PySide6.QtWidgets import QApplication, QFileDialog, QMainWindow, QMessageBox, QProgressDialog, QSplitter
+from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMainWindow, QMessageBox, QProgressDialog, QSplitter
 
 from layerwise import APP_NAME, __version__, brand, licence, report
 from layerwise.model import LoadedModel, SUPPORTED_EXTENSIONS, load_model
@@ -39,6 +39,8 @@ class _SliceWorker(QThread):
 
 
 class MainWindow(QMainWindow):
+    modelTransformed = Signal()       # a rotation or orientation was applied (the tutorial listens)
+    wizardStarted = Signal()          # Scan and fix opened
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle(f"{APP_NAME} {__version__}")
@@ -80,6 +82,7 @@ class MainWindow(QMainWindow):
         self.panel.previewSettingsChanged.connect(self._save_preview_settings)
         self.panel.scanFixRequested.connect(self.scan_and_fix)
         self.wizard: FixWizard | None = None
+        self.tour = None                             # the running tutorial tour (ui/tutorial.py)
         self._fix_engine = None                      # the worker process behind Scan and fix, started on first use
         self.viewport.legend.closeRequested.connect(self.exit_preview)
         QShortcut(QKeySequence(Qt.Key.Key_Escape), self, activated=self._escape)
@@ -115,6 +118,9 @@ class MainWindow(QMainWindow):
         a = QAction("&Open model...", self)
         a.setShortcut(QKeySequence.StandardKey.Open)
         a.triggered.connect(self.open_dialog)
+        m.addAction(a)
+        a = QAction("Open the &sample part", self)
+        a.triggered.connect(self.open_sample_part)
         m.addAction(a)
         a = QAction("&Reload", self)
         a.setShortcut(QKeySequence("F5"))
@@ -226,6 +232,13 @@ class MainWindow(QMainWindow):
         o.addAction(a)
 
         h = self.menuBar().addMenu("&Help")
+        a = QAction("Start the &tutorial", self)
+        a.triggered.connect(lambda: self.start_tutorial("window"))
+        h.addAction(a)
+        a = QAction("&Fix a part (tutorial)", self)
+        a.triggered.connect(lambda: self.start_tutorial("fix"))
+        h.addAction(a)
+        h.addSeparator()
         a = QAction("&Licence...", self)
         a.triggered.connect(lambda: self.show_licence())
         h.addAction(a)
@@ -290,6 +303,7 @@ class MainWindow(QMainWindow):
         self.wizard = FixWizard(self)
         self.wizard.closed.connect(self._on_wizard_closed)
         self.wizard.start()
+        self.wizardStarted.emit()
 
     def _on_wizard_closed(self) -> None:
         self.wizard = None
@@ -422,6 +436,7 @@ class MainWindow(QMainWindow):
         self._run_rules()
         self._sync_transform_panel()
         self.statusBar().showMessage(message)
+        self.modelTransformed.emit()
 
     def _sync_transform_panel(self, rotation: np.ndarray | None = None) -> None:
         """Show the rotation since load as static XYZ Euler angles, plus the current size."""
@@ -522,6 +537,40 @@ class MainWindow(QMainWindow):
             self.act_wire.blockSignals(True)
             self.act_wire.setChecked(on)
             self.act_wire.blockSignals(False)
+
+    # ---- tutorial --------------------------------------------------------------------------------
+    def offer_tutorial(self) -> None:
+        """The welcome card, once per PC (ui/tutorial.py): after the licence box on a first start."""
+        from layerwise.ui import tutorial
+        s = tutorial.settings()
+        if s.value(tutorial.OFFERED_KEY, ""):
+            return
+        s.setValue(tutorial.OFFERED_KEY, "1")
+        dlg = tutorial.WelcomeDialog(self)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            self.start_tutorial("window")
+
+    def start_tutorial(self, which: str) -> None:
+        from layerwise.ui import tutorial
+        if self.tour is not None and self.tour.active:
+            self.tour.finish(False)
+        if not self.licence_ok():
+            return
+        self.tour = tutorial.window_tour(self) if which == "window" else tutorial.fix_tour(self)
+        self.tour.finished.connect(lambda done, w=which: self._tour_finished(w, done))
+        self.tour.start()
+
+    def _tour_finished(self, which: str, completed: bool) -> None:
+        self.tour = None
+        if which == "window" and completed:
+            self.start_tutorial("fix")
+        else:
+            self.statusBar().showMessage("Tutorial closed. Both tours are in Help; the sample part is under File.")
+
+    def open_sample_part(self) -> None:
+        from layerwise.ui.tutorial import bracket_path
+        if self.licence_ok():
+            self.open_path(bracket_path())
 
     # ---- licence ---------------------------------------------------------------------------------
     def licence_ok(self) -> bool:

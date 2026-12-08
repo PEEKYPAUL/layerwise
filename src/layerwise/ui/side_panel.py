@@ -168,6 +168,7 @@ class SidePanel(QWidget):
 
         # ---- printer profile
         gb = QGroupBox("PRINTER PROFILE")
+        self.grp_profile = gb
         form = QFormLayout(gb)
         form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
         form.setHorizontalSpacing(10)
@@ -196,6 +197,7 @@ class SidePanel(QWidget):
 
         # ---- rules
         gb2 = QGroupBox("DfAM CHECKS")
+        self.grp_checks = gb2
         rl = QVBoxLayout(gb2)
         rl.setSpacing(2)
         # The thickness check (10) sits in the list but starts unticked and Run Simulation leaves it as set: it
@@ -225,6 +227,7 @@ class SidePanel(QWidget):
 
         # ---- print preview (what the slicing engine is asked to slice with)
         gbp = QGroupBox("PRINT PREVIEW")
+        self.grp_preview = gbp
         pf = QFormLayout(gbp)
         pf.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
         pf.setHorizontalSpacing(10)
@@ -282,6 +285,7 @@ class SidePanel(QWidget):
 
         # ---- show in viewport
         gb3 = QGroupBox("COLOUR THE MODEL BY")
+        self.grp_colour = gb3
         cl = QVBoxLayout(gb3)
         self.cmb_active = QComboBox()
         self.cmb_active.addItem("Plain model", "")
@@ -316,6 +320,7 @@ class SidePanel(QWidget):
 
         # ---- orientation
         gb4 = QGroupBox("ORIENTATION")
+        self.grp_orient = gb4
         ol = QVBoxLayout(gb4)
         ol.setSpacing(6)
         modes = QHBoxLayout()

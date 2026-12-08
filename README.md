@@ -79,6 +79,20 @@ holes test part (`tests\check_fix.py`), and the bracket test part (six targets, 
 through a boss and the wall on one axis) goes fully clean on 06 and 07 through the wizard: four teardrops and two
 pairs of steps, 0.05 to 0.1 s per candidate.
 
+## First-run tutorial
+
+On a first start, once the licence box is out of the way (trial started or key entered), a welcome card offers
+**Start the tutorial** (0.6.0, `src/layerwise/ui/tutorial.py`). Two tours, both in Help from then on: **Start the
+tutorial** walks the window in eleven coach-mark steps (the window dims, one area is lit, a card beside it says
+what it is for; Enter is Next, Esc is Skip), and **Fix a part** loads the tutorial bracket, an injection-moulded
+wall bracket that fails every check (`assets/tutorial/bracket.step`, also under File > Open the sample part), and
+walks orbiting, the rings, Lay on face, Auto-orient and Reset, Scan and fix with every kind of fix, Finish, the
+G-code preview and the report. Try-it steps keep the lit area live to the mouse and wait for the window's own
+signal (a rotation applied, the wizard opened, the queue emptied) before Next lights up; "Do it for me" on each
+calls the same method a click would. Targets are the window's own widgets, so UI size and window size do not
+matter; nothing in the window itself changes for the tour, which is one translucent widget over it. The welcome
+card is shown once per PC (`tutorial/offered` in the settings).
+
 ## How it works
 
 - **Left pane:** printer profile (layer height and nozzle; the line width is nozzle x 1.125), one toggle per rule with a
@@ -378,7 +392,8 @@ second real part, an 800 x 600 moulding panel from Creo, whose sixteen perimeter
 bridges, names them lips and chamfers under them, and unwraps the solid from the file's compound so the kernel
 will fuse into it at all; 0.5.14 (08/12) draws the selected finding on an overlay layer so it
 reads through the model and the preview; 0.5.15 (same day) keeps one please-wait box up for Apply to all, counting
-the fixes, and re-runs the checks once at the end.
+the fixes, and re-runs the checks once at the end; 0.6.0 (same day) adds the first-run tutorial: a welcome card,
+two coach-mark tours and a sample bracket that fails every check.
 
 First real part (20/10/2026, a 35k-triangle STL): the installed 0.1.0 sat at "operation 10" for ever. The frozen
 build was missing the `embreex` package metadata that its import reads, so trimesh fell back without a word to its
@@ -774,6 +789,22 @@ the bar is the run's own progress (3 / 16) with each fix's kernel stages creepin
 stops after the fix in hand (the ones applied stay, Undo takes them back one at a time). The window's checks
 no longer re-run after every fix of the run, which is where the second flashing box ("Reapplying DfAM checks")
 came from; they run once at the end. On the panel the 16 chamfers took 29 s with one box and one re-run.
+
+0.6.0 (08/12/2026, Paul: "Look and feel for first time users... a welcome screen... highlights areas of the UI...
+a part appears on the build plate... prompts the user through the fixing wizard... available in the options at
+the top"; the plan in docs/TUTORIAL-PLAN.md, approved with its picks). The first-run tutorial, see the section
+above: the welcome card (the bracket's silhouette turning from red to green, drawn by the app), the coach overlay
+(one translucent widget over the window with a rounded cut-out round the target widget, masked out of the widget
+on try-it steps so the real control gets the clicks, re-laid on resize and on a timer), the window tour and the
+fix-a-part tour. The tutorial bracket (`tutorial_bracket_step` in the generator, 90 x 60 x 6 plate lying flat as
+moulded): a drafted boss (05, four walls at 2°), a Ø6 fixing hole with a counterbore from below (07), a 0.7 mm
+rib (10), a 4 mm wall carrying a Ø8 horizontal hole, a 6 x 14 slot, a Ø14 round boss on its side with a Ø6 hole,
+an 8 mm lip along its top, and a 20 mm shelf with an R6 fillet underneath (03) and a 65° wedge under its front
+edge (01); check_rules lists every check red or amber on it, check_fix (ten parts now) clears its eleven targets
+through the STEP round trip. Both tours run end to end in the real window in both themes, driven through their
+own Do-it-for-me hooks. New: `modelTransformed` and `wizardStarted` signals on the window, `applied` on the
+wizard, the panel's group boxes as attributes, File > Open the sample part, Help > Start the tutorial and Fix a
+part; the smoke test's `--screenshot` runs skip the welcome card.
 
 Not yet done:
 

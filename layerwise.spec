@@ -43,6 +43,7 @@ datas = [
     (str(ROOT / "assets" / "branding" / "layerwise-icon-256.png"), str(Path("assets") / "branding")),
     (str(ROOT / "assets" / "ui"), str(Path("assets") / "ui")),
     (str(ROOT / "assets" / "cheatsheet"), str(Path("assets") / "cheatsheet")),
+    (str(ROOT / "assets" / "tutorial"), str(Path("assets") / "tutorial")),
 ]
 # The slicing engine ships inside the app (engine\ in the repo, made by tools\make_engine.py; git-ignored,
 # 157 MB). It is copied as data, untouched, into _internal\engine\ and found there by slicer/engine.py.

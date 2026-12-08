@@ -87,6 +87,9 @@ def main(argv: list[str] | None = None) -> int:
         st = licence.status()
         if st.state != "licensed":
             win.show_licence(first_run=st.state == "none")
+        if licence.status().allowed and "--screenshot" not in argv:
+            from PySide6.QtCore import QTimer
+            QTimer.singleShot(300, win.offer_tutorial)      # the welcome card, once per PC (ui/tutorial.py)
 
     # Optional: a model path on the command line
     for arg in argv[1:]:

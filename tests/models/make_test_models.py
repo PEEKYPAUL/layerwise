@@ -602,6 +602,130 @@ def lip_step(path: Path) -> None:
     writer.Write(str(path))
 
 
+def tutorial_bracket_step(path: Path) -> None:
+    """The tutorial's sample part (Paul, 08/12/2026: "a part that fails on all DfAM requirements... some form of
+    injection moulded wall bracket"): a 90 x 60 x 6 back plate lying flat, as moulded, with every kind of thing
+    the ten checks look for and every kind of fix Scan and fix knows.
+
+      drafted boss      20 x 20 x 12 on the plate, its four walls drafted 2 deg (check 05, four "drafted walls")
+      fixing hole       dia 6 through the plate with a dia 10 counterbore from below (07, "floating hole")
+      thin rib          a 0.7 mm fin 14 tall (10, thin wall)
+      the wall          a 4 mm wall 34 tall along X, square to the plate, carrying:
+        dia 8 hole      along Y through it (06, "horizontal hole")
+        slot            6 x 14 sideways through it (06, "horizontal slot")
+        round boss      dia 14 on its side off the back of the wall with a dia 6 hole (01 "round boss", 06 hole)
+        lip             8 mm out, 4 thick, along the top of the back face (02, "lip")
+        shelf           20 mm out from the front face, 4 thick, with an R6 fillet underneath where it meets the
+                        wall (03 "fillet under an overhang") and a 65 deg wedge under its front edge (01 red);
+                        the flat between them is a cantilever (02)
+      supports (08) follow from the shelf, the lip and the boss; sharp edges (04) are everywhere.
+    """
+    import math
+    from OCP.Bnd import Bnd_Box
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
+    from OCP.BRepBndLib import BRepBndLib
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakePolygon
+    from OCP.BRepFilletAPI import BRepFilletAPI_MakeFillet
+    from OCP.BRepOffsetAPI import BRepOffsetAPI_DraftAngle
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder, BRepPrimAPI_MakePrism
+    from OCP.gp import gp_Ax2, gp_Dir, gp_Pln, gp_Pnt, gp_Vec
+    from OCP.Interface import Interface_Static
+    from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
+    from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS
+
+    def static(cls, name):
+        return getattr(cls, name + "_s", None) or getattr(cls, name)
+
+    def box(x0, y0, z0, x1, y1, z1):
+        return BRepPrimAPI_MakeBox(gp_Pnt(x0, y0, z0), gp_Pnt(x1, y1, z1)).Shape()
+
+    def cyl(r, p, d, h):
+        return BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(*p), gp_Dir(*d)), r, h).Shape()
+
+    def fuse(a, b):
+        op = BRepAlgoAPI_Fuse(a, b)
+        assert op.IsDone(), "fuse failed"
+        return op.Shape()
+
+    def cut(a, b):
+        op = BRepAlgoAPI_Cut(a, b)
+        assert op.IsDone(), "cut failed"
+        return op.Shape()
+
+    def bbox(shape):
+        bb = Bnd_Box()
+        static(BRepBndLib, "Add")(shape, bb, False)
+        lo, hi = bb.CornerMin(), bb.CornerMax()
+        return (lo.X(), lo.Y(), lo.Z()), (hi.X(), hi.Y(), hi.Z())
+
+    def draft_walls(shape, deg, z_neutral):
+        op = BRepOffsetAPI_DraftAngle(shape)
+        up = gp_Dir(0, 0, 1)
+        neutral = gp_Pln(gp_Pnt(0, 0, z_neutral), up)
+        ex = TopExp_Explorer(shape, TopAbs_FACE)
+        while ex.More():
+            f = static(TopoDS, "Face")(ex.Current())
+            ex.Next()
+            n = BRepAdaptor_Surface(f).Plane().Axis().Direction()
+            if abs(n.Z()) < 0.5:
+                op.Add(f, up, math.radians(deg), neutral, True)
+                assert op.AddDone(), "draft refused"
+        op.Build()
+        assert op.IsDone(), "draft failed"
+        return op.Shape()
+
+    def wedge_yz(pts_yz, x0, x1):
+        """A prism along X from a (y, z) polygon."""
+        poly = BRepBuilderAPI_MakePolygon()
+        for y, z in pts_yz:
+            poly.Add(gp_Pnt(x0, y, z))
+        poly.Close()
+        face = BRepBuilderAPI_MakeFace(poly.Wire(), True).Face()
+        return BRepPrimAPI_MakePrism(face, gp_Vec(x1 - x0, 0, 0)).Shape()
+
+    near = lambda a, b: abs(a - b) < 0.05
+    shape = box(0, 0, 0, 90, 60, 6)                                              # the plate, flat
+    shape = fuse(shape, draft_walls(box(8, 8, 6, 28, 28, 18), 2.0, 6.0))          # the drafted boss (05)
+    shape = fuse(shape, box(32, 8, 6, 32.7, 50, 20))                             # the 0.7 mm rib (10)
+    shape = fuse(shape, box(36, 34, 6, 90, 38, 40))                              # the wall
+    shape = fuse(shape, box(46, 14, 20, 78, 34.5, 24))                           # the shelf, into the wall
+    shape = fuse(shape, wedge_yz([(14, 20.01), (18, 20.01), (14, 20.01 - 4 * math.tan(math.radians(25)))], 46, 78))  # 65 deg wedge (01)
+    shape = fuse(shape, box(40, 37.5, 36, 86, 46, 40))                           # the lip (02), into the wall
+    shape = fuse(shape, cyl(7.0, (80, 37.5, 28), (0, 1, 0), 14.5))               # the round boss on its side (01)
+    # the R6 fillet under the shelf where it meets the wall (03): the edge along X at y 34, z 20
+    mk = BRepFilletAPI_MakeFillet(shape)
+    found = 0
+    ex = TopExp_Explorer(shape, TopAbs_EDGE)
+    while ex.More():
+        e = static(TopoDS, "Edge")(ex.Current())
+        ex.Next()
+        lo, hi = bbox(e)
+        if near(lo[1], 34) and near(hi[1], 34) and near(lo[2], 20) and near(hi[2], 20) and hi[0] - lo[0] > 20:
+            print("   fillet edge candidate", [round(v, 2) for v in lo], [round(v, 2) for v in hi])
+            mk.Add(6.0, e)
+            found += 1
+    assert found >= 1, f"fillet edge: found {found}"
+    mk.Build()
+    assert mk.IsDone(), "fillet failed"
+    shape = mk.Shape()
+    for tool in (cyl(3.0, (18, 45, -1), (0, 0, 1), 8), cyl(5.0, (18, 45, -1), (0, 0, 1), 4),       # fixing hole + counterbore (07)
+                 cyl(4.0, (44, 30, 30), (0, 1, 0), 20),                                               # dia 8 through the wall (06)
+                 cyl(3.0, (80, 30, 28), (0, 1, 0), 30)):                                              # dia 6 through the boss and wall
+        shape = cut(shape, tool)
+    slot = fuse(fuse(cyl(3.0, (58, 30, 30), (0, 1, 0), 20), cyl(3.0, (66, 30, 30), (0, 1, 0), 20)), box(58, 30, 27, 66, 50, 33))
+    shape = cut(shape, slot)                                                                          # the sideways slot (06)
+    writer = STEPControl_Writer()
+    Interface_Static.SetCVal_s("write.step.schema", "AP214")
+    writer.Transfer(shape, STEPControl_AsIs)
+    writer.Write(str(path))
+    bundled = HERE.parents[1] / "assets" / "tutorial" / "bracket.step"
+    bundled.parent.mkdir(parents=True, exist_ok=True)
+    bundled.write_bytes(Path(path).read_bytes())
+
+
 def main(only: set[str] | None = None) -> None:
     """Write every model, or only the named ones (python make_test_models.py draft_complex)."""
     for name, fn in (("bracket", bracket), ("bridge", bridge), ("fillet", fillet), ("draft", draft),
@@ -614,7 +738,7 @@ def main(only: set[str] | None = None) -> None:
         print(f"wrote {out.name:24s} watertight={m.is_watertight!s:5s} extents={np.round(m.extents, 2)} faces={len(m.faces)}")
     for name, fn in (("holes", holes_step), ("bracket", bracket_step), ("fillet", fillet_step), ("draft", draft_step),
                      ("draft_complex", draft_complex_step), ("boss", boss_step), ("bellmouth", bellmouth_step),
-                     ("slot", slot_step), ("lip", lip_step)):
+                     ("slot", slot_step), ("lip", lip_step), ("tutorial", tutorial_bracket_step)):
         if only and name not in only:
             continue
         step = HERE / f"dfam_test_{name}.step"

@@ -1,0 +1,678 @@
+"""The first-run tutorial: a welcome card, coach-mark overlays over the real window, and two tours.
+
+Paul, 08/12/2026: "on first time opening the software... a welcome screen appears and prompts the user to click
+Start tutorial... it highlights areas of the UI and explains what this part means... a part appears on the build
+plate and shows the user about selecting and changing the orientation and how the keys work... prompts the user
+through the fixing wizard... if you want to do the tutorial again it will be available in the options at the top".
+
+Three pieces, none of which changes the window underneath:
+
+  WelcomeDialog   frameless, centred over the window like the please-wait box: the bracket turning from red to
+                  green on the left, two lines and Start the tutorial / Not now on the right. Shown once after the
+                  licence box on a first start (tutorial/offered in the settings); Help > Start the tutorial any time.
+  CoachOverlay    one translucent widget over the whole window with a rounded cut-out around the step's target
+                  widget and a card beside it (step k of n, Back, Next, Skip the tour, and on a try-it step the
+                  sentence saying what to do plus "Do it for me"). Mouse events outside the cut-out stop here; on
+                  a try-it step the cut-out is left out of the widget's mask, so the real widget under it gets the
+                  clicks. Enter is Next, Esc is Skip, Left is Back. The target is tracked on resize and on a timer,
+                  so UI size, window size and the panel's scrolling do not matter.
+  Tour            the step list and the current index. Targets are the window's own widgets, never pixel
+                  positions. A try-it step waits on one of the window's own signals, or polls a condition, and
+                  "Do it for me" calls the same method a click would.
+
+The window tour (ten steps) explains every area; the fix-a-part tour (twelve) loads the tutorial bracket
+(assets/tutorial/bracket.step, the part that fails every check) and walks orientation, Scan and fix, the G-code
+preview and the report. Both are built by `window_tour()` and `fix_tour()` at the bottom.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Callable
+
+import numpy as np
+from PySide6.QtCore import QEasingCurve, QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSettings, Qt, QTimer, QVariantAnimation, Signal
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QRegion
+from PySide6.QtWidgets import QApplication, QDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+
+from layerwise import APP_NAME, brand
+
+OFFERED_KEY = "tutorial/offered"
+CARD_WIDTH = 320
+HOLE_PAD = 6
+HOLE_RADIUS = 8
+
+
+def settings() -> QSettings:
+    return QSettings("CDG 3D TECH", APP_NAME)
+
+
+# ---- the welcome card --------------------------------------------------------------------------------------
+class BracketArt(QWidget):
+    """The tutorial bracket's silhouette, red turning to green and back: the promise of the product in one picture,
+    drawn here so it is crisp at every UI size and in both themes."""
+
+    def __init__(self, parent: QWidget | None = None, size: int = 180) -> None:
+        super().__init__(parent)
+        self.setFixedSize(size, size)
+        self._t = 0.0
+        self._anim = QVariantAnimation(self)
+        self._anim.setStartValue(0.0)
+        self._anim.setEndValue(1.0)
+        self._anim.setDuration(5200)
+        self._anim.setEasingCurve(QEasingCurve.Type.InOutSine)
+        self._anim.setLoopCount(-1)
+        self._anim.valueChanged.connect(self._tick)
+        self._anim.start()
+
+    def _tick(self, v) -> None:
+        self._t = float(v)
+        self.update()
+
+    def paintEvent(self, event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        s = self.width() / 120.0
+        k = 1.0 - abs(2.0 * self._t - 1.0)                      # 0 -> 1 -> 0 over one loop
+        mix = min(1.0, max(0.0, (k - 0.3) / 0.4))               # hold red, blend, hold green
+        a, b = QColor(brand.FAIL), QColor(brand.OK)
+        col = QColor(int(a.red() + (b.red() - a.red()) * mix), int(a.green() + (b.green() - a.green()) * mix),
+                     int(a.blue() + (b.blue() - a.blue()) * mix))
+        path = QPainterPath()
+        path.moveTo(18 * s, 22 * s)
+        for x, y in ((48, 22), (48, 32), (28, 32), (28, 58), (84, 58)):
+            path.lineTo(x * s, y * s)
+        path.arcTo(QRectF(75 * s, 58 * s, 18 * s, 18 * s), 90.0, -180.0)
+        for x, y in ((74, 76), (74, 98), (18, 98)):
+            path.lineTo(x * s, y * s)
+        path.closeSubpath()
+        p.setPen(Qt.PenStyle.NoPen)
+        p.fillPath(path, col)
+        p.setBrush(QColor(brand.NAVY))
+        p.drawEllipse(QPointF(74 * s, 67 * s), 4.5 * s, 4.5 * s)
+        p.drawEllipse(QPointF(38 * s, 40 * s), 3.5 * s, 3.5 * s)
+        p.setBrush(QColor(brand.SKY))
+        p.drawRect(QRectF(30 * s, 98 * s, 24 * s, 6 * s))
+
+
+class WelcomeDialog(QDialog):
+    """Returns Accepted for Start the tutorial, Rejected for Not now."""
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(f"Welcome to {APP_NAME}")
+        self.setModal(True)
+        self.setWindowFlags(Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint)
+        self.setObjectName("welcome")
+        self.setStyleSheet(f"QDialog#welcome {{ background: {brand.PANEL}; border: 1px solid {brand.LIGHT_GREY}; border-radius: 8px; }}"
+                           f"QWidget#welcomeArt {{ background: {brand.NAVY}; border-top-left-radius: 8px; border-bottom-left-radius: 8px; }}"
+                           f"QDialog#welcome QLabel {{ background: transparent; }}")
+        row = QHBoxLayout(self)
+        row.setContentsMargins(1, 1, 1, 1)
+        row.setSpacing(0)
+        art = QWidget()
+        art.setObjectName("welcomeArt")
+        art.setFixedWidth(220)
+        al = QVBoxLayout(art)
+        al.setContentsMargins(20, 20, 20, 20)
+        al.addStretch(1)
+        al.addWidget(BracketArt(art), alignment=Qt.AlignmentFlag.AlignCenter)
+        al.addStretch(1)
+        row.addWidget(art)
+        col = QVBoxLayout()
+        col.setContentsMargins(24, 22, 24, 20)
+        col.setSpacing(10)
+        title = QLabel(f"Welcome to {APP_NAME}")
+        title.setObjectName("Title")
+        col.addWidget(title)
+        text = QLabel("Open a part, see where it breaks the ten rules of printing, fix it, and print it. The tutorial "
+                      "takes about five minutes and uses a sample part. You can run it again any time from Help.")
+        text.setWordWrap(True)
+        text.setMinimumWidth(340)
+        col.addWidget(text)
+        col.addStretch(1)
+        btns = QHBoxLayout()
+        self.btn_start = QPushButton("Start the tutorial")
+        self.btn_start.setDefault(True)
+        self.btn_start.clicked.connect(self.accept)
+        btns.addWidget(self.btn_start)
+        self.btn_later = QPushButton("Not now")
+        self.btn_later.setObjectName("Secondary")
+        self.btn_later.clicked.connect(self.reject)
+        btns.addWidget(self.btn_later)
+        btns.addStretch(1)
+        col.addLayout(btns)
+        row.addLayout(col, 1)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self.adjustSize()
+        self.setFixedSize(self.size())
+        parent = self.parentWidget()
+        if parent is not None:
+            g = parent.geometry()
+            centre = parent.mapToGlobal(g.center() - g.topLeft())
+            self.move(centre.x() - self.width() // 2, centre.y() - self.height() // 2)
+
+
+# ---- the steps ---------------------------------------------------------------------------------------------
+@dataclass
+class Step:
+    title: str
+    text: str
+    target: Callable[[], object] | None = None    # () -> QWidget, QRect (window coords) or None for the whole window
+    side: str = "auto"                             # "right", "left", "below", "above", "centre" or "auto"
+    before: Callable[[], None] | None = None       # runs when the step appears (load the part, open the wizard)
+    try_text: str = ""                             # the "try it" sentence; makes this a try-it step
+    signal: object | None = None                   # a Qt signal that marks the try-it done
+    poll: Callable[[], bool] | None = None         # or a condition polled every 300 ms
+    do_it: Callable[[], None] | None = None        # "Do it for me"
+    pass_through: bool = False                     # let the mouse reach the target through the cut-out
+    next_label: str = ""                           # the primary button's text on this step (default Next / Finish)
+
+    @property
+    def try_it(self) -> bool:
+        return bool(self.try_text)
+
+
+# ---- the overlay -------------------------------------------------------------------------------------------
+class CoachOverlay(QWidget):
+    nextRequested = Signal()
+    backRequested = Signal()
+    skipRequested = Signal()
+    doItRequested = Signal()
+
+    def __init__(self, window: QWidget) -> None:
+        super().__init__(window)
+        self.win = window
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self._hole: QRect | None = None
+        self._step: Step | None = None
+        self._done = False
+        dark = QColor(brand.PAPER).lightness() < 128
+        self._dim = QColor(0, 0, 0, 170) if dark else QColor(20, 42, 121, 150)
+        self._edge = QColor(brand.SKY)
+        self.card = QFrame(self)
+        self.card.setObjectName("coachCard")
+        self.card.setStyleSheet(
+            f"QFrame#coachCard {{ background: {brand.PANEL}; border: 1px solid {brand.LIGHT_GREY}; border-radius: 8px; }}"
+            f"QFrame#coachCard QLabel {{ background: transparent; color: {brand.GREY}; }}"
+            f"QLabel#coachKicker {{ color: {brand.BLUE}; font-weight: 600; font-size: 11px; letter-spacing: 1px; }}"
+            f"QLabel#coachTitle {{ color: {brand.NAVY}; font-weight: 700; font-size: 15px; }}"
+            f"QLabel#coachTry {{ color: {brand.GREY}; font-style: italic; }}"
+            f"QPushButton#coachLink {{ border: none; background: none; color: {brand.BLUE}; text-decoration: underline; padding: 0; }}")
+        self.card.setFixedWidth(CARD_WIDTH)
+        lay = QVBoxLayout(self.card)
+        lay.setContentsMargins(16, 14, 16, 12)
+        lay.setSpacing(6)
+        self.lbl_kicker = QLabel("")
+        self.lbl_kicker.setObjectName("coachKicker")
+        self.lbl_title = QLabel("")
+        self.lbl_title.setObjectName("coachTitle")
+        self.lbl_title.setWordWrap(True)
+        self.lbl_text = QLabel("")
+        self.lbl_text.setWordWrap(True)
+        self.lbl_try = QLabel("")
+        self.lbl_try.setObjectName("coachTry")
+        self.lbl_try.setWordWrap(True)
+        for w in (self.lbl_kicker, self.lbl_title, self.lbl_text, self.lbl_try):
+            lay.addWidget(w)
+        self.btn_do = QPushButton("Do it for me")
+        self.btn_do.setObjectName("coachLink")
+        self.btn_do.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_do.clicked.connect(self.doItRequested.emit)
+        lay.addWidget(self.btn_do, alignment=Qt.AlignmentFlag.AlignLeft)
+        row = QHBoxLayout()
+        self.btn_skip = QPushButton("Skip the tour")
+        self.btn_skip.setObjectName("coachLink")
+        self.btn_skip.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_skip.clicked.connect(self.skipRequested.emit)
+        row.addWidget(self.btn_skip)
+        row.addStretch(1)
+        self.btn_back = QPushButton("Back")
+        self.btn_back.setObjectName("Secondary")
+        self.btn_back.clicked.connect(self.backRequested.emit)
+        row.addWidget(self.btn_back)
+        self.btn_next = QPushButton("Next")
+        self.btn_next.setDefault(True)
+        self.btn_next.clicked.connect(self.nextRequested.emit)
+        row.addWidget(self.btn_next)
+        lay.addLayout(row)
+        self._track = QTimer(self)
+        self._track.setInterval(300)
+        self._track.timeout.connect(self._relayout)
+        window.installEventFilter(self)
+        self.setGeometry(window.rect())
+
+    # ---- showing a step ----------------------------------------------------------------------------------
+    def show_step(self, step: Step, index: int, total: int) -> None:
+        self._step = step
+        self._done = False
+        self.lbl_kicker.setText(f"STEP {index + 1} OF {total}")
+        self.lbl_title.setText(step.title)
+        self.lbl_text.setText(step.text)
+        self.lbl_try.setText(step.try_text)
+        self.lbl_try.setVisible(step.try_it)
+        self.btn_do.setVisible(step.try_it and step.do_it is not None)
+        self.btn_back.setEnabled(index > 0)
+        self.btn_next.setText(step.next_label or ("Finish" if index == total - 1 else "Next"))
+        self.btn_next.setEnabled(not step.try_it)
+        self.card.adjustSize()
+        self._relayout()
+        self.show()
+        self.raise_()
+        self.setFocus()
+        self._track.start()
+
+    def mark_done(self) -> None:
+        """The try-it step's thing was done: the card says so and Next lights up."""
+        if self._step is None or self._done:
+            return
+        self._done = True
+        self.lbl_try.setText(self.lbl_try.text() + "   Done.")
+        self.btn_next.setEnabled(True)
+        self.btn_next.setFocus()
+
+    def hide_step(self) -> None:
+        self._track.stop()
+        self.hide()
+
+    # ---- geometry ----------------------------------------------------------------------------------------
+    def _target_rect(self) -> QRect | None:
+        step = self._step
+        if step is None or step.target is None:
+            return None
+        t = step.target()
+        if t is None:
+            return None
+        if isinstance(t, QRect):
+            r = t
+        else:
+            w: QWidget = t
+            if not w.isVisible():
+                return None
+            r = QRect(w.mapTo(self.win, QPoint(0, 0)), w.size())
+        r = r.adjusted(-HOLE_PAD, -HOLE_PAD, HOLE_PAD, HOLE_PAD)
+        return r.intersected(self.rect())
+
+    def _relayout(self) -> None:
+        if self._step is None:
+            return
+        self.setGeometry(self.win.rect())
+        hole = self._target_rect()
+        if hole != self._hole:
+            self._hole = hole
+            self.update()
+        if self._step.pass_through and hole is not None:
+            self.setMask(QRegion(self.rect()).subtracted(QRegion(hole, QRegion.RegionType.Rectangle)))
+        else:
+            self.clearMask()
+        self._place_card(hole)
+
+    def _place_card(self, hole: QRect | None) -> None:
+        self.card.adjustSize()
+        cw, ch = self.card.width(), self.card.height()
+        W, H = self.width(), self.height()
+        gap = 14
+        if hole is None:
+            x, y = (W - cw) // 2, (H - ch) // 2
+        else:
+            side = self._step.side if self._step else "auto"
+            if side == "auto":
+                if hole.right() + gap + cw <= W:
+                    side = "right"
+                elif hole.left() - gap - cw >= 0:
+                    side = "left"
+                elif hole.bottom() + gap + ch <= H:
+                    side = "below"
+                else:
+                    side = "above"
+            if side == "right":
+                x, y = hole.right() + gap, hole.top()
+            elif side == "left":
+                x, y = hole.left() - gap - cw, hole.top()
+            elif side == "below":
+                x, y = hole.left(), hole.bottom() + gap
+            elif side == "above":
+                x, y = hole.left(), hole.top() - gap - ch
+            else:
+                x, y = (W - cw) // 2, (H - ch) // 2
+        x = max(10, min(x, W - cw - 10))
+        y = max(10, min(y, H - ch - 10))
+        self.card.move(x, y)
+
+    def paintEvent(self, event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        path = QPainterPath()
+        path.setFillRule(Qt.FillRule.OddEvenFill)
+        path.addRect(QRectF(self.rect()))
+        if self._hole is not None:
+            path.addRoundedRect(QRectF(self._hole), HOLE_RADIUS, HOLE_RADIUS)
+        p.fillPath(path, self._dim)
+        if self._hole is not None:
+            p.setPen(QPen(self._edge, 2))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRoundedRect(QRectF(self._hole), HOLE_RADIUS, HOLE_RADIUS)
+
+    # ---- events ------------------------------------------------------------------------------------------
+    def eventFilter(self, obj, event) -> bool:
+        if obj is self.win and event.type() in (QEvent.Type.Resize, QEvent.Type.Move):
+            self._relayout()
+        return False
+
+    def mousePressEvent(self, event) -> None:
+        event.accept()                                   # outside the cut-out: nothing underneath gets it
+
+    def mouseReleaseEvent(self, event) -> None:
+        event.accept()
+
+    def keyPressEvent(self, event) -> None:
+        k = event.key()
+        if k in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and self.btn_next.isEnabled():
+            self.nextRequested.emit()
+        elif k == Qt.Key.Key_Escape:
+            self.skipRequested.emit()
+        elif k == Qt.Key.Key_Left and self.btn_back.isEnabled():
+            self.backRequested.emit()
+        else:
+            super().keyPressEvent(event)
+
+
+# ---- the tour ----------------------------------------------------------------------------------------------
+class Tour(QObject):
+    finished = Signal(bool)         # True when the last step was reached, False when skipped
+
+    def __init__(self, window, steps: list[Step]) -> None:
+        super().__init__(window)
+        self.win = window
+        self.steps = steps
+        self.index = 0
+        self.overlay: CoachOverlay | None = None
+        self._connected: tuple | None = None
+        self._poll = QTimer(self)
+        self._poll.setInterval(300)
+        self._poll.timeout.connect(self._check_poll)
+        self.active = False
+
+    def start(self) -> None:
+        self.overlay = CoachOverlay(self.win)
+        self.overlay.nextRequested.connect(self.next)
+        self.overlay.backRequested.connect(self.back)
+        self.overlay.skipRequested.connect(self.skip)
+        self.overlay.doItRequested.connect(self.do_it)
+        self.active = True
+        self.index = 0
+        self._show()
+
+    def _show(self) -> None:
+        self._unhook()
+        step = self.steps[self.index]
+        if step.before is not None:
+            try:
+                step.before()
+            except Exception as exc:
+                self.win.statusBar().showMessage(f"The tutorial could not set this step up ({exc}).")
+        self.overlay.show_step(step, self.index, len(self.steps))
+        if step.try_it:
+            if step.signal is not None:
+                step.signal.connect(self._tried)
+                self._connected = (step.signal, self._tried)
+            if step.poll is not None:
+                self._poll.start()
+
+    def _unhook(self) -> None:
+        if self._connected is not None:
+            sig, slot = self._connected
+            try:
+                sig.disconnect(slot)
+            except Exception:
+                pass
+            self._connected = None
+        self._poll.stop()
+
+    def _tried(self, *args) -> None:
+        if self.overlay is not None:
+            self.overlay.mark_done()
+        self._unhook()
+
+    def _check_poll(self) -> None:
+        step = self.steps[self.index]
+        try:
+            ok = bool(step.poll()) if step.poll else False
+        except Exception:
+            ok = False
+        if ok:
+            self._tried()
+
+    def do_it(self) -> None:
+        step = self.steps[self.index]
+        if step.do_it is None:
+            return
+        try:
+            step.do_it()
+        except Exception as exc:
+            self.win.statusBar().showMessage(f"The tutorial could not do that ({exc}).")
+        if self.overlay is not None:
+            self.overlay.raise_()
+            self.overlay.mark_done()
+        self._unhook()
+
+    def next(self) -> None:
+        if self.index >= len(self.steps) - 1:
+            self.finish(True)
+            return
+        self.index += 1
+        self._show()
+
+    def back(self) -> None:
+        if self.index == 0:
+            return
+        self.index -= 1
+        self._show()
+
+    def skip(self) -> None:
+        self.finish(False)
+
+    def finish(self, completed: bool) -> None:
+        if not self.active:
+            return
+        self.active = False
+        self._unhook()
+        if self.overlay is not None:
+            self.overlay.hide_step()
+            self.overlay.deleteLater()
+            self.overlay = None
+        self.finished.emit(completed)
+
+
+# ---- the two tours -------------------------------------------------------------------------------------------
+def bracket_path():
+    return brand.ASSETS / "tutorial" / "bracket.step"
+
+
+def _viewcube_rect(vp):
+    """The view cube is drawn by VTK in the viewport's top-right corner, not a widget: its rect from the cube's own
+    size and margin (ui/viewcube.py)."""
+    from layerwise.ui.viewcube import MARGIN_PX, SIZE_PX
+
+    def f():
+        win = vp.window()
+        g = QRect(vp.mapTo(win, QPoint(0, 0)), vp.size())
+        return QRect(g.right() - MARGIN_PX - SIZE_PX, g.top() + MARGIN_PX, SIZE_PX, SIZE_PX)
+    return f
+
+
+def _union(*widgets: QWidget):
+    """A rect in window coordinates round several widgets (the button row, Auto-orient + Reset)."""
+    def f():
+        win = widgets[0].window()
+        r = None
+        for w in widgets:
+            if not w.isVisible():
+                continue
+            g = QRect(w.mapTo(win, QPoint(0, 0)), w.size())
+            r = g if r is None else r.united(g)
+        return r
+    return f
+
+
+def window_tour(win) -> Tour:
+    p, vp = win.panel, win.viewport
+    cam0 = {"pos": None}
+
+    def remember_camera():
+        cam0["pos"] = np.asarray(vp.plotter.camera.position, dtype=float)
+
+    def camera_moved() -> bool:
+        if cam0["pos"] is None:
+            return False
+        return float(np.linalg.norm(np.asarray(vp.plotter.camera.position, dtype=float) - cam0["pos"])) > 1.0
+
+    steps = [
+        Step("What LayerWise does",
+             "Open a part, see where it breaks the ten rules of printing, fix it, and print it. This tour shows you round "
+             "the window; the next one fixes a part.", None, "centre"),
+        Step("Open model",
+             "STEP, STL, OBJ or 3MF, or drop a file anywhere on the window. STEP is the one the fixes need: the wizard "
+             "edits faces, and a mesh has none.", lambda: p.btn_open),
+        Step("Printer profile",
+             "Layer height and nozzle set every threshold under them: the overhang angle, the bridge span, and the line "
+             "widths the strength check counts in.", lambda: p.grp_profile),
+        Step("The ten DfAM checks",
+             "One row per rule with its traffic-light dot. Tick the ones Run Simulation should paint; leave 10 unticked "
+             "unless you want wall thickness everywhere.", lambda: p.grp_checks),
+        Step("Findings",
+             "Every finding in words, collated when there are many of a kind. Click one and the camera flies to it. "
+             "Hover the model for a tip with the same words and a picture.", lambda: p.lst),
+        Step("The view",
+             "Left-drag orbits, right-drag pans, the wheel zooms. Home resets the camera and W is wireframe.",
+             lambda: vp, "left", before=remember_camera, try_text="Try it: drag in the view to orbit.",
+             poll=camera_moved, pass_through=True),
+        Step("The view cube",
+             "Click a face to look from there, the arrows to step round, the house to reset.", _viewcube_rect(vp), "left"),
+        Step("Colour the model by",
+             "One check at a time, or all of them. Green is clean, amber is rough, red fails.", lambda: p.grp_colour),
+        Step("Orientation",
+             "R turns the part with the rings, F lays a face on the plate, Auto-orient finds the least support, Reset "
+             "goes back to as loaded. Every rotation re-seats the part and re-runs the checks.", lambda: p.grp_orient),
+        Step("Run, preview, export",
+             "Run Simulation paints every ticked check. Preview G-code slices with the bundled engine and pages through "
+             "the layers. Export gives a report as HTML or PDF, a screenshot, or the STEP. Scan and fix appears here "
+             "for STEP files.", _union(p.btn_run, p.btn_preview, p.btn_export)),
+        Step("Menus and Help",
+             "Orientation holds the rings, Lay on face, Auto-orient and Reset. View has the UI size and the theme. Help "
+             "has the licence and both tours, any time.", lambda: win.menuBar(), "below",
+             next_label="Fix a part"),
+    ]
+    return Tour(win, steps)
+
+
+def fix_tour(win) -> Tour:
+    p, vp = win.panel, win.viewport
+    cam0 = {"pos": None}
+    count = {"n": 0}
+
+    def load_part():
+        if vp.previewing:
+            win.exit_preview()
+        if win.wizard is not None and win.wizard.active:
+            win.wizard.stop()
+        path = bracket_path()
+        if win.model is None or win.model.path != path:
+            win.open_path(path)
+        vp.reset_camera()
+
+    def remember_camera():
+        cam0["pos"] = np.asarray(vp.plotter.camera.position, dtype=float)
+
+    def looked_under() -> bool:
+        return float(vp.plotter.camera.position[2]) < 0.0
+
+    def count_transforms():
+        count["n"] = 0
+        win.modelTransformed.connect(_bump)
+
+    def _bump():
+        count["n"] += 1
+
+    def two_transforms() -> bool:
+        return count["n"] >= 2 and np.allclose(win.cum_rotation, np.eye(3), atol=1e-6)
+
+    def do_auto_and_reset():
+        win._auto_orient()
+        win._reset_orientation()
+
+    def wizard_card():
+        w = win.wizard
+        return w.card if (w is not None and w.active) else None
+
+    def wizard_done() -> bool:
+        w = win.wizard
+        return w is not None and w.active and not w.queue
+
+    def apply_all_remaining():
+        w = win.wizard
+        for _ in range(40):
+            if w is None or not w.active or not w.queue:
+                break
+            w.apply_all()
+            QApplication.processEvents()
+
+    def wizard_closed() -> bool:
+        return win.wizard is None or not win.wizard.active
+
+    def preview_up() -> bool:
+        return vp.previewing
+
+    steps = [
+        Step("The sample part",
+             "A wall bracket as it would be moulded. The checks have run: nearly everything is red on purpose. Read "
+             "the dots in the checks list and the findings under them.", lambda: vp, "left", before=load_part),
+        Step("Look underneath",
+             "Orbit under the part: the shelf that hangs out, the lip along the wall, the counterbore under the plate.",
+             lambda: vp, "left", before=remember_camera, try_text="Try it: orbit until you see the underside.",
+             poll=looked_under, pass_through=True),
+        Step("Rotate with the rings",
+             "Press Rotate (or R) and drag a ring to turn the part. It re-seats on the plate and every check re-runs; "
+             "watch the colours change.", lambda: p.btn_rotate, try_text="Try it: turn the part about any axis.",
+             signal=win.modelTransformed, do_it=lambda: win._rotate_step("x", 90.0), pass_through=True),
+        Step("Lay on face",
+             "Press Lay on face (or F) and click one of the highlighted faces to put it on the plate.",
+             lambda: p.btn_lay, try_text="Try it: lay the part on another face.", signal=win.modelTransformed,
+             do_it=lambda: win._rotate_step("x", -90.0), pass_through=True),
+        Step("Auto-orient, then Reset",
+             "Auto-orient finds the pose that needs the least support. Reset goes back to the design pose: the wizard "
+             "fixes the design, not the print pose.", _union(p.btn_auto, p.btn_reset), before=count_transforms,
+             try_text="Try it: press Auto-orient, then Reset.", poll=two_transforms, do_it=do_auto_and_reset,
+             pass_through=True),
+        Step("Scan and fix",
+             "The repair wizard. It queues every finding it can fix and flies to each one.", lambda: p.btn_fix,
+             try_text="Try it: press Scan and fix.", signal=win.wizardStarted, do_it=win.scan_and_fix, pass_through=True),
+        Step("The fix card",
+             "The options are tabs, the star marks the recommended one, the blue solid is the fix drawn over the faint "
+             "original, and the green line says whether the check clears. The numbers under the tabs are yours to "
+             "change.", wizard_card, "left"),
+        Step("Fix every finding",
+             "Teardrop the horizontal holes, step the floating hole, chamfer under the fillet, straighten the drafted "
+             "walls from the bottom edge, chamfer under the lip, square the round boss, teardrop the slot's ends. Apply "
+             "to all similar does a whole kind at once.", wizard_card, "left",
+             try_text="Try it: Apply each one, or Apply to all similar.", poll=wizard_done, do_it=apply_all_remaining,
+             pass_through=True),
+        Step("Finish",
+             "Finish writes the fixed STEP beside the original and gives you the change summary to mirror in your CAD.",
+             wizard_card, "left", try_text="Try it: press Finish and choose what to export.", poll=wizard_closed,
+             do_it=lambda: win.wizard.stop() if win.wizard else None, pass_through=True),
+        Step("Preview G-code",
+             "Slice the fixed part with the bundled engine. The slider pages through the layers; the toggles show walls, "
+             "top and bottom, and infill.", lambda: p.btn_preview, try_text="Try it: press Preview G-code.",
+             poll=preview_up, do_it=win.preview_gcode, pass_through=True),
+        Step("Export",
+             "One report as HTML or PDF with every check's picture and advice, a screenshot, or the fixed STEP.",
+             lambda: p.btn_export),
+        Step("That is the tour",
+             "Both tours live in Help, and the sample part is under File > Open the sample part. Now open one of yours.",
+             lambda: win.menuBar(), "below"),
+    ]
+    return Tour(win, steps)
