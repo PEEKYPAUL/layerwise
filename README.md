@@ -377,7 +377,8 @@ to reach; 0.5.12 (07/12) makes the built exe ignore the licence-gate switch; 0.5
 second real part, an 800 x 600 moulding panel from Creo, whose sixteen perimeter lips check 02 had been calling
 bridges, names them lips and chamfers under them, and unwraps the solid from the file's compound so the kernel
 will fuse into it at all; 0.5.14 (08/12) draws the selected finding on an overlay layer so it
-reads through the model and the preview.
+reads through the model and the preview; 0.5.15 (same day) keeps one please-wait box up for Apply to all, counting
+the fixes, and re-runs the checks once at the end.
 
 First real part (20/10/2026, a 35k-triangle STL): the installed 0.1.0 sat at "operation 10" for ever. The frozen
 build was missing the `embreex` package metadata that its import reads, so trimesh fell back without a word to its
@@ -765,6 +766,14 @@ finding's lines, so the mark reads through the model and through the preview fro
 when a finding is clicked in the panel. The preview stays blue (Paul's call). Also learned: laying the rib side
 down flips the panel, and check 02 then lists sixteen new 8 mm lips at the same places, the base plate's rim
 overhanging the wall, real in that orientation and a different feature from the wall lips.
+
+0.5.15 (08/12/2026, Paul on 0.5.14: "the popup box does 1 fix then closes and pops up again... make the fix all
+dialog box stay open and show the total amount of fixes its done and remaining"). Apply to all N similar now
+keeps one please-wait box up for the whole run: "Chamfer underneath on 16 findings: 3 of 16 done, 13 to go",
+the bar is the run's own progress (3 / 16) with each fix's kernel stages creeping inside its slice, and Cancel
+stops after the fix in hand (the ones applied stay, Undo takes them back one at a time). The window's checks
+no longer re-run after every fix of the run, which is where the second flashing box ("Reapplying DfAM checks")
+came from; they run once at the end. On the panel the 16 chamfers took 29 s with one box and one re-run.
 
 Not yet done:
 

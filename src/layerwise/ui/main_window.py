@@ -315,14 +315,19 @@ class MainWindow(QMainWindow):
             self._fix_engine.shutdown()
             self._fix_engine = None
 
-    def replace_model(self, model: LoadedModel) -> None:
-        """Swap in an edited solid (Scan and fix Apply / Undo): same file, same camera, every check re-run."""
+    def replace_model(self, model: LoadedModel, rerun: bool = True) -> None:
+        """Swap in an edited solid (Scan and fix Apply / Undo): same file, same camera, every check re-run
+        (`rerun` False during a run of fixes: the caller re-runs them once at the end with `rerun_checks`)."""
         self.model = model
         self.viewport.clear_toolpaths()
         self._preview_result = None
         self._preview_cache.clear()
         self.panel.set_model_text(model.describe() + ("\n" + "\n".join(model.load_notes) if model.load_notes else ""))
         self.viewport.set_model(model, self.panel.profile(), keep_camera=True)
+        if rerun:
+            self._run_rules()
+
+    def rerun_checks(self) -> None:
         self._run_rules()
 
     # ---- rules ---------------------------------------------------------------------------------

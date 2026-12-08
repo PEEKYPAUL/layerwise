@@ -4,6 +4,10 @@ on the fix instead of the screen just freezing with a spinning icon on the mouse
 The kernel gives no progress of its own, so the bar shows the stages (start, send, kernel, hand back) and keeps
 animating between them, with the elapsed time and a Cancel button that kills the worker. It is a plain modal
 dialog driven by whoever calls `tick()`; it never runs its own event loop beyond processEvents.
+
+Apply to all N similar keeps ONE box up for the whole run (Paul, 08/12/2026: "the popup box does 1 fix then
+closes and pops up again"): `set_count(done, total)` turns the bar into the run's own progress, "3 of 16", with
+each fix's stages creeping along inside its own slice of it, and the words say how many are done and left.
 """
 from __future__ import annotations
 
@@ -34,6 +38,8 @@ class PleaseWait(QDialog):
         self._t0 = time.perf_counter()
         self._last_paint = 0.0
         self._stage = ""
+        self._what = what
+        self._count: tuple[int, int] | None = None       # (done, total) for a run of fixes
         lay = QVBoxLayout(self)
         lay.setContentsMargins(20, 18, 20, 16)
         lay.setSpacing(8)
@@ -60,6 +66,26 @@ class PleaseWait(QDialog):
         self.btn_cancel.setEnabled(False)
         self.lbl_stage.setText("Cancelling...")
 
+    def set_count(self, done: int, total: int) -> None:
+        """A run of fixes: the words and the bar follow the count, the stages creep within the current slice."""
+        self._count = (done, max(total, 1))
+        left = total - done
+        self.lbl_what.setText(f"{self._what}: {done} of {total} done, {left} to go" if left
+                              else f"{self._what}: all {total} done")
+        self.bar.setTextVisible(True)
+        self.bar.setFormat(f"{done} / {total}")
+        self._stage = ""
+        self._base = 0
+        self._paint_bar(0)
+
+    def _paint_bar(self, within: int) -> None:
+        """`within` is 0 to 100 through the current fix's stages."""
+        if self._count is None:
+            self.bar.setValue(min(98, within))
+            return
+        done, total = self._count
+        self.bar.setValue(min(99, int(100 * done / total + within / total)))
+
     def tick(self, stage: str) -> bool:
         """Called every few tens of milliseconds by the engine: refresh the box, pump events, report cancel."""
         now = time.perf_counter()
@@ -73,7 +99,7 @@ class PleaseWait(QDialog):
         base = getattr(self, "_base", 0)
         span = int(100 / (len(STAGES) - 1))
         creep = min(span - 2, int(span * (1 - 2.718 ** (-elapsed / 4.0))))
-        self.bar.setValue(min(98, base + creep))
+        self._paint_bar(base + creep)
         if now - self._last_paint > 0.1:
             self.lbl_time.setText(f"{elapsed:.0f} s" if elapsed >= 1 else "")
             self._last_paint = now

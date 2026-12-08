@@ -418,10 +418,11 @@ class FixWizard(QObject):
         return next((o for o in self._options if o.id == oid), None)
 
     # ---- preview ---------------------------------------------------------------------------------
-    def _candidate(self, target: Target, opt: FixOption, params: dict[str, float]) -> Candidate:
+    def _candidate(self, target: Target, opt: FixOption, params: dict[str, float], box=None) -> Candidate:
         """Build (or fetch) the candidate for one option. The kernel work runs in the fix engine's worker process
         behind a please-wait box, so the window keeps painting and the box can cancel (Paul, 29/10/2026); if the
-        engine cannot start, the build runs here under the wait cursor as before."""
+        engine cannot start, the build runs here under the wait cursor as before. A `box` passed in (Apply to all)
+        is shared across the run and left open for the caller to close."""
         key = (target.key, opt.id, tuple(sorted(params.items())))
         c = self._cache.get(key)
         if c is not None:
@@ -429,14 +430,17 @@ class FixWizard(QObject):
         engine = self.win.fix_engine()
         if engine is not None:
             from layerwise.ui.please_wait import PleaseWait
-            box = PleaseWait(self.win, f"{opt.label} on {target.title}")
+            own = box is None
+            if own:
+                box = PleaseWait(self.win, f"{opt.label} on {target.title}")
             try:
                 c = engine.run(self.win.model, target, opt, params, target.rule_id, self.profile, tick=box.tick)
             except Exception as exc:
                 c = None
                 self.win.statusBar().showMessage(f"The fix engine is not available ({exc}); working in the window instead.")
             finally:
-                box.done_ok() if (c is not None and c.error != "cancelled") else box.accept()
+                if own:
+                    box.done_ok() if (c is not None and c.error != "cancelled") else box.accept()
             if c is not None and c.error == "cancelled":
                 return c                                     # not cached: the user may try again
         if c is None:
@@ -481,12 +485,13 @@ class FixWizard(QObject):
         self._preview()
 
     # ---- actions ---------------------------------------------------------------------------------
-    def _apply_candidate(self, c: Candidate) -> bool:
+    def _apply_candidate(self, c: Candidate, rerun: bool = True) -> bool:
+        """Swap the fixed solid in. `rerun` False (a run of fixes) leaves the window's checks for the end."""
         if not c.ok:
             return False
         self.undo.append((self.win.model, f"{c.target.title} at {c.target.where}: {c.option.describe(c.params)}"))
         self.log.append(self.undo[-1][1])
-        self.win.replace_model(c.model)
+        self.win.replace_model(c.model, rerun=rerun)
         self._rebuild_queue()
         return True
 
@@ -507,24 +512,45 @@ class FixWizard(QObject):
             return
         kind, oid = t.kind, opt.id
         params = self.card.params() or opt.defaults()
+        total = self._n_similar(t)
+        from layerwise.ui.please_wait import PleaseWait
+        box = PleaseWait(self.win, f"{opt.label} on {total} finding{'s' if total != 1 else ''}")
         n = 0
         failed: str | None = None
-        for _ in range(200):
-            nxt = next((x for x in self.queue if x.kind == kind), None)
-            if nxt is None:
-                break
-            o = next((x for x in options_for(nxt, self.profile) if x.id == oid), None)
-            if o is None:
-                break
-            c = self._candidate(nxt, o, params)
-            if not self._apply_candidate(c):
-                failed = f"{nxt.title} at {nxt.where}: {c.verdict}"
-                self.skipped.add(nxt.key)
-                self._rebuild_queue()
-                break
-            n += 1
-        msg = f"Applied {opt.label} to {n} finding{'s' if n != 1 else ''}."
-        if failed:
+        cancelled = False
+        self.viewport.clear_candidate()
+        try:
+            for _ in range(200):
+                nxt = next((x for x in self.queue if x.kind == kind), None)
+                if nxt is None:
+                    break
+                o = next((x for x in options_for(nxt, self.profile) if x.id == oid), None)
+                if o is None:
+                    break
+                box.set_count(n, total)
+                if not box.tick("Starting"):
+                    cancelled = True
+                    break
+                c = self._candidate(nxt, o, params, box=box)
+                if c.error == "cancelled":
+                    cancelled = True
+                    break
+                box.tick("Re-checking the part")
+                if not self._apply_candidate(c, rerun=False):
+                    failed = f"{nxt.title} at {nxt.where}: {c.verdict}"
+                    self.skipped.add(nxt.key)
+                    self._rebuild_queue()
+                    break
+                n += 1
+            box.set_count(n, total)
+            box.tick("Reapplying the checks")
+            self.win.rerun_checks()
+        finally:
+            box.done_ok()
+        msg = f"Applied {opt.label} to {n} of {total} finding{'s' if total != 1 else ''}."
+        if cancelled:
+            msg = f"Cancelled after {n} of {total}; the fixes already applied stay (Undo takes them back one at a time)."
+        elif failed:
             msg += f" Stopped at one the kernel refused, now skipped: {failed}"
         self.win.statusBar().showMessage(msg)
         self.index = 0
