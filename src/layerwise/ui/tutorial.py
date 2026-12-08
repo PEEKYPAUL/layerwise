@@ -316,6 +316,7 @@ class Step:
     do_it: Callable[[], None] | None = None        # "Do it for me"
     pass_through: bool = False                     # let the mouse reach the target through the cut-out
     next_label: str = ""                           # the primary button's text on this step (default Next / Finish)
+    skip_label: str = ""                           # the skip link's text on this step (default Skip the tour)
 
     @property
     def try_it(self) -> bool:
@@ -423,6 +424,7 @@ class CoachOverlay(QWidget):
         self.btn_do.setVisible(step.try_it and step.do_it is not None)
         self.btn_back.setEnabled(index > 0)
         self.btn_next.setText(step.next_label or ("Finish" if index == total - 1 else "Next"))
+        self.btn_skip.setText(step.skip_label or "Skip the tour")
         self.btn_next.setEnabled(not step.try_it)
         self.card.adjustSize()
         self._relayout()
@@ -842,8 +844,8 @@ def window_tour(win) -> Tour:
              pass_through=True),
         Step("Colour the model by",
              "One check at a time, or all of them. Green is clean, amber is rough, red fails. Watch the model and the "
-             "dots follow as the box cycles through a few checks.", lambda: p.grp_colour, also=lambda: vp,
-             before=demo.start, after=demo.stop),
+             "dots follow as the box cycles through a few checks. Orbit the view meanwhile if you like.",
+             lambda: p.grp_colour, also=lambda: vp, before=demo.start, after=demo.stop, pass_through=True),
         Step("Orientation",
              "R turns the part with the rings, F lays a face on the plate, Auto-orient finds the least support, Reset "
              "goes back to as loaded. Every rotation re-seats the part and re-runs the checks.", lambda: p.grp_orient),
@@ -853,10 +855,12 @@ def window_tour(win) -> Tour:
              "for STEP files.", _union(p.btn_run, p.btn_preview, p.btn_export)),
         Step("Menus and Help",
              "Orientation holds the rings, Lay on face, Auto-orient and Reset. View has the UI size and the theme. Help "
-             "has the licence and both tours, any time.", lambda: win.menuBar(), "below",
-             next_label="Fix a part"),
+             "has the licence and both tours, any time.", lambda: win.menuBar(), "below"),
     ]
     return Tour(win, steps)
+
+
+TIPS = (("x", 90.0), ("x", -90.0), ("y", 90.0), ("y", -90.0), ("x", 180.0))   # step 5's random tip
 
 
 def fix_tour(win) -> Tour:
@@ -880,19 +884,21 @@ def fix_tour(win) -> Tour:
     def looked_under() -> bool:
         return float(vp.plotter.camera.position[2]) < 0.0
 
-    def count_transforms():
+    def tip_the_part():
+        """Step 5 (Paul, 08/12/2026: "the part should spawn in a random direction so when you click it the part lays
+        back on the build plate"): a random tip that Auto-orient undoes; the signal count starts after it."""
+        axis, deg = TIPS[np.random.randint(len(TIPS))]
+        win._rotate_step(axis, deg)
+        vp.reset_camera()
         count["n"] = 0
         win.modelTransformed.connect(_bump)
 
     def _bump():
         count["n"] += 1
 
-    def two_transforms() -> bool:
-        return count["n"] >= 2 and np.allclose(win.cum_rotation, np.eye(3), atol=1e-6)
-
-    def do_auto_and_reset():
-        win._auto_orient()
-        win._reset_orientation()
+    def re_oriented() -> bool:
+        # a transform since the tip, or Auto-orient saying the tipped pose was already the best one
+        return count["n"] >= 1 or win.statusBar().currentMessage().startswith("Already in the best orientation")
 
     def wizard_card():
         w = win.wizard
@@ -917,6 +923,9 @@ def fix_tour(win) -> Tour:
         return vp.previewing
 
     steps = [
+        Step("Fix a part",
+             "Let's attempt to fix a part now. The sample bracket fails nearly every check on purpose, and the repair "
+             "wizard puts each one right. Would you like to try?", None, "centre", next_label="Yes", skip_label="No"),
         Step("The sample part",
              "A wall bracket as it would be moulded. The checks have run: nearly everything is red on purpose. Read "
              "the dots in the checks list and the findings under them.", lambda: vp, "left", before=load_part),
@@ -934,11 +943,12 @@ def fix_tour(win) -> Tour:
              lambda: p.btn_lay, also=lambda: vp, try_text="Try it: lay the part on another face.",
              signal=win.modelTransformed, do_it=lambda: win._rotate_step("x", -90.0), pass_through=True,
              after=lambda: p.set_mode("")),
-        Step("Auto-orient, then Reset",
-             "Auto-orient finds the pose that needs the least support. Reset goes back to the design pose: the wizard "
-             "fixes the design, not the print pose.", _union(p.btn_auto, p.btn_reset), also=lambda: vp,
-             before=count_transforms, try_text="Try it: press Auto-orient, then Reset.", poll=two_transforms,
-             do_it=do_auto_and_reset, pass_through=True),
+        Step("Auto-orient and Reset",
+             "The part has been tipped over. Auto-orient finds the pose that needs the least support and re-seats the "
+             "part. Reset goes back to the pose the file was loaded in: the wizard fixes the design, not the print "
+             "pose.", _union(p.btn_auto, p.btn_reset), also=lambda: vp, before=tip_the_part,
+             try_text="Try it: press Auto-orient and watch the part lie back down.", poll=re_oriented,
+             do_it=win._auto_orient, pass_through=True),
         Step("Scan and fix",
              "The repair wizard. It queues every finding it can fix and flies to each one.", lambda: p.btn_fix,
              try_text="Try it: press Scan and fix.", signal=win.wizardStarted, do_it=win.scan_and_fix, pass_through=True),
