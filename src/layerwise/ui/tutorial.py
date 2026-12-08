@@ -34,10 +34,12 @@ from dataclasses import dataclass
 from typing import Callable
 
 import numpy as np
-from PySide6.QtCore import QEasingCurve, QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSettings, Qt, QTimer, QVariantAnimation, Signal
+from PySide6.QtCore import (QEasingCurve, QEvent, QObject, QPoint, QPointF, QPropertyAnimation, QRect, QRectF, QSettings, Qt,
+                            QTimer, QVariantAnimation, Signal)
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QRegion
 from PySide6.QtGui import QLinearGradient, QPolygonF
-from PySide6.QtWidgets import QApplication, QDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QStackedWidget, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (QApplication, QDialog, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QPushButton,
+                               QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
 
 from layerwise import APP_NAME, brand
 
@@ -306,6 +308,7 @@ class Step:
     target: Callable[[], object] | None = None    # () -> QWidget, QRect (window coords) or None for the whole window
     side: str = "auto"                             # "right", "left", "below", "above", "centre" or "auto"
     before: Callable[[], None] | None = None       # runs when the step appears (load the part, open the wizard)
+    after: Callable[[], None] | None = None        # runs when the step is left (stop a demo, fade the example out)
     try_text: str = ""                             # the "try it" sentence; makes this a try-it step
     signal: object | None = None                   # a Qt signal that marks the try-it done
     poll: Callable[[], bool] | None = None         # or a condition polled every 300 ms
@@ -390,9 +393,26 @@ class CoachOverlay(QWidget):
         self.setGeometry(window.rect())
 
     # ---- showing a step ----------------------------------------------------------------------------------
+    @staticmethod
+    def _scroll_into_view(step: Step) -> None:
+        """A target inside the panel's scroll area may be below the fold (Paul, 08/12/2026: steps 8 and 9 showed a
+        card in the corner and no spotlight): scroll so it is on screen before the cut-out is measured."""
+        if step.target is None:
+            return
+        t = step.target()
+        if not isinstance(t, QWidget):
+            return
+        parent = t.parentWidget()
+        while parent is not None:
+            if isinstance(parent, QScrollArea):
+                parent.ensureWidgetVisible(t, 0, 24)
+                return
+            parent = parent.parentWidget()
+
     def show_step(self, step: Step, index: int, total: int) -> None:
         self._step = step
         self._done = False
+        self._scroll_into_view(step)
         self.lbl_kicker.setText(f"STEP {index + 1} OF {total}")
         self.lbl_title.setText(step.title)
         self.lbl_text.setText(step.text)
@@ -534,6 +554,7 @@ class Tour(QObject):
         self.steps = steps
         self.index = 0
         self.overlay: CoachOverlay | None = None
+        self._shown: Step | None = None
         self._connected: tuple | None = None
         self._poll = QTimer(self)
         self._poll.setInterval(300)
@@ -552,7 +573,9 @@ class Tour(QObject):
 
     def _show(self) -> None:
         self._unhook()
+        self._leave_shown()
         step = self.steps[self.index]
+        self._shown = step
         if step.before is not None:
             try:
                 step.before()
@@ -565,6 +588,14 @@ class Tour(QObject):
                 self._connected = (step.signal, self._tried)
             if step.poll is not None:
                 self._poll.start()
+
+    def _leave_shown(self) -> None:
+        step, self._shown = self._shown, None
+        if step is not None and step.after is not None:
+            try:
+                step.after()
+            except Exception:
+                pass
 
     def _unhook(self) -> None:
         if self._connected is not None:
@@ -624,6 +655,7 @@ class Tour(QObject):
             return
         self.active = False
         self._unhook()
+        self._leave_shown()
         if self.overlay is not None:
             self.overlay.hide_step()
             self.overlay.deleteLater()
@@ -634,6 +666,69 @@ class Tour(QObject):
 # ---- the two tours -------------------------------------------------------------------------------------------
 def bracket_path():
     return brand.ASSETS / "tutorial" / "bracket.step"
+
+
+def fade(widget: QWidget, start: float, end: float, ms: int, then: Callable[[], None] | None = None) -> None:
+    """Fade a widget's opacity; the effect is removed again at full opacity so the widget renders normally."""
+    eff = widget.graphicsEffect()
+    if not isinstance(eff, QGraphicsOpacityEffect):
+        eff = QGraphicsOpacityEffect(widget)
+        widget.setGraphicsEffect(eff)
+    eff.setOpacity(start)
+    anim = QPropertyAnimation(eff, b"opacity", widget)
+    anim.setStartValue(start)
+    anim.setEndValue(end)
+    anim.setDuration(ms)
+    anim.setEasingCurve(QEasingCurve.Type.InOutSine)
+
+    def done():
+        if end >= 0.999:
+            widget.setGraphicsEffect(None)
+        if then is not None:
+            then()
+    anim.finished.connect(done)
+    widget._tutorial_fade = anim                     # keep it alive for its own duration
+    anim.start()
+
+
+def fade_in(widget: QWidget) -> None:
+    fade(widget, 0.0, 1.0, 700)
+
+
+def fade_out_and_back(widget: QWidget) -> None:
+    fade(widget, 1.0, 0.0, 450, then=lambda: fade(widget, 0.0, 1.0, 450))
+
+
+class ColourDemo(QObject):
+    """Step 8: cycle the Colour the model by box through a few checks so the model and the dots change as the card
+    talks about them (Paul, 08/12/2026: the card "talks about colour but not showing anything")."""
+
+    def __init__(self, panel) -> None:
+        super().__init__(panel)
+        self.panel = panel
+        self.timer = QTimer(self)
+        self.timer.setInterval(1400)
+        self.timer.timeout.connect(self._step)
+        self._order = ["01", "02", "06", "07", "all"]
+        self._i = 0
+
+    def start(self) -> None:
+        self._i = 0
+        self._step()
+        self.timer.start()
+
+    def _step(self) -> None:
+        rid = self._order[self._i % len(self._order)]
+        self._i += 1
+        idx = self.panel.cmb_active.findData(rid)
+        if idx >= 0:
+            self.panel.cmb_active.setCurrentIndex(idx)
+
+    def stop(self) -> None:
+        self.timer.stop()
+        idx = self.panel.cmb_active.findData("all")
+        if idx >= 0:
+            self.panel.cmb_active.setCurrentIndex(idx)
 
 
 def _viewcube_rect(vp):
@@ -665,6 +760,7 @@ def _union(*widgets: QWidget):
 def window_tour(win) -> Tour:
     p, vp = win.panel, win.viewport
     cam0 = {"pos": None}
+    demo = ColourDemo(p)
 
     def remember_camera():
         cam0["pos"] = np.asarray(vp.plotter.camera.position, dtype=float)
@@ -673,6 +769,17 @@ def window_tour(win) -> Tour:
         if cam0["pos"] is None:
             return False
         return float(np.linalg.norm(np.asarray(vp.plotter.camera.position, dtype=float) - cam0["pos"])) > 1.0
+
+    def example_findings():
+        """Step 5 needs something in the list (Paul, 08/12/2026: "shows no findings"): the sample bracket, if nothing
+        is loaded, with its findings fading in; it stays for the rest of the tour, and the fix tour uses it too."""
+        if win.model is None:
+            win.open_path(bracket_path())
+            vp.reset_camera()
+        fade_in(p.lst)
+
+    def example_done():
+        fade_out_and_back(p.lst)
 
     steps = [
         Step("What LayerWise does",
@@ -689,15 +796,20 @@ def window_tour(win) -> Tour:
              "unless you want wall thickness everywhere.", lambda: p.grp_checks),
         Step("Findings",
              "Every finding in words, collated when there are many of a kind. Click one and the camera flies to it. "
-             "Hover the model for a tip with the same words and a picture.", lambda: p.lst),
+             "Hover the model for a tip with the same words and a picture. These are the sample part's.",
+             lambda: p.lst, before=example_findings, after=example_done),
         Step("The view",
              "Left-drag orbits, right-drag pans, the wheel zooms. Home resets the camera and W is wireframe.",
              lambda: vp, "left", before=remember_camera, try_text="Try it: drag in the view to orbit.",
              poll=camera_moved, pass_through=True),
         Step("The view cube",
-             "Click a face to look from there, the arrows to step round, the house to reset.", _viewcube_rect(vp), "left"),
+             "Click a face to look from there, the arrows to step round, the house to reset.", _viewcube_rect(vp), "left",
+             before=remember_camera, try_text="Try it: click a face of the cube.", poll=camera_moved,
+             pass_through=True),
         Step("Colour the model by",
-             "One check at a time, or all of them. Green is clean, amber is rough, red fails.", lambda: p.grp_colour),
+             "One check at a time, or all of them. Green is clean, amber is rough, red fails. Watch the model and the "
+             "dots follow as the box cycles through a few checks.", lambda: p.grp_colour,
+             before=demo.start, after=demo.stop),
         Step("Orientation",
              "R turns the part with the rings, F lays a face on the plate, Auto-orient finds the least support, Reset "
              "goes back to as loaded. Every rotation re-seats the part and re-runs the checks.", lambda: p.grp_orient),

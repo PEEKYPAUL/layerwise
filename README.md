@@ -807,7 +807,12 @@ own Do-it-for-me hooks. New: `modelTransformed` and `wizardStarted` signals on t
 wizard, the panel's group boxes as attributes, File > Open the sample part, Help > Start the tutorial and Fix a
 part; the smoke test's `--screenshot` runs skip the welcome card. Paul's one ask on seeing it built: ask for
 Light or Dark first, between two icons; the welcome card now has that as its first page, two tiles painted
-in each theme's own palette, applied to the window live, and Continue leads to the welcome.
+in each theme's own palette, applied to the window live, and Continue leads to the welcome. His first pass
+through the tour: step 5 showed no findings, so the Findings step now loads the sample part if nothing is loaded
+and fades the list in (and out and back as the tour moves on); the view cube step got a try-it of its own; the
+Colour the model by step cycles the box through a few checks so the model and the dots change as the card
+talks; and a target below the fold of the panel is scrolled into view before the cut-out is measured (steps 8
+and 9 had shown a card in the corner and nothing lit).
 
 Not yet done:
 
