@@ -307,6 +307,7 @@ class Step:
     text: str
     target: Callable[[], object] | None = None    # () -> QWidget, QRect (window coords) or None for the whole window
     side: str = "auto"                             # "right", "left", "below", "above", "centre" or "auto"
+    also: Callable[[], object] | None = None      # a second cut-out (the view, so the model shows and takes the mouse)
     before: Callable[[], None] | None = None       # runs when the step appears (load the part, open the wizard)
     after: Callable[[], None] | None = None        # runs when the step is left (stop a demo, fade the example out)
     try_text: str = ""                             # the "try it" sentence; makes this a try-it step
@@ -334,7 +335,8 @@ class CoachOverlay(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self._hole: QRect | None = None
+        self._hole: QRect | None = None            # the target's cut-out: the card sits beside this one
+        self._holes: list[QRect] = []              # every cut-out drawn and, on a pass-through step, unmasked
         self._step: Step | None = None
         self._done = False
         dark = QColor(brand.PAPER).lightness() < 128
@@ -443,11 +445,11 @@ class CoachOverlay(QWidget):
         self.hide()
 
     # ---- geometry ----------------------------------------------------------------------------------------
-    def _target_rect(self) -> QRect | None:
-        step = self._step
-        if step is None or step.target is None:
+    def _rect_of(self, f: Callable[[], object] | None) -> QRect | None:
+        """A target or `also` callable's rect in window coordinates, padded; None when there is nothing to show."""
+        if f is None:
             return None
-        t = step.target()
+        t = f()
         if t is None:
             return None
         if isinstance(t, QRect):
@@ -460,27 +462,44 @@ class CoachOverlay(QWidget):
         r = r.adjusted(-HOLE_PAD, -HOLE_PAD, HOLE_PAD, HOLE_PAD)
         return r.intersected(self.rect())
 
+    def _target_rect(self) -> QRect | None:
+        step = self._step
+        return None if step is None else self._rect_of(step.target)
+
     def _relayout(self) -> None:
         if self._step is None:
             return
         self.setGeometry(self.win.rect())
         hole = self._target_rect()
-        if hole != self._hole:
-            self._hole = hole
+        also = self._rect_of(self._step.also)
+        holes = [h for h in (hole, also) if h is not None]
+        if holes != self._holes:
+            self._hole, self._holes = hole, holes
             self.update()
-        if self._step.pass_through and hole is not None:
-            self.setMask(QRegion(self.rect()).subtracted(QRegion(hole, QRegion.RegionType.Rectangle)))
+        if self._step.pass_through and holes:
+            region = QRegion(self.rect())
+            for h in holes:
+                region = region.subtracted(QRegion(h, QRegion.RegionType.Rectangle))
+            self._place_card(hole, also)
+            self.setMask(region.united(QRegion(self.card.geometry())))   # the card stays whole over a cut-out
         else:
             self.clearMask()
-        self._place_card(hole)
+            self._place_card(hole, also)
 
-    def _place_card(self, hole: QRect | None) -> None:
+    def _place_card(self, hole: QRect | None, avoid: QRect | None = None) -> None:
+        """Beside the target; off the second cut-out (`avoid`) when there is one, so the view stays clear."""
         self.card.adjustSize()
         cw, ch = self.card.width(), self.card.height()
         W, H = self.width(), self.height()
         gap = 14
         if hole is None:
             x, y = (W - cw) // 2, (H - ch) // 2
+        elif avoid is not None and self._step is not None and self._step.side == "auto":
+            x, y = hole.left(), hole.bottom() + gap           # below the target, pulled clear of the view
+            if y + ch > H - 10:
+                y = hole.top() - gap - ch
+            if QRect(x, y, cw, ch).intersects(avoid):
+                x = avoid.left() - gap - cw if avoid.left() > W // 2 or avoid.left() - gap - cw >= 10 else avoid.right() + gap
         else:
             side = self._step.side if self._step else "auto"
             if side == "auto":
@@ -512,13 +531,13 @@ class CoachOverlay(QWidget):
         path = QPainterPath()
         path.setFillRule(Qt.FillRule.OddEvenFill)
         path.addRect(QRectF(self.rect()))
-        if self._hole is not None:
-            path.addRoundedRect(QRectF(self._hole), HOLE_RADIUS, HOLE_RADIUS)
+        for h in self._holes:
+            path.addRoundedRect(QRectF(h), HOLE_RADIUS, HOLE_RADIUS)
         p.fillPath(path, self._dim)
-        if self._hole is not None:
-            p.setPen(QPen(self._edge, 2))
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawRoundedRect(QRectF(self._hole), HOLE_RADIUS, HOLE_RADIUS)
+        p.setPen(QPen(self._edge, 2))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        for h in self._holes:
+            p.drawRoundedRect(QRectF(h), HOLE_RADIUS, HOLE_RADIUS)
 
     # ---- events ------------------------------------------------------------------------------------------
     def eventFilter(self, obj, event) -> bool:
@@ -699,6 +718,19 @@ def fade_out_and_back(widget: QWidget) -> None:
     fade(widget, 1.0, 0.0, 450, then=lambda: fade(widget, 0.0, 1.0, 450))
 
 
+def example_dots(panel) -> None:
+    """Step 4: an example spread of traffic-light colours on the checks' dots (no part is loaded yet, so they would
+    all be grey while the card talks about green, amber and red)."""
+    from layerwise.ui.side_panel import _dot
+    spread = (brand.OK, brand.WARN, brand.FAIL, brand.OK, brand.OK, brand.FAIL, brand.WARN, brand.OK, brand.FAIL, brand.OK)
+    for (rid, status), col in zip(panel._rule_status.items(), spread):
+        status.setPixmap(_dot(col))
+
+
+def real_dots(panel) -> None:
+    panel.set_results(panel._results, panel._combined)
+
+
 class ColourDemo(QObject):
     """Step 8: cycle the Colour the model by box through a few checks so the model and the dots change as the card
     talks about them (Paul, 08/12/2026: the card "talks about colour but not showing anything")."""
@@ -792,8 +824,10 @@ def window_tour(win) -> Tour:
              "Layer height and nozzle set every threshold under them: the overhang angle, the bridge span, and the line "
              "widths the strength check counts in.", lambda: p.grp_profile),
         Step("The ten DfAM checks",
-             "One row per rule with its traffic-light dot. Tick the ones Run Simulation should paint; leave 10 unticked "
-             "unless you want wall thickness everywhere.", lambda: p.grp_checks),
+             "One row per rule with its traffic-light dot: green is clean, amber struggles, red fails (these are example "
+             "colours until a part is loaded). Tick the ones Run Simulation should paint; leave 10 unticked unless you "
+             "want wall thickness everywhere.", lambda: p.grp_checks,
+             before=lambda: example_dots(p), after=lambda: real_dots(p)),
         Step("Findings",
              "Every finding in words, collated when there are many of a kind. Click one and the camera flies to it. "
              "Hover the model for a tip with the same words and a picture. These are the sample part's.",
@@ -808,7 +842,7 @@ def window_tour(win) -> Tour:
              pass_through=True),
         Step("Colour the model by",
              "One check at a time, or all of them. Green is clean, amber is rough, red fails. Watch the model and the "
-             "dots follow as the box cycles through a few checks.", lambda: p.grp_colour,
+             "dots follow as the box cycles through a few checks.", lambda: p.grp_colour, also=lambda: vp,
              before=demo.start, after=demo.stop),
         Step("Orientation",
              "R turns the part with the rings, F lays a face on the plate, Auto-orient finds the least support, Reset "
@@ -892,17 +926,19 @@ def fix_tour(win) -> Tour:
              poll=looked_under, pass_through=True),
         Step("Rotate with the rings",
              "Press Rotate (or R) and drag a ring to turn the part. It re-seats on the plate and every check re-runs; "
-             "watch the colours change.", lambda: p.btn_rotate, try_text="Try it: turn the part about any axis.",
-             signal=win.modelTransformed, do_it=lambda: win._rotate_step("x", 90.0), pass_through=True),
+             "watch the colours change.", lambda: p.btn_rotate, also=lambda: vp,
+             try_text="Try it: turn the part about any axis.", signal=win.modelTransformed,
+             do_it=lambda: win._rotate_step("x", 90.0), pass_through=True, after=lambda: p.set_mode("")),
         Step("Lay on face",
              "Press Lay on face (or F) and click one of the highlighted faces to put it on the plate.",
-             lambda: p.btn_lay, try_text="Try it: lay the part on another face.", signal=win.modelTransformed,
-             do_it=lambda: win._rotate_step("x", -90.0), pass_through=True),
+             lambda: p.btn_lay, also=lambda: vp, try_text="Try it: lay the part on another face.",
+             signal=win.modelTransformed, do_it=lambda: win._rotate_step("x", -90.0), pass_through=True,
+             after=lambda: p.set_mode("")),
         Step("Auto-orient, then Reset",
              "Auto-orient finds the pose that needs the least support. Reset goes back to the design pose: the wizard "
-             "fixes the design, not the print pose.", _union(p.btn_auto, p.btn_reset), before=count_transforms,
-             try_text="Try it: press Auto-orient, then Reset.", poll=two_transforms, do_it=do_auto_and_reset,
-             pass_through=True),
+             "fixes the design, not the print pose.", _union(p.btn_auto, p.btn_reset), also=lambda: vp,
+             before=count_transforms, try_text="Try it: press Auto-orient, then Reset.", poll=two_transforms,
+             do_it=do_auto_and_reset, pass_through=True),
         Step("Scan and fix",
              "The repair wizard. It queues every finding it can fix and flies to each one.", lambda: p.btn_fix,
              try_text="Try it: press Scan and fix.", signal=win.wizardStarted, do_it=win.scan_and_fix, pass_through=True),
@@ -913,7 +949,7 @@ def fix_tour(win) -> Tour:
         Step("Fix every finding",
              "Teardrop the horizontal holes, step the floating hole, chamfer under the fillet, straighten the drafted "
              "walls from the bottom edge, chamfer under the lip, square the round boss, teardrop the slot's ends. Apply "
-             "to all similar does a whole kind at once.", wizard_card, "left",
+             "to all similar does a whole kind at once.", wizard_card, "left", also=lambda: vp,
              try_text="Try it: Apply each one, or Apply to all similar.", poll=wizard_done, do_it=apply_all_remaining,
              pass_through=True),
         Step("Finish",
