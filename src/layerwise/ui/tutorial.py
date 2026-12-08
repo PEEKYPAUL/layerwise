@@ -804,12 +804,15 @@ def window_tour(win) -> Tour:
             return False
         return float(np.linalg.norm(np.asarray(vp.plotter.camera.position, dtype=float) - cam0["pos"])) > 1.0
 
-    def example_findings():
-        """Step 5 needs something in the list (Paul, 08/12/2026: "shows no findings"): the sample bracket, if nothing
-        is loaded, with its findings fading in; it stays for the rest of the tour, and the fix tour uses it too."""
-        if win.model is None:
+    def load_sample():
+        """The sample bracket is in the view from step 1 (Paul, 08/12/2026: "the model can load right away"); it stays
+        for the rest of the tour and the fix tour uses it too. start_tutorial has asked already if a model was up."""
+        if win.model is None or win.model.path != bracket_path():
             win.open_path(bracket_path())
             vp.reset_camera()
+
+    def example_findings():
+        """Step 5: the sample's findings fade in (Paul, 08/12/2026: "shows no findings")."""
         fade_in(p.lst)
 
     def example_done():
@@ -818,7 +821,7 @@ def window_tour(win) -> Tour:
     steps = [
         Step("What LayerWise does",
              "Open a part, see where it breaks the ten rules of printing, fix it, and print it. This tour shows you round "
-             "the window; the next one fixes a part.", None, "centre"),
+             "the window with a sample part loaded; the next one fixes it.", None, "centre", before=load_sample),
         Step("Open model",
              "STEP, STL, OBJ or 3MF, or drop a file anywhere on the window. STEP is the one the fixes need: the wizard "
              "edits faces, and a mesh has none.", lambda: p.btn_open),
@@ -884,6 +887,17 @@ def fix_tour(win) -> Tour:
         w = win.wizard
         return w.card if (w is not None and w.active) else None
 
+    def wizard_target():
+        """The card, or its Skip button while the current fix is refused (the lip's chamfer would cover the holes
+        behind it; Paul, 08/12/2026: "highlight the skip button"). The overlay re-reads this every 300 ms."""
+        w = win.wizard
+        if w is None or not w.active:
+            return None
+        c = w.card
+        if not c.btn_apply.isEnabled() and "Left as it is" in c.lbl_verdict.text():
+            return c.btn_skip
+        return c
+
     def wizard_done() -> bool:
         w = win.wizard
         return w is not None and w.active and not w.queue
@@ -898,9 +912,6 @@ def fix_tour(win) -> Tour:
 
     def wizard_closed() -> bool:
         return win.wizard is None or not win.wizard.active
-
-    def preview_up() -> bool:
-        return vp.previewing
 
     steps = [
         Step("Fix a part",
@@ -935,10 +946,9 @@ def fix_tour(win) -> Tour:
              "original, and the green line says whether the check clears. The numbers under the tabs are yours to "
              "change.", wizard_card, "left"),
         Step("Fix every finding",
-             "Teardrop the horizontal holes, step the floating hole, chamfer under the fillet, straighten the drafted "
-             "walls from the bottom edge, square the round boss, teardrop the slot's ends. The lip's chamfer is refused: "
-             "it would cover the holes in the wall behind it, so that one is left for support. Apply to all similar "
-             "does a whole kind at once.", wizard_card, "left", also=lambda: vp,
+             "Apply each fix, or Apply to all similar for a whole kind at once. The lip's chamfer is refused because "
+             "it would cover the holes behind it: press Skip and it is left for support.",
+             wizard_target, "left", also=lambda: vp,
              try_text="Try it: Apply each one, or Apply to all similar.", poll=wizard_done, do_it=apply_all_remaining,
              pass_through=True),
         Step("Finish",
@@ -946,9 +956,8 @@ def fix_tour(win) -> Tour:
              wizard_card, "left", try_text="Try it: press Finish and choose what to export.", poll=wizard_closed,
              do_it=lambda: win.wizard.stop() if win.wizard else None, pass_through=True),
         Step("Preview G-code",
-             "Slice the fixed part with the bundled engine. The slider pages through the layers; the toggles show walls, "
-             "top and bottom, and infill.", lambda: p.btn_preview, try_text="Try it: press Preview G-code.",
-             poll=preview_up, do_it=win.preview_gcode, pass_through=True),
+             "Slices the fixed part with the bundled engine when you want it: the slider pages through the layers and "
+             "the toggles show walls, top and bottom, and infill.", lambda: p.btn_preview),
         Step("Export",
              "One report as HTML or PDF with every check's picture and advice, a screenshot, or the fixed STEP.",
              lambda: p.btn_export),

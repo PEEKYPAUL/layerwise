@@ -556,6 +556,15 @@ class MainWindow(QMainWindow):
             self.tour.finish(False)
         if not self.licence_ok():
             return
+        if self.model is not None and self.model.path != tutorial.bracket_path():
+            # Paul, 08/12/2026: "prompt the user starting the tutorial will lose your current progress"
+            ask = QMessageBox.question(
+                self, "Start the tutorial",
+                "The tutorial loads its own sample part. The model in the view will be replaced, and any fixes you "
+                "have applied to it will be lost (the file on disk is untouched).\n\nStart the tutorial?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
+            if ask != QMessageBox.StandardButton.Yes:
+                return
         self.tour = tutorial.window_tour(self) if which == "window" else tutorial.fix_tour(self)
         self.tour.finished.connect(lambda done, w=which: self._tour_finished(w, done))
         self.tour.start()
