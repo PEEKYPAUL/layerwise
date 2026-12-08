@@ -90,12 +90,13 @@ On a first start, once the licence box is out of the way (trial started or key e
 asks for the look, Light or Dark, as two small painted pictures of the window that apply the moment one is
 clicked (Paul, 08/12/2026), then offers **Start the tutorial** (0.6.0, `src/layerwise/ui/tutorial.py`). Two tours, both in Help from then on: **Start the
 tutorial** walks the window in eleven coach-mark steps (the window dims, one area is lit, a card beside it says
-what it is for; Enter is Next, Esc is Skip; the checks' dots show example colours until a part is loaded, the
-Findings step loads the bracket, the colour step cycles the box), and **Fix a part** (offered on a centred Yes /
+what it is for; Enter is Next, Esc is Skip; the sample bracket loads as the tour opens, after a prompt if another
+model is in the view, and the colour step cycles the box), and **Fix a part** (offered on a centred Yes /
 No card when the first tour finishes) loads the tutorial bracket, an injection-moulded wall bracket that fails
 every check (`assets/tutorial/bracket.step`, also under File > Open the sample part), and walks orbiting, the
-rings, Lay on face, Auto-orient and Reset (a call-out, not a try-it), Scan and fix with every kind of fix, Finish,
-the G-code preview and the report. Try-it steps keep the lit area live to the mouse (the view is cut out as well
+rings, Lay on face, Auto-orient and Reset (a call-out, not a try-it), Scan and fix with every kind of fix (the
+spotlight moves to the wizard's Skip button while a refused fix is current), Finish, and call-outs for the G-code
+preview and the report. Try-it steps keep the lit area live to the mouse (the view is cut out as well
 on the steps that act on the model, so it stays clear and takes the ring drags) and wait for the window's own
 signal (a rotation applied, the wizard opened, the queue emptied) before Next lights up; "Do it for me" on each
 calls the same method a click would. Targets are the window's own widgets, so UI size and window size do not
