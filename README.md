@@ -43,7 +43,12 @@ The repair wizard, 0.5.0 (phase 1 of [docs/ROADMAP.md](docs/ROADMAP.md)). STEP f
 solid's faces, and a mesh has none to edit, so the button only appears for a STEP model. Press **Scan and fix**
 (or Ctrl+F) and the wizard queues every flagged finding of checks 03, 05, 06 and 07, the round bosses and flared lips of check 01, and the lips of check 02,
 flies the camera to each one, marks it (its faces tinted in the finding's colour and outlined, drawn on an overlay
-layer so the mark reads through the model and the preview from any angle, 0.5.14), and shows a card at the bottom-right of the view with the ways to fix it as tabs. The chosen option is cut into
+layer so the mark reads through the model and the preview from any angle, 0.5.14), and shows a card at the bottom-right of the view with the ways to fix it as tabs. A fix that adds
+material (a chamfer under a lip, a chamfer or fillet in a recovered corner) is first checked for clearance (0.6.1,
+`src/layerwise/fix/clearance.py`): the faces it attaches to are sampled over the band it would cover and every
+sample pushed a little way into the material must lie inside the solid, so a hole, a slot or a pocket opening
+there refuses the fix with its name ("would cover the Ø8.0 mm hole behind it") and the finding is left for the
+slicer's support; Apply to all skips it and carries on. The chosen option is cut into
 a copy of the solid straight away and drawn, in blue, over the faint original; the card says whether the check
 would clear. The numbers an option takes (an oversize amount, a step thickness) sit under the tabs. **Apply** cuts
 it into the model and re-runs every check; **Skip** leaves it; **Apply to all N similar** repeats the choice over the
@@ -397,7 +402,9 @@ bridges, names them lips and chamfers under them, and unwraps the solid from the
 will fuse into it at all; 0.5.14 (08/12) draws the selected finding on an overlay layer so it
 reads through the model and the preview; 0.5.15 (same day) keeps one please-wait box up for Apply to all, counting
 the fixes, and re-runs the checks once at the end; 0.6.0 (same day) adds the first-run tutorial: a welcome card,
-two coach-mark tours and a sample bracket that fails every check.
+two coach-mark tours and a sample bracket that fails every check; 0.6.1 (same day) refuses a chamfer or fillet that
+would cover a hole, slot or pocket behind it (the tutorial bracket's lip chamfer had fused over the wall's hole,
+slot and boss bore) and leaves that finding for support, with a shelf-over-hole test part in check_fix.
 
 First real part (20/10/2026, a 35k-triangle STL): the installed 0.1.0 sat at "operation 10" for ever. The frozen
 build was missing the `embreex` package metadata that its import reads, so trimesh fell back without a word to its

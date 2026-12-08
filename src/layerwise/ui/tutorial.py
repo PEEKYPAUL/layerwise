@@ -936,8 +936,9 @@ def fix_tour(win) -> Tour:
              "change.", wizard_card, "left"),
         Step("Fix every finding",
              "Teardrop the horizontal holes, step the floating hole, chamfer under the fillet, straighten the drafted "
-             "walls from the bottom edge, chamfer under the lip, square the round boss, teardrop the slot's ends. Apply "
-             "to all similar does a whole kind at once.", wizard_card, "left", also=lambda: vp,
+             "walls from the bottom edge, square the round boss, teardrop the slot's ends. The lip's chamfer is refused: "
+             "it would cover the holes in the wall behind it, so that one is left for support. Apply to all similar "
+             "does a whole kind at once.", wizard_card, "left", also=lambda: vp,
              try_text="Try it: Apply each one, or Apply to all similar.", poll=wizard_done, do_it=apply_all_remaining,
              pass_through=True),
         Step("Finish",

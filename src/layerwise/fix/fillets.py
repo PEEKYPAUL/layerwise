@@ -11,6 +11,11 @@ Finding the recovered edge: the fillet's neighbours are the faces that share its
 shared edge length; the short ones are the end caps). After defeaturing, the edges common to those two neighbours'
 images in the new solid are the recovered edge(s). Defeaturing can refuse where a fillet blends into others at the
 corners; that comes back as an error and the card greys the option out.
+
+Before a chamfer or a new fillet goes on the recovered edge, the two faces either side are checked over the band
+it would cover (clearance.py, Paul 08/12/2026): a hole, a slot or a pocket opening within `size` of the edge means
+the option is refused and the corner is left for support. Planar neighbours only; a curved one is left to the
+kernel.
 """
 from __future__ import annotations
 
@@ -135,6 +140,7 @@ class _Removal:
         for nb in self.neighbours:
             mod = _items(o, op.Modified(nb))
             images.append(mod if mod else [nb])
+        self.images = images
         edges_a = [e for f in images[0] for e in _edges(o, f)]
         edges_b = [e for f in images[1] for e in _edges(o, f)]
         self.edges = [ea for ea in edges_a if any(ea.IsSame(eb) for eb in edges_b)]
@@ -145,6 +151,76 @@ class _Removal:
 
 def build_remove(model: LoadedModel, target: Target, params: dict) -> object:
     return _Removal(model, target).shape
+
+
+def check_edges_clear(model: LoadedModel, rem: _Removal, size: float, what: str) -> None:
+    """The band `size` wide either side of each recovered edge, on the planar neighbours, must be plain
+    (clearance.py). The band is sampled on the original model's mesh: under the fillet the pushed samples sit in
+    the fillet's own material, beyond it in the wall or the underside, and over an opening in air."""
+    from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Surface
+    from OCP.BRepClass import BRepClass_FaceClassifier
+    from OCP.BRepClass3d import BRepClass3d_SolidClassifier
+    from OCP.GeomAbs import GeomAbs_Plane
+    from OCP.gp import gp_Pnt
+    from OCP.TopAbs import TopAbs_IN, TopAbs_ON
+    from layerwise.fix import clearance
+    o = rem._o
+    solid = BRepClass3d_SolidClassifier(rem.shape)
+
+    def inside_defeatured(q) -> bool:
+        solid.Perform(gp_Pnt(float(q[0]), float(q[1]), float(q[2])), 1e-4)
+        return solid.State() == TopAbs_IN
+
+    for edge in rem.edges:
+        length = _edge_length(o, edge)
+        if length < 2.0 * clearance.INSET + 0.2:
+            continue
+        crv = BRepAdaptor_Curve(edge)
+        n_along = max(3, int(length / clearance.STEP) + 1)
+        us = np.linspace(crv.FirstParameter(), crv.LastParameter(), n_along + 2)[1:-1]
+        P = np.array([[crv.Value(u).X(), crv.Value(u).Y(), crv.Value(u).Z()] for u in us])
+        e = P[-1] - P[0]
+        if np.linalg.norm(e) < 1e-6:
+            continue
+        e /= np.linalg.norm(e)
+        mid = P[len(P) // 2]
+        rows = clearance.span(0.0, float(size), clearance.ROW)
+        for faces in rem.images:
+            for face in faces:
+                face = _static(o["TopoDS"], "Face")(face)
+                ad = BRepAdaptor_Surface(face)
+                if ad.GetType() != GeomAbs_Plane:
+                    continue
+                ax = ad.Plane().Axis().Direction()
+                n = np.array([ax.X(), ax.Y(), ax.Z()], dtype=float)       # the plane's normal, sign not yet known
+                d = np.cross(n, e)
+                if np.linalg.norm(d) < 1e-6:
+                    continue
+                d /= np.linalg.norm(d)
+                clf = BRepClass_FaceClassifier()
+                ok = False
+                for sign in (1.0, -1.0):
+                    q = mid + sign * d * 0.8
+                    clf.Perform(face, gp_Pnt(float(q[0]), float(q[1]), float(q[2])), 1e-4)
+                    if clf.State() in (TopAbs_IN, TopAbs_ON):
+                        d = sign * d
+                        ok = True
+                        break
+                if not ok:
+                    continue
+                # Which way is into the material? Asked of the DEFEATURED solid, whose corner is sharp: a point just
+                # off the face is in the solid on one side and in air on the other. (The face's own orientation
+                # flag is not to be trusted on a face handed back by the defeaturing, and on the original mesh both
+                # sides sit in fillet material near the corner.)
+                q = mid + d * 0.8
+                if inside_defeatured(q + n * clearance.DEPTH):
+                    inward = n
+                elif inside_defeatured(q - n * clearance.DEPTH):
+                    inward = -n
+                else:
+                    continue
+                pts = (P[:, None, :] + d[None, None, :] * rows[None, :, None]).reshape(-1, 3)
+                clearance.check(model, pts, inward, what)
 
 
 def _healed(shape):
@@ -340,6 +416,7 @@ def build_chamfer(model: LoadedModel, target: Target, params: dict) -> object:
             return _fused_ring_chamfer(model, target, float(params["size"]))    # a ring the kernel will not remove
         raise
     o = rem._o
+    check_edges_clear(model, rem, float(params["size"]), "A chamfer")
     mk = o["BRepFilletAPI_MakeChamfer"](rem.shape)
     for e in rem.edges:
         mk.Add(float(params["size"]), e)
@@ -352,6 +429,7 @@ def build_chamfer(model: LoadedModel, target: Target, params: dict) -> object:
 def build_fillet(model: LoadedModel, target: Target, params: dict) -> object:
     rem = _Removal(model, target)
     o = rem._o
+    check_edges_clear(model, rem, float(params["radius"]), "A fillet")
     mk = o["BRepFilletAPI_MakeFillet"](rem.shape)
     for e in rem.edges:
         mk.Add(float(params["radius"]), e)

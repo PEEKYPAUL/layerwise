@@ -21,6 +21,10 @@ across it, from the wall outward), s_in / s_out (the wall's face and the lip's o
 Lessons from the cowl's ring chamfer apply (fillets.py): the prism's slanted face runs 0.3 mm past the wall and
 its third vertex sits inside the wall and the lip, so no tool face lies on an existing face and the fuse cannot
 silently do nothing; where an end meets a buttress the prism runs 0.3 mm into it.
+
+Before the wedge is built the wall under the lip and the lip's underside are checked over the band the wedge
+would cover (clearance.py): a hole, a slot or a pocket opening there means the chamfer is refused and the lip is
+left for support (Paul, 08/12/2026, the tutorial bracket's lip over the wall's hole, slot and boss bore).
 """
 from __future__ import annotations
 
@@ -84,11 +88,24 @@ def max_angle(lip: _Lip) -> float:
     return math.degrees(math.atan2(room, lip.width))
 
 
+def check_clear(model: LoadedModel, lip: _Lip, drop: float) -> None:
+    """Both faces the wedge attaches to must be plain over the band it covers: the wall from the lip's underside
+    down to the chamfer's foot, and the underside from the wall out to the lip's edge. Raises clearance.Blocked."""
+    from layerwise.fix import clearance
+    T, Z = clearance.grid((lip.t_lo, lip.t_hi), (lip.z - drop, lip.z))
+    wall = np.array([lip.P(lip.s_in, t, z) for t, z in zip(T, Z)])
+    clearance.check(model, wall, -lip.out, "A chamfer underneath")
+    T, S = clearance.grid((lip.t_lo, lip.t_hi), (lip.s_in, lip.s_out))
+    under = np.array([lip.P(s, t, lip.z) for t, s in zip(T, S)])
+    clearance.check(model, under, np.array([0.0, 0.0, 1.0]), "A chamfer underneath")
+
+
 def build_chamfer(model: LoadedModel, target: Target, params: dict) -> object:
     o = _o()
     lip = _Lip(target)
     angle = float(params["angle"])
     drop = lip.width * math.tan(math.radians(angle))                 # where the slanted face meets the wall
+    check_clear(model, lip, drop)
     if drop + MARGIN > lip.wall_drop:
         fits = max_angle(lip)
         if fits < 30.0:

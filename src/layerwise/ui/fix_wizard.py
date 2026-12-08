@@ -519,7 +519,7 @@ class FixWizard(QObject):
         from layerwise.ui.please_wait import PleaseWait
         box = PleaseWait(self.win, f"{opt.label} on {total} finding{'s' if total != 1 else ''}")
         n = 0
-        failed: str | None = None
+        left: list[str] = []                       # refused (a feature behind, or the kernel): skipped, the run goes on
         cancelled = False
         self.viewport.clear_candidate()
         try:
@@ -540,10 +540,10 @@ class FixWizard(QObject):
                     break
                 box.tick("Re-checking the part")
                 if not self._apply_candidate(c, rerun=False):
-                    failed = f"{nxt.title} at {nxt.where}: {c.verdict}"
+                    left.append(f"{nxt.title} at {nxt.where}: {c.verdict}")
                     self.skipped.add(nxt.key)
                     self._rebuild_queue()
-                    break
+                    continue
                 n += 1
             box.set_count(n, total)
             box.tick("Reapplying the checks")
@@ -553,8 +553,8 @@ class FixWizard(QObject):
         msg = f"Applied {opt.label} to {n} of {total} finding{'s' if total != 1 else ''}."
         if cancelled:
             msg = f"Cancelled after {n} of {total}; the fixes already applied stay (Undo takes them back one at a time)."
-        elif failed:
-            msg += f" Stopped at one the kernel refused, now skipped: {failed}"
+        elif left:
+            msg += f" Left as {'they are' if len(left) > 1 else 'it is'} ({len(left)}): " + " | ".join(left)
         self.win.statusBar().showMessage(msg)
         self.index = 0
         self._show_current()

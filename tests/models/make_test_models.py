@@ -726,6 +726,69 @@ def tutorial_bracket_step(path: Path) -> None:
     bundled.write_bytes(Path(path).read_bytes())
 
 
+def shelf_hole_step(path: Path) -> None:
+    """A shelf with an R6 fillet under it on a 4 mm wall, and a dia 8 hole through the wall right under the shelf
+    (Paul, 08/12/2026: the tutorial bracket's lip chamfer fused over the holes behind it). Check 03 flags the
+    fillet; its chamfer and smaller-fillet options must be REFUSED by the clearance check (the band under the shelf
+    covers the hole's opening) and the corner left for support; Remove still builds. The hole is a check 06 target
+    of its own."""
+    from OCP.Bnd import Bnd_Box
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
+    from OCP.BRepBndLib import BRepBndLib
+    from OCP.BRepFilletAPI import BRepFilletAPI_MakeFillet
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
+    from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+    from OCP.Interface import Interface_Static
+    from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
+    from OCP.TopAbs import TopAbs_EDGE
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS
+
+    def static(cls, name):
+        return getattr(cls, name + "_s", None) or getattr(cls, name)
+
+    def box(x0, y0, z0, x1, y1, z1):
+        return BRepPrimAPI_MakeBox(gp_Pnt(x0, y0, z0), gp_Pnt(x1, y1, z1)).Shape()
+
+    def fuse(a, b):
+        op = BRepAlgoAPI_Fuse(a, b)
+        assert op.IsDone(), "fuse failed"
+        return op.Shape()
+
+    def bbox(shape):
+        bb = Bnd_Box()
+        static(BRepBndLib, "Add")(shape, bb, False)
+        lo, hi = bb.CornerMin(), bb.CornerMax()
+        return (lo.X(), lo.Y(), lo.Z()), (hi.X(), hi.Y(), hi.Z())
+
+    near = lambda a, b: abs(a - b) < 0.05
+    shape = box(0, 0, 0, 60, 40, 6)                                              # the plate
+    shape = fuse(shape, box(0, 30, 6, 60, 34, 40))                               # the wall, front face y = 30
+    shape = fuse(shape, box(0, 14, 20, 60, 30.5, 24))                            # the shelf, into the wall
+    mk = BRepFilletAPI_MakeFillet(shape)
+    found = 0
+    ex = TopExp_Explorer(shape, TopAbs_EDGE)
+    while ex.More():
+        e = static(TopoDS, "Edge")(ex.Current())
+        ex.Next()
+        lo, hi = bbox(e)
+        if near(lo[1], 30) and near(hi[1], 30) and near(lo[2], 20) and near(hi[2], 20) and hi[0] - lo[0] > 20:
+            mk.Add(6.0, e)
+            found += 1
+    assert found >= 1, f"fillet edge: found {found}"
+    mk.Build()
+    assert mk.IsDone(), "fillet failed"
+    shape = mk.Shape()
+    tool = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(30, 20, 15), gp_Dir(0, 1, 0)), 4.0, 20).Shape()   # dia 8 under the shelf
+    op = BRepAlgoAPI_Cut(shape, tool)
+    assert op.IsDone(), "cut failed"
+    shape = op.Shape()
+    writer = STEPControl_Writer()
+    Interface_Static.SetCVal_s("write.step.schema", "AP214")
+    writer.Transfer(shape, STEPControl_AsIs)
+    writer.Write(str(path))
+
+
 def main(only: set[str] | None = None) -> None:
     """Write every model, or only the named ones (python make_test_models.py draft_complex)."""
     for name, fn in (("bracket", bracket), ("bridge", bridge), ("fillet", fillet), ("draft", draft),
@@ -738,7 +801,8 @@ def main(only: set[str] | None = None) -> None:
         print(f"wrote {out.name:24s} watertight={m.is_watertight!s:5s} extents={np.round(m.extents, 2)} faces={len(m.faces)}")
     for name, fn in (("holes", holes_step), ("bracket", bracket_step), ("fillet", fillet_step), ("draft", draft_step),
                      ("draft_complex", draft_complex_step), ("boss", boss_step), ("bellmouth", bellmouth_step),
-                     ("slot", slot_step), ("lip", lip_step), ("tutorial", tutorial_bracket_step)):
+                     ("slot", slot_step), ("lip", lip_step), ("tutorial", tutorial_bracket_step),
+                     ("shelf_hole", shelf_hole_step)):
         if only and name not in only:
             continue
         step = HERE / f"dfam_test_{name}.step"

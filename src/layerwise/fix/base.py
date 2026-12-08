@@ -146,6 +146,7 @@ def build_candidate(model: LoadedModel, target: Target, option: FixOption, param
         cand.error = "Only a model loaded from STEP can be fixed."
         cand.verdict = cand.error
         return cand
+    from layerwise.fix.clearance import Blocked
     try:
         shape = option.build(model, target, params)
         valid, n_solids = check_shape(shape)
@@ -154,6 +155,10 @@ def build_candidate(model: LoadedModel, target: Target, option: FixOption, param
         if n_solids != 1:
             raise ValueError(f"the edit left {n_solids} solids instead of one")
         new = model.rebuild_from_shape(shape, f"{option.describe(params)} applied to {target.title}")
+    except Blocked as exc:
+        cand.error = str(exc)
+        cand.verdict = str(exc)                    # the fix would cover a feature behind it: left for support
+        return cand
     except Exception as exc:
         cand.error = str(exc) or exc.__class__.__name__
         cand.verdict = f"The kernel could not build this option here ({cand.error})."

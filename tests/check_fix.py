@@ -32,6 +32,10 @@ EXPECT_CLEARS = {"teardrop": True, "diamond": True, "oversize": False, "steps": 
                  "chamfer_under": True, "trim_lip": True}
 MAY_REDDEN = {"remove": {"02"}, "fillet": {"02"}, "square": {"02"}, "flat": {"02"},    # options whose note admits a knock-on finding
               "trim": {"10"}}                                                           # a thin skin cut flat gets a feather edge inside
+# (kind, option) pairs the clearance check refuses on a part: a feature behind the fix (Paul, 08/12/2026, the tutorial
+# bracket's lip runs over the wall's hole, slot and boss bore). The option must come back not built, naming it.
+BLOCKED = {"dfam_test_tutorial.step": {("lip", "chamfer_under")},
+           "dfam_test_shelf_hole.step": {("fillet under an overhang", "chamfer"), ("fillet under an overhang", "fillet")}}
 PARTS = {
     "dfam_test_holes.step": ["horizontal hole", "floating hole"],
     "dfam_test_fillet.step": ["fillet under an overhang"],
@@ -44,6 +48,7 @@ PARTS = {
     "dfam_test_lip.step": ["lip", "lip"],
     "dfam_test_tutorial.step": ["drafted wall"] * 4 + ["floating hole", "horizontal hole", "horizontal hole",
                                 "round boss on its side", "horizontal slot", "lip", "fillet under an overhang"],
+    "dfam_test_shelf_hole.step": ["fillet under an overhang", "horizontal hole"],
 }
 
 
@@ -64,13 +69,17 @@ def worst_but_lips(r) -> Severity:
     return max(sev) if sev else Severity.OK
 
 
-def clean(res) -> bool:
-    """No flagged target kinds left; check 07 may read amber for the corner fillers the steps create."""
-    return (count_flagged(res["06"], "horizontal hole") == 0 and count_flagged(res["06"], "horizontal slot") == 0
+def clean(res, left: dict[str, int] | None = None) -> bool:
+    """No flagged target kinds left, bar the ones the clearance check left for support (`left`: kind -> count);
+    check 07 may read amber for the corner fillers the steps create."""
+    left = left or {}
+    return (count_flagged(res["06"], "horizontal hole") == left.get("horizontal hole", 0)
+            and count_flagged(res["06"], "horizontal slot") == 0
             and count_flagged(res["07"], "floating hole") == 0
             and count_flagged(res["01"], "round boss on its side") == 0 and count_flagged(res["01"], "flared lip") == 0
-            and count_flagged(res["03"], "fillet under an overhang") == 0 and count_flagged(res["03"], "curved fillet") == 0
-            and count_flagged(res["05"], "drafted wall") == 0 and count_flagged(res["02"], "lip") == 0
+            and count_flagged(res["03"], "fillet under an overhang") == left.get("fillet under an overhang", 0)
+            and count_flagged(res["03"], "curved fillet") == 0
+            and count_flagged(res["05"], "drafted wall") == 0 and count_flagged(res["02"], "lip") == left.get("lip", 0)
             and res["07"].worst <= Severity.WARN)
 
 
@@ -87,6 +96,7 @@ def check_part(name: str, kinds: list[str], profile: PrinterProfile) -> None:
     expect(sorted(t.kind for t in targets) == sorted(kinds), f"targets are {kinds}")
     red_before = {rid for rid in ("01", "02", "10") if worst_but_lips(RULES[rid].run(m, profile)) == Severity.FAIL}
 
+    blocked = BLOCKED.get(name, set())
     for t in targets:
         opts = options_for(t, profile)
         expect(len(opts) >= 2 and sum(o.recommended for o in opts) == 1, f"{t.kind}: {len(opts)} options, one recommended")
@@ -94,6 +104,9 @@ def check_part(name: str, kinds: list[str], profile: PrinterProfile) -> None:
             t0 = time.perf_counter()
             c = build_candidate(m, t, opt, opt.defaults(), RULES[t.rule_id], profile, results[t.rule_id])
             dt = time.perf_counter() - t0
+            if (t.kind, opt.id) in blocked:
+                expect(not c.ok and "would cover" in c.error, f"{opt.label}: refused, a feature behind ({c.error})")
+                continue
             expect(c.ok, f"{opt.label}: built in {dt:.2f}s" + (f" ({c.error})" if c.error else ""))
             expect(c.passes == EXPECT_CLEARS[opt.id], f"{opt.label}: {c.verdict}")
             others = {rid: RULES[rid].run(c.model, profile) for rid in ("01", "02", "10")}
@@ -104,26 +117,33 @@ def check_part(name: str, kinds: list[str], profile: PrinterProfile) -> None:
     print("   -- apply the recommended option to every target, then write and read back")
     cur = m
     n = 0
+    skipped: set = set()
     for _ in range(50):
         res = run(cur, profile)
-        todo = targets_from(res)
+        todo = [t for t in targets_from(res) if t.key not in skipped]
         if not todo:
             break
         t = todo[0]
         opt = next(o for o in options_for(t, profile) if o.recommended)
+        if (t.kind, opt.id) in blocked:
+            skipped.add(t.key)                   # as the wizard's Apply to all does: left for support
+            continue
         c = build_candidate(cur, t, opt, opt.defaults(), RULES[t.rule_id], profile, res[t.rule_id])
         expect(c.ok and c.passes, f"{t.title}: {opt.describe(c.params)} -> {c.verdict}")
         cur = c.model
         n += 1
-    expect(n == len(targets), f"{n} fixes applied")
+    expect(n == len(targets) - len(skipped), f"{n} fixes applied, {len(skipped)} left for support")
+    left: dict[str, int] = {}
+    for k in skipped:
+        left[k[1]] = left.get(k[1], 0) + 1
     final = run(cur, profile)
     for rid, r in final.items():
         print(f"      [{rid}] {r.worst.name:4s} {r.summary}")
-    expect(clean(final), "nothing flagged left for the wizard")
+    expect(clean(final, left), "nothing flagged left for the wizard" + (f" (bar {left} for support)" if left else ""))
     out = MODELS / (src.stem + "_fixed.step")
     cur.export_step(out)
     back = load_model(out)
-    expect(clean(run(back, profile)), "still clean after the STEP round trip")
+    expect(clean(run(back, profile), left), "still clean after the STEP round trip")
     if "--keep" not in sys.argv:
         out.unlink(missing_ok=True)
 
