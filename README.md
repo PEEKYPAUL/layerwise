@@ -81,8 +81,9 @@ pairs of steps, 0.05 to 0.1 s per candidate.
 
 ## First-run tutorial
 
-On a first start, once the licence box is out of the way (trial started or key entered), a welcome card offers
-**Start the tutorial** (0.6.0, `src/layerwise/ui/tutorial.py`). Two tours, both in Help from then on: **Start the
+On a first start, once the licence box is out of the way (trial started or key entered), a welcome card first
+asks for the look, Light or Dark, as two small painted pictures of the window that apply the moment one is
+clicked (Paul, 08/12/2026), then offers **Start the tutorial** (0.6.0, `src/layerwise/ui/tutorial.py`). Two tours, both in Help from then on: **Start the
 tutorial** walks the window in eleven coach-mark steps (the window dims, one area is lit, a card beside it says
 what it is for; Enter is Next, Esc is Skip), and **Fix a part** loads the tutorial bracket, an injection-moulded
 wall bracket that fails every check (`assets/tutorial/bracket.step`, also under File > Open the sample part), and
@@ -804,7 +805,9 @@ edge (01); check_rules lists every check red or amber on it, check_fix (ten part
 through the STEP round trip. Both tours run end to end in the real window in both themes, driven through their
 own Do-it-for-me hooks. New: `modelTransformed` and `wizardStarted` signals on the window, `applied` on the
 wizard, the panel's group boxes as attributes, File > Open the sample part, Help > Start the tutorial and Fix a
-part; the smoke test's `--screenshot` runs skip the welcome card.
+part; the smoke test's `--screenshot` runs skip the welcome card. Paul's one ask on seeing it built: ask for
+Light or Dark first, between two icons; the welcome card now has that as its first page, two tiles painted
+in each theme's own palette, applied to the window live, and Continue leads to the welcome.
 
 Not yet done:
 

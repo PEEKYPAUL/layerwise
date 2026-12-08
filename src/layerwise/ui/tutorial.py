@@ -7,9 +7,13 @@ through the fixing wizard... if you want to do the tutorial again it will be ava
 
 Three pieces, none of which changes the window underneath:
 
-  WelcomeDialog   frameless, centred over the window like the please-wait box: the bracket turning from red to
-                  green on the left, two lines and Start the tutorial / Not now on the right. Shown once after the
-                  licence box on a first start (tutorial/offered in the settings); Help > Start the tutorial any time.
+  WelcomeDialog   frameless, centred over the window like the please-wait box. Its first page asks for the look
+                  (Paul, 08/12/2026: "the first thing we should ask the user is if they want to use Dark or Light
+                  mode... between 2 icons"): two painted tiles, a small picture of the window in each theme, applied
+                  to the real window the moment one is clicked. Its second page is the welcome: the bracket turning
+                  from red to green on the left, two lines and Start the tutorial / Not now on the right. Shown once
+                  after the licence box on a first start (tutorial/offered in the settings); Help > Start the
+                  tutorial goes straight to the tour.
   CoachOverlay    one translucent widget over the whole window with a rounded cut-out around the step's target
                   widget and a card beside it (step k of n, Back, Next, Skip the tour, and on a try-it step the
                   sentence saying what to do plus "Do it for me"). Mouse events outside the cut-out stop here; on
@@ -32,7 +36,8 @@ from typing import Callable
 import numpy as np
 from PySide6.QtCore import QEasingCurve, QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSettings, Qt, QTimer, QVariantAnimation, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QRegion
-from PySide6.QtWidgets import QApplication, QDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtGui import QLinearGradient, QPolygonF
+from PySide6.QtWidgets import QApplication, QDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QStackedWidget, QVBoxLayout, QWidget
 
 from layerwise import APP_NAME, brand
 
@@ -94,20 +99,134 @@ class BracketArt(QWidget):
         p.drawRect(QRectF(30 * s, 98 * s, 24 * s, 6 * s))
 
 
-class WelcomeDialog(QDialog):
-    """Returns Accepted for Start the tutorial, Rejected for Not now."""
+class ThemeTile(QFrame):
+    """A small painted picture of the window in one theme: the panel with its button and rows, the view with the
+    plate and a part, a sun or a moon in the corner. Click to choose."""
+    chosen = Signal(str)
 
-    def __init__(self, parent: QWidget) -> None:
+    def __init__(self, name: str, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self.name = name
+        self.selected = False
+        self.setFixedSize(190, 150)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def set_selected(self, on: bool) -> None:
+        self.selected = on
+        self.update()
+
+    def mousePressEvent(self, event) -> None:
+        self.chosen.emit(self.name)
+
+    def paintEvent(self, event) -> None:
+        t = brand.THEMES[self.name]
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h = self.width(), self.height()
+        # the frame: sky when chosen
+        p.setPen(QPen(QColor(brand.SKY if self.selected else brand.LIGHT_GREY), 3 if self.selected else 1))
+        p.setBrush(QColor(t["PAPER"]))
+        p.drawRoundedRect(QRectF(1.5, 1.5, w - 3, h - 28), 8, 8)
+        # the panel strip
+        px, py, pw, ph = 8, 8, 56, h - 42
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(t["PANEL"]))
+        p.drawRoundedRect(QRectF(px, py, pw, ph), 4, 4)
+        p.setBrush(QColor(brand.NAVY if self.name == "light" else brand.BLUE))
+        p.drawRoundedRect(QRectF(px + 6, py + 8, pw - 12, 9), 2, 2)
+        for i, col in enumerate((brand.OK, brand.FAIL, brand.WARN, brand.OK)):
+            y = py + 26 + i * 12
+            p.setBrush(QColor(t["TRACK"]))
+            p.drawRoundedRect(QRectF(px + 6, y, pw - 20, 5), 2, 2)
+            p.setBrush(QColor(col))
+            p.drawEllipse(QPointF(px + pw - 9, y + 2.5), 2.5, 2.5)
+        # the view: gradient, plate, a part
+        vx, vy, vw, vh = px + pw + 6, py, w - (px + pw + 6) - 8, ph
+        grad = QLinearGradient(0, vy, 0, vy + vh)
+        grad.setColorAt(0.0, QColor(t["VIEW_TOP"]))
+        grad.setColorAt(1.0, QColor(t["VIEW_BOTTOM"]))
+        p.setBrush(grad)
+        p.drawRoundedRect(QRectF(vx, vy, vw, vh), 4, 4)
+        cx, cy = vx + vw / 2, vy + vh * 0.62
+        p.setBrush(QColor(t["PLATE"]))
+        p.drawPolygon(QPolygonF([QPointF(cx - 46, cy), QPointF(cx, cy - 20), QPointF(cx + 46, cy), QPointF(cx, cy + 20)]))
+        p.setBrush(QColor(brand.OK))
+        p.drawPolygon(QPolygonF([QPointF(cx - 18, cy - 2), QPointF(cx, cy - 11), QPointF(cx + 18, cy - 2), QPointF(cx, cy + 7)]))
+        p.drawPolygon(QPolygonF([QPointF(cx - 18, cy - 2), QPointF(cx, cy + 7), QPointF(cx, cy + 21), QPointF(cx - 18, cy + 12)]))
+        p.setBrush(QColor(brand.FAIL))
+        p.drawPolygon(QPolygonF([QPointF(cx, cy + 7), QPointF(cx + 18, cy - 2), QPointF(cx + 18, cy + 12), QPointF(cx, cy + 21)]))
+        # sun or moon
+        gx, gy = vx + vw - 14, vy + 13
+        if self.name == "light":
+            p.setBrush(QColor(brand.WARN))
+            p.drawEllipse(QPointF(gx, gy), 5, 5)
+            p.setPen(QPen(QColor(brand.WARN), 1.5))
+            for k in range(8):
+                import math
+                a = k * math.pi / 4
+                p.drawLine(QPointF(gx + 7 * math.cos(a), gy + 7 * math.sin(a)), QPointF(gx + 9.5 * math.cos(a), gy + 9.5 * math.sin(a)))
+            p.setPen(Qt.PenStyle.NoPen)
+        else:
+            p.setBrush(QColor(brand.SKY))
+            p.drawEllipse(QPointF(gx, gy), 6, 6)
+            p.setBrush(QColor(t["VIEW_TOP"]))
+            p.drawEllipse(QPointF(gx + 3, gy - 2), 5.5, 5.5)
+        # the label
+        p.setPen(QColor(brand.GREY))
+        f = p.font()
+        f.setBold(self.selected)
+        p.setFont(f)
+        p.drawText(QRectF(0, h - 24, w, 22), Qt.AlignmentFlag.AlignCenter, "Light" if self.name == "light" else "Dark")
+
+
+class WelcomeDialog(QDialog):
+    """Returns Accepted for Start the tutorial, Rejected for Not now. With `ask_theme` the first page asks for
+    Light or Dark and applies it to the window as it is clicked."""
+
+    def __init__(self, parent, ask_theme: bool = True) -> None:
+        super().__init__(parent)
+        self.win = parent
         self.setWindowTitle(f"Welcome to {APP_NAME}")
         self.setModal(True)
         self.setWindowFlags(Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint)
         self.setObjectName("welcome")
-        self.setStyleSheet(f"QDialog#welcome {{ background: {brand.PANEL}; border: 1px solid {brand.LIGHT_GREY}; border-radius: 8px; }}"
-                           f"QWidget#welcomeArt {{ background: {brand.NAVY}; border-top-left-radius: 8px; border-bottom-left-radius: 8px; }}"
-                           f"QDialog#welcome QLabel {{ background: transparent; }}")
-        row = QHBoxLayout(self)
-        row.setContentsMargins(1, 1, 1, 1)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(1, 1, 1, 1)
+        self.pages = QStackedWidget()
+        outer.addWidget(self.pages)
+
+        # ---- page one: the look
+        look = QWidget()
+        ll = QVBoxLayout(look)
+        ll.setContentsMargins(24, 22, 24, 20)
+        ll.setSpacing(12)
+        t1 = QLabel("Choose your look")
+        t1.setObjectName("Title")
+        ll.addWidget(t1)
+        s1 = QLabel("Light or dark, applied as you click. You can change it any time with the button at the top of the panel.")
+        s1.setWordWrap(True)
+        ll.addWidget(s1)
+        tiles = QHBoxLayout()
+        tiles.setSpacing(16)
+        self.tiles = {name: ThemeTile(name) for name in ("light", "dark")}
+        for name, tile in self.tiles.items():
+            tile.chosen.connect(self._choose_theme)
+            tiles.addWidget(tile)
+        tiles.addStretch(1)
+        ll.addLayout(tiles)
+        ll.addStretch(1)
+        b1 = QHBoxLayout()
+        b1.addStretch(1)
+        self.btn_continue = QPushButton("Continue")
+        self.btn_continue.clicked.connect(lambda: self.pages.setCurrentIndex(1))
+        b1.addWidget(self.btn_continue)
+        ll.addLayout(b1)
+        self.pages.addWidget(look)
+
+        # ---- page two: the welcome
+        welcome = QWidget()
+        row = QHBoxLayout(welcome)
+        row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(0)
         art = QWidget()
         art.setObjectName("welcomeArt")
@@ -142,6 +261,28 @@ class WelcomeDialog(QDialog):
         btns.addStretch(1)
         col.addLayout(btns)
         row.addLayout(col, 1)
+        self.pages.addWidget(welcome)
+        self._restyle()
+        self._mark_theme(brand.CURRENT)
+        self.pages.setCurrentIndex(0 if ask_theme else 1)
+
+    def _restyle(self) -> None:
+        self.setStyleSheet(f"QDialog#welcome {{ background: {brand.PANEL}; border: 1px solid {brand.LIGHT_GREY}; border-radius: 8px; }}"
+                           f"QWidget#welcomeArt {{ background: {brand.NAVY}; border-top-left-radius: 8px; border-bottom-left-radius: 8px; }}"
+                           f"QDialog#welcome QLabel {{ background: transparent; }}")
+
+    def _mark_theme(self, name: str) -> None:
+        for n, tile in self.tiles.items():
+            tile.set_selected(n == name)
+
+    def _choose_theme(self, name: str) -> None:
+        if hasattr(self.win, "set_theme"):
+            self.win.set_theme(name)
+        else:
+            brand.set_theme(name)
+        self._mark_theme(name)
+        self._restyle()
+        self.update()
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
