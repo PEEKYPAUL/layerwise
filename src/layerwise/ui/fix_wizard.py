@@ -382,7 +382,8 @@ class FixWizard(QObject):
         self.card.show_target(self.index, len(self.queue), t, self._options, chosen, params,
                               self._n_similar(t), bool(self.undo))
         f = t.finding
-        self.viewport.focus_on(f.triangles, f.centroid, f.lines, direction=self._view_dir(t), radius=self._view_radius(t))
+        self.viewport.focus_on(f.triangles, f.centroid, f.lines, direction=self._view_dir(t), radius=self._view_radius(t),
+                               severity=f.severity)
         self._preview()
 
     @staticmethod

@@ -397,7 +397,7 @@ class MainWindow(QMainWindow):
         self.panel._refresh_list()
 
     def _on_finding(self, f: Finding) -> None:
-        self.viewport.highlight(f.triangles, f.centroid, f.lines)
+        self.viewport.highlight(f.triangles, f.centroid, f.lines, severity=f.severity)
 
     # ---- orientation -----------------------------------------------------------------------------
     def _apply_transform(self, matrix: np.ndarray, message: str, keep_camera: bool = False) -> None:

@@ -42,8 +42,8 @@ Proprietary software, all rights reserved: see [LICENSE](LICENSE).
 The repair wizard, 0.5.0 (phase 1 of [docs/ROADMAP.md](docs/ROADMAP.md)). STEP files only: the fixes edit the
 solid's faces, and a mesh has none to edit, so the button only appears for a STEP model. Press **Scan and fix**
 (or Ctrl+F) and the wizard queues every flagged finding of checks 03, 05, 06 and 07, the round bosses and flared lips of check 01, and the lips of check 02,
-flies the camera to each one, outlines
-it, and shows a card at the bottom-right of the view with the ways to fix it as tabs. The chosen option is cut into
+flies the camera to each one, marks it (its faces tinted in the finding's colour and outlined, drawn on an overlay
+layer so the mark reads through the model and the preview from any angle, 0.5.14), and shows a card at the bottom-right of the view with the ways to fix it as tabs. The chosen option is cut into
 a copy of the solid straight away and drawn, in blue, over the faint original; the card says whether the check
 would clear. The numbers an option takes (an oversize amount, a step thickness) sit under the tabs. **Apply** cuts
 it into the model and re-runs every check; **Skip** leaves it; **Apply to all N similar** repeats the choice over the
@@ -376,7 +376,8 @@ finds the wall for the filled chamfer by casting its line against the mesh, refu
 to reach; 0.5.12 (07/12) makes the built exe ignore the licence-gate switch; 0.5.13 (same day) reads the
 second real part, an 800 x 600 moulding panel from Creo, whose sixteen perimeter lips check 02 had been calling
 bridges, names them lips and chamfers under them, and unwraps the solid from the file's compound so the kernel
-will fuse into it at all.
+will fuse into it at all; 0.5.14 (08/12) draws the selected finding on an overlay layer so it
+reads through the model and the preview.
 
 First real part (20/10/2026, a 35k-triangle STL): the installed 0.1.0 sat at "operation 10" for ever. The frozen
 build was missing the `embreex` package metadata that its import reads, so trimesh fell back without a word to its
@@ -751,6 +752,19 @@ compound of solids only, a file with none as it came). New generated part `dfam_
 a lip closed at both ends by buttresses, a lower lip closed at one end, and a 1.5 mm lip that must stay a
 "short lip". check_fix (nine parts + the fused-ring check), check_rules, check_rotations (230) and check_brep
 green. The panel is a work part and lives off the repo.
+
+0.5.14 (08/12/2026, Paul on 0.5.13: chamfered lips on one side, laid the part on a face, ran the wizard again and
+"it didn't highlight the area where the fixes need to apply"). Reproduced in the real window through the rings, the
+Orientation path and Lay on face, with the fix engine running: the state was right every time (the lips re-found,
+the red cells present, the outline drawn, the camera flown). What was wrong was visibility: in the dark theme the
+outline of the selected finding was the preview's own light blue, and for a chamfer it sat on the lip's underside
+inside the preview's wedge, so once Paul orbited away nothing on screen marked the lip the wizard was on. The
+selected finding is now drawn on a second renderer layer over the main one (same camera, its own depth buffer):
+its faces tinted in the finding's own colour at 40 % and outlined in the theme's highlight colour, plus the
+finding's lines, so the mark reads through the model and through the preview from any angle, in the wizard and
+when a finding is clicked in the panel. The preview stays blue (Paul's call). Also learned: laying the rib side
+down flips the panel, and check 02 then lists sixteen new 8 mm lips at the same places, the base plate's rim
+overhanging the wall, real in that orientation and a different feature from the wall lips.
 
 Not yet done:
 

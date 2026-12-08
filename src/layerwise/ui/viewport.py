@@ -5,7 +5,7 @@ import time
 
 import numpy as np
 import pyvista as pv
-from vtkmodules.vtkRenderingCore import vtkCellPicker
+from vtkmodules.vtkRenderingCore import vtkActor, vtkCellPicker, vtkPolyDataMapper, vtkRenderer
 from pyvistaqt import QtInteractor
 from PySide6.QtCore import QPointF, QTimer, Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
@@ -70,10 +70,12 @@ class Viewport(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.addWidget(self.plotter.interactor)
 
+        self._overlay = self._make_overlay()
         self._model_actor = None
         self._plate_actor = None
         self._plate_grid_actor = None
         self._highlight_actor = None
+        self._glow_actor = None
         self._lines_actor = None
         self._poly: pv.PolyData | None = None
         self._bounds = None
@@ -337,31 +339,67 @@ class Viewport(QWidget):
         self.plotter.render()
 
     # ---- highlight + camera --------------------------------------------------------------
+    def _make_overlay(self) -> vtkRenderer:
+        """A second renderer layer over the main one: the same camera, its own depth buffer, so whatever is drawn
+        here shows through the model and through the Scan and fix preview. Paul, 08/12/2026: in the dark theme the
+        outline of the current lip was drawn in the preview's own colour, under the preview's wedge, and nothing on
+        screen marked which lip the wizard was on once he had orbited away."""
+        win = self.plotter.render_window
+        ov = vtkRenderer()
+        ov.SetLayer(1)
+        ov.InteractiveOff()
+        ov.SetActiveCamera(self.plotter.renderer.GetActiveCamera())
+        win.SetNumberOfLayers(2)
+        win.AddRenderer(ov)
+        return ov
+
+    def _overlay_actor(self, data, rgb, opacity: float = 1.0, wire: bool = False, width: float = 1.0,
+                       tubes: bool = False) -> vtkActor:
+        mapper = vtkPolyDataMapper()
+        mapper.SetInputData(data)
+        mapper.ScalarVisibilityOff()
+        actor = vtkActor()
+        actor.SetMapper(mapper)
+        p = actor.GetProperty()
+        p.SetColor(*rgb)
+        p.SetOpacity(opacity)
+        p.LightingOff()
+        p.SetLineWidth(width)
+        if wire:
+            p.SetRepresentationToWireframe()
+        if tubes:
+            p.SetRenderLinesAsTubes(True)
+        actor.SetPickable(False)
+        self._overlay.AddActor(actor)
+        return actor
+
     def highlight(self, triangles: np.ndarray | None, centroid: np.ndarray | None = None,
-                  lines: np.ndarray | None = None) -> None:
+                  lines: np.ndarray | None = None, severity: Severity | int | None = None) -> None:
+        """Mark a finding: its faces tinted in the finding's own colour and outlined, plus any extra lines, all on
+        the overlay layer so they read through the model and the preview from any angle."""
         self.clear_highlight()
         if self._poly is None:
             return
+        self._overlay.SetActiveCamera(self.plotter.renderer.GetActiveCamera())
+        sev = int(severity) if severity is not None else int(Severity.FAIL)
+        tint = SEVERITY_RGB.get(sev, SEVERITY_RGB[int(Severity.FAIL)])
+        outline = brand.hex_to_rgb01(brand.HIGHLIGHT)
         if triangles is not None and len(triangles) > 0:
-            sub = self._poly.extract_cells(np.asarray(triangles, dtype=np.int64))
-            self._highlight_actor = self.plotter.add_mesh(
-                sub, style="wireframe", color=brand.HIGHLIGHT, line_width=3, name="highlight", lighting=False)
-            self._highlight_actor.SetPickable(False)
+            surf = self._poly.extract_cells(np.asarray(triangles, dtype=np.int64)).extract_surface()
+            self._glow_actor = self._overlay_actor(surf, tint, opacity=0.4)
+            self._highlight_actor = self._overlay_actor(surf, outline, wire=True, width=3)
         if lines is not None and len(lines) > 0:
             pts = np.asarray(lines, dtype=float).reshape(-1, 3)
-            seg = pv.line_segments_from_points(pts)
-            self._lines_actor = self.plotter.add_mesh(
-                seg, color=brand.HIGHLIGHT, line_width=4, name="finding_lines", lighting=False, render_lines_as_tubes=True)
-            self._lines_actor.SetPickable(False)
+            self._lines_actor = self._overlay_actor(pv.line_segments_from_points(pts), outline, width=4, tubes=True)
         if centroid is not None:
             self.fly_to(centroid)
         self.plotter.render()
 
     def clear_highlight(self) -> None:
-        for attr in ("_highlight_actor", "_lines_actor"):
+        for attr in ("_highlight_actor", "_glow_actor", "_lines_actor"):
             a = getattr(self, attr)
             if a is not None:
-                self.plotter.remove_actor(a, render=False)
+                self._overlay.RemoveActor(a)
                 setattr(self, attr, None)
 
     def fly_to(self, point: np.ndarray) -> None:
@@ -374,11 +412,12 @@ class Viewport(QWidget):
         self.plotter.render()
 
     def focus_on(self, triangles: np.ndarray | None, centroid: np.ndarray | None,
-                 lines: np.ndarray | None = None, direction=None, radius: float | None = None) -> None:
+                 lines: np.ndarray | None = None, direction=None, radius: float | None = None,
+                 severity: Severity | int | None = None) -> None:
         """Scan and fix: outline the finding and fly the camera to frame it (a short animated move that brings
         the finding to about a third of the view). `direction` is where the camera should sit relative to the
         finding (a vector from it towards the camera); None keeps the current viewing direction."""
-        self.highlight(triangles, None, lines)
+        self.highlight(triangles, None, lines, severity=severity)
         if self._poly is None or centroid is None or self._model is None:
             return
         centroid = np.asarray(centroid, dtype=float)
