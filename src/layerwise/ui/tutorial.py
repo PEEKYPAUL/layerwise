@@ -202,12 +202,15 @@ class WelcomeDialog(QDialog):
         ll.setSpacing(12)
         t1 = QLabel("Choose your look")
         t1.setObjectName("Title")
+        t1.setAlignment(Qt.AlignmentFlag.AlignHCenter)
         ll.addWidget(t1)
         s1 = QLabel("Light or dark, applied as you click. You can change it any time with the button at the top of the panel.")
         s1.setWordWrap(True)
+        s1.setAlignment(Qt.AlignmentFlag.AlignHCenter)
         ll.addWidget(s1)
         tiles = QHBoxLayout()
-        tiles.setSpacing(16)
+        tiles.setSpacing(24)
+        tiles.addStretch(1)
         self.tiles = {name: ThemeTile(name) for name in ("light", "dark")}
         for name, tile in self.tiles.items():
             tile.chosen.connect(self._choose_theme)
