@@ -103,8 +103,7 @@ def combined_result(results: dict[str, RuleResult]) -> RuleResult | None:
     n_fail, n_warn = int((cats == Severity.FAIL).sum()), int((cats == Severity.WARN).sum())
     worst = Severity(int(cats.max())) if cats.max() >= 0 else Severity.OK
     checks = len([r for r in results.values() if r.categories is not None])
-    summary = (f"Worst result of {checks} face-colouring checks on each face: {n_fail} triangles fail, {n_warn} struggle. "
-               f"Pick a single check above to see its own colouring and advice.")
+    summary = f"Worst of {checks} checks per face: {n_fail} triangles fail, {n_warn} struggle. Pick one check above for its advice."
     return RuleResult(rule_id="all", summary=summary, categories=cats, findings=findings, worst=worst)
 
 
