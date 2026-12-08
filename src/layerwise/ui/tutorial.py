@@ -860,13 +860,9 @@ def window_tour(win) -> Tour:
     return Tour(win, steps)
 
 
-TIPS = (("x", 90.0), ("x", -90.0), ("y", 90.0), ("y", -90.0), ("x", 180.0))   # step 5's random tip
-
-
 def fix_tour(win) -> Tour:
     p, vp = win.panel, win.viewport
     cam0 = {"pos": None}
-    count = {"n": 0}
 
     def load_part():
         if vp.previewing:
@@ -883,22 +879,6 @@ def fix_tour(win) -> Tour:
 
     def looked_under() -> bool:
         return float(vp.plotter.camera.position[2]) < 0.0
-
-    def tip_the_part():
-        """Step 5 (Paul, 08/12/2026: "the part should spawn in a random direction so when you click it the part lays
-        back on the build plate"): a random tip that Auto-orient undoes; the signal count starts after it."""
-        axis, deg = TIPS[np.random.randint(len(TIPS))]
-        win._rotate_step(axis, deg)
-        vp.reset_camera()
-        count["n"] = 0
-        win.modelTransformed.connect(_bump)
-
-    def _bump():
-        count["n"] += 1
-
-    def re_oriented() -> bool:
-        # a transform since the tip, or Auto-orient saying the tipped pose was already the best one
-        return count["n"] >= 1 or win.statusBar().currentMessage().startswith("Already in the best orientation")
 
     def wizard_card():
         w = win.wizard
@@ -944,11 +924,9 @@ def fix_tour(win) -> Tour:
              signal=win.modelTransformed, do_it=lambda: win._rotate_step("x", -90.0), pass_through=True,
              after=lambda: p.set_mode("")),
         Step("Auto-orient and Reset",
-             "The part has been tipped over. Auto-orient finds the pose that needs the least support and re-seats the "
-             "part. Reset goes back to the pose the file was loaded in: the wizard fixes the design, not the print "
-             "pose.", _union(p.btn_auto, p.btn_reset), also=lambda: vp, before=tip_the_part,
-             try_text="Try it: press Auto-orient and watch the part lie back down.", poll=re_oriented,
-             do_it=win._auto_orient, pass_through=True),
+             "Auto-orient finds the pose that needs the least support and re-seats the part on it. Reset goes back to "
+             "the pose the file was loaded in. The wizard fixes the design, not the print pose, so either is fine "
+             "before Scan and fix.", _union(p.btn_auto, p.btn_reset)),
         Step("Scan and fix",
              "The repair wizard. It queues every finding it can fix and flies to each one.", lambda: p.btn_fix,
              try_text="Try it: press Scan and fix.", signal=win.wizardStarted, do_it=win.scan_and_fix, pass_through=True),
