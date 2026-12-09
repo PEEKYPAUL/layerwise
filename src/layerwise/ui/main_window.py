@@ -53,7 +53,7 @@ class MainWindow(QMainWindow):
         self.combined: RuleResult | None = None      # worst result of every check per face
         self.cum_rotation = np.eye(3)                # rotation applied since the file was loaded
         self._running_rules = False
-        self.checks_held = False                     # "Position the part first": no check runs until Run DfAM checks
+        self.checks_held = False                     # "Position the part first": no check runs until Run DfAM Simulation checks
         self._rules = {r.id: r for r in ALL_RULES}
 
         self.panel = SidePanel()
@@ -82,7 +82,6 @@ class MainWindow(QMainWindow):
         self.panel.previewRequested.connect(self.preview_gcode)
         self.panel.previewSettingsChanged.connect(self._save_preview_settings)
         self.panel.scanFixRequested.connect(self.scan_and_fix)
-        self.panel.checksRequested.connect(self.run_checks)
         self.wizard: FixWizard | None = None
         self.tour = None                             # the running tutorial tour (ui/tutorial.py)
         self._fix_engine = None                      # the worker process behind Scan and fix, started on first use
@@ -302,8 +301,8 @@ class MainWindow(QMainWindow):
         box.setWindowTitle(APP_NAME)
         box.setIcon(QMessageBox.Icon.Question)
         box.setText(f"{path.name} is loaded. Run the DfAM checks now?")
-        box.setInformativeText("Position the part first and the checks wait until you press Run DfAM checks, so a big "
-                               "part turns without a re-check after every move.")
+        box.setInformativeText("Position the part first and the checks wait until you press Run DfAM Simulation checks, "
+                               "so a big part turns without a re-check after every move.")
         btn_now = box.addButton("Yes, run them now", QMessageBox.ButtonRole.AcceptRole)
         box.addButton("Position the part first", QMessageBox.ButtonRole.ActionRole)
         box.setDefaultButton(btn_now)
@@ -316,18 +315,7 @@ class MainWindow(QMainWindow):
         self.combined = None
         self.viewport.set_results({}, {r.id: r.title for r in ALL_RULES})
         self.viewport.colour_by(None)
-        self.statusBar().showMessage("Checks held: position the part, then press Run DfAM checks.")
-
-    def run_checks(self) -> None:
-        """The Run DfAM checks button: release the hold (if any) and run the ticked checks with the progress box.
-        From here on they re-run live as the part moves, until the next file is opened."""
-        if self.model is None:
-            QMessageBox.information(self, APP_NAME, "Open a model first.")
-            return
-        self._rerun_timer.stop()
-        self.checks_held = False
-        self.panel.set_held(False)
-        self._run_rules(show_progress=True)
+        self.statusBar().showMessage("Checks held: position the part, then press Run DfAM Simulation checks.")
 
     # ---- Scan and fix ------------------------------------------------------------------------------
     def scan_and_fix(self) -> None:
@@ -346,7 +334,7 @@ class MainWindow(QMainWindow):
         if self.viewport.previewing:
             self.exit_preview()
         if self.checks_held:
-            self.run_checks()                        # the wizard queues the findings, so it needs them
+            self.run_simulation()                    # the wizard queues the findings, so it needs them
         self.panel.set_mode("")
         self.wizard = FixWizard(self)
         self.wizard.closed.connect(self._on_wizard_closed)
@@ -484,7 +472,7 @@ class MainWindow(QMainWindow):
         self._run_rules()
         self._sync_transform_panel()
         if self.checks_held:
-            message = message.split(";")[0].rstrip(".") + " (checks held until Run DfAM checks)."
+            message = message.split(";")[0].rstrip(".") + " (checks held until Run DfAM Simulation checks)."
         self.statusBar().showMessage(message)
         self.modelTransformed.emit()
 
@@ -529,7 +517,7 @@ class MainWindow(QMainWindow):
         the colouring is certainly fresh for the final orientation."""
         self.panel.set_mode("")
         self._run_rules(show_progress=True)
-        self.statusBar().showMessage("Orientation applied (checks held until Run DfAM checks)." if self.checks_held
+        self.statusBar().showMessage("Orientation applied (checks held until Run DfAM Simulation checks)." if self.checks_held
                                      else "Orientation applied; every check re-run.")
 
     def _on_rotation_preview(self, matrix) -> None:
@@ -661,12 +649,13 @@ class MainWindow(QMainWindow):
 
     # ---- run everything --------------------------------------------------------------------------
     def run_simulation(self) -> None:
-        """Run Simulation: every check on, colour the model by all checks, run with the progress box."""
+        """Run DfAM Simulation checks: every check on, colour the model by all checks, run with the progress box.
+        Also the way out of a hold: from here on the checks re-run live as the part moves, until the next file."""
         if self.model is None:
             QMessageBox.information(self, APP_NAME, "Open a model first.")
             return
         self._rerun_timer.stop()
-        self.checks_held = False                     # Run Simulation runs everything: the hold is over
+        self.checks_held = False                     # it runs everything: the hold is over
         self.panel.set_held(False)
         self.panel.enable_all_rules()
         self.panel.select_all_checks()
@@ -898,7 +887,7 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, APP_NAME, "Open a model first.")
             return None
         if self.checks_held:
-            self.run_checks()                        # a report of no checks is no report
+            self.run_simulation()                    # a report of no checks is no report
         last = str(self.settings.value("export_format", "pdf"))
         dlg = ExportDialog({"pdf": report.default_pdf_path(self.model), "html": report.default_path(self.model)},
                            self, initial=last if last in ("pdf", "html") else "pdf")

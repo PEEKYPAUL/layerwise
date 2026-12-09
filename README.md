@@ -35,7 +35,7 @@ Proprietary software, all rights reserved: see [LICENSE](LICENSE).
 | 07 | Floating holes | A flat ceiling touching a vertical hole. A ring shoulder recessed into the part sags into the hole (red); the modelled two-step fix reads as bridged steps (green to 20 mm) with amber corner fillers. A hole that merely passes through an underside open to the air is not floating: through a bridge it lands on the bridged layer (green or amber with the span), through a cantilever or island the face itself needs support and reads grey here (checks 02 and 08 own it). A blind hole printed mouth-down is a small circular bridge, banded by its diameter. |
 | 08 | Custom supports | Groups everything 01, 02 and 03 failed into support regions, drops a ray to see what each stands on (plate: clean, part: scars), estimates the volume, draws the pillars. |
 | 09 | Orientation of part | Scores laying each large hull face down plus the six axes by support area and height. Pick one and click **Apply this orientation**; every check re-runs. |
-| 10 | The 4-5-5 strength check | In the list but unticked by default, and Run Simulation leaves it as set. Measures thickness the way the printer sees it: walls in the layer plane (a horizontal ray into the part, what the perimeters have to fit into) in extrusion lines, floors and roofs straight up or down in layers; a sloped face gets both and keeps the worse verdict. Six rays per face and the median, so a long STL sliver is judged along its length. A ray that leaves through a surface more than 60° off facing back (a slot wall, a corner, a wedge) has crossed no wall and counts as thick. Thin material around a hole that breaks out through a sloped face is reported as one "thin lip" finding per hole. The settings card (4 · 5 · 5 · 30% strong, 2 · 5 · 3 · 5% prototype). |
+| 10 | The 4-5-5 strength check | In the list but unticked by default, and Run DfAM Simulation checks leaves it as set. Measures thickness the way the printer sees it: walls in the layer plane (a horizontal ray into the part, what the perimeters have to fit into) in extrusion lines, floors and roofs straight up or down in layers; a sloped face gets both and keeps the worse verdict. Six rays per face and the median, so a long STL sliver is judged along its length. A ray that leaves through a surface more than 60° off facing back (a slot wall, a corner, a wedge) has crossed no wall and counts as thick. Thin material around a hole that breaks out through a sloped face is reported as one "thin lip" finding per hole. The settings card (4 · 5 · 5 · 30% strong, 2 · 5 · 3 · 5% prototype). |
 
 ## Scan and fix
 
@@ -115,13 +115,14 @@ card is shown once per PC (`tutorial/offered` in the settings).
   the part: a square 40 mm wider than the part's footprint, so every model lands on a plate with room around it.
 - **Hover the model** and a small box by the cursor names every check that struggles or fails on that face, with
   the finding it belongs to (nothing shows on clean faces).
-- **Preview G-code** (beside Run Simulation, F7) slices the part with the slicing engine that ships inside
+- **Preview G-code** (under Run DfAM Simulation checks, F7) slices the part with the slicing engine that ships inside
   LayerWise at the **Print preview** settings (walls, top and bottom layers, infill pattern and density, with the
   two 4-5-5 card presets as one-click chips) and draws the toolpaths over a ghost of the model. A layer slider
   on the right edge plays the print from the bed up, the legend bottom-left lists each feature with its length and
   hides it on a tick, **Back to checks** (or Esc) returns to the DfAM colouring. See "Print preview" below.
-- **Run Simulation** (bottom of the left pane, F6) switches every check on, runs them behind the progress box and
-  colours the model by the worst result per face. The **export button** beside it (File > Export report, Ctrl+E)
+- **Run DfAM Simulation checks** (bottom of the left pane, F6) switches every check on, runs them behind the progress
+  box and colours the model by the worst result per face. It is also the way out when a file was opened with
+  "Position the part first": until it is pressed no check runs while the part is moved. The **export button** beside Preview G-code (File > Export report, Ctrl+E)
   asks for PDF or HTML and where to save, and opens the report when done. **Wireframe** (under Orientation, W) draws the triangle edges
   instead of solid faces, still coloured by the checks.
 - **View cube** (top right, as in Fusion 360): the labelled cube follows the camera. Hovering highlights the face,
@@ -410,8 +411,8 @@ counts an applied Oversize as dealt with: the hole is still horizontal by design
 again at once (Apply grew it 0.2 mm a press, Apply to all ran 145 times on two holes, and the tutorial's wizard step
 could never finish), and Undo un-marks it; 0.6.3 (same day) asks on open whether to run the checks now or position
 the part first: held, nothing runs while the part is rotated, laid or reset (a big part had been slow to turn with
-every move re-checking it), and the new Run DfAM checks button above Run Simulation runs the ticked checks and lets
-them go live again; Scan and fix, Run Simulation and Export run them first if they are held.
+every move re-checking it), and Run Simulation, renamed Run DfAM Simulation checks, runs them and lets them go live
+again; Scan and fix and Export run them first if they are held.
 
 First real part (20/10/2026, a 35k-triangle STL): the installed 0.1.0 sat at "operation 10" for ever. The frozen
 build was missing the `embreex` package metadata that its import reads, so trimesh fell back without a word to its

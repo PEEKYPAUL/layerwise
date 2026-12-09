@@ -105,7 +105,6 @@ class SidePanel(QWidget):
     previewSettingsChanged = Signal()                  # Run Simulation: every check on, colour by all checks, run
     exportRequested = Signal()               # the Export report dialog
     scanFixRequested = Signal()              # Scan and fix: the STEP-only repair wizard
-    checksRequested = Signal()               # Run DfAM checks: run the ticked checks (and release a hold)
     wireframeToggled = Signal(bool)
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -117,7 +116,7 @@ class SidePanel(QWidget):
         self._rule_status: dict[str, QLabel] = {}
         self._results: dict[str, RuleResult] = {}
         self._combined: RuleResult | None = None
-        self._held = False                        # the checks wait for Run DfAM checks (set_held)
+        self._held = False                        # the checks wait for Run DfAM Simulation checks (set_held)
         self._updating = False
 
         outer = QVBoxLayout(self)
@@ -211,7 +210,7 @@ class SidePanel(QWidget):
             cb = QCheckBox(f"{rule.id}  {rule.title}")
             tip = rule.short if rule.implemented else rule.short + "\n\n(Coming soon)"
             if optional:
-                tip += "\n\nOff by default; Run Simulation leaves it as you set it."
+                tip += "\n\nOff by default; Run DfAM Simulation checks leaves it as you set it."
             cb.setToolTip(tip)
             cb.setEnabled(rule.implemented)
             cb.setChecked(rule.implemented and not optional)
@@ -412,22 +411,19 @@ class SidePanel(QWidget):
         self.btn_fix.clicked.connect(self.scanFixRequested.emit)
         fl.addWidget(self.btn_fix)
 
-        # Run DfAM checks: the ticked checks, now. Needed when a file was opened with "Position the part first"
-        # (Paul, 09/12/2026: big parts rotate slowly while every move re-runs the checks), harmless otherwise.
-        self.btn_checks = QPushButton("Run DfAM checks")
-        self.btn_checks.setToolTip("Run the ticked checks on the part as it sits. While the checks are held (you chose "
-                                   "to position the part first) nothing runs until you press this.")
-        self.btn_checks.setMinimumHeight(36)
-        self.btn_checks.clicked.connect(self.checksRequested.emit)
-        fl.addWidget(self.btn_checks)
+        # Its own full-width row (the name no longer fits beside Preview G-code). Also the way out of a hold: a file
+        # opened with "Position the part first" (Paul, 09/12/2026: big parts rotate slowly while every move re-runs
+        # the checks) runs no check until this is pressed.
+        self.btn_run = QPushButton("Run DfAM Simulation checks")
+        self.btn_run.setToolTip("Switch every check on, run them all, and colour the model by the worst result per face. "
+                                "While the checks are held (you chose to position the part first) nothing runs until "
+                                "you press this.")
+        self.btn_run.setMinimumHeight(36)
+        self.btn_run.clicked.connect(self.runRequested.emit)
+        fl.addWidget(self.btn_run)
 
         actions = QHBoxLayout()
         actions.setSpacing(6)
-        self.btn_run = QPushButton("Run Simulation")
-        self.btn_run.setToolTip("Switch every check on, run them all, and colour the model by the worst result per face.")
-        self.btn_run.setMinimumHeight(36)
-        self.btn_run.clicked.connect(self.runRequested.emit)
-        actions.addWidget(self.btn_run, 1)
         self.btn_preview = QPushButton("Preview G-code")
         self.btn_preview.setToolTip("Slice the part at the Print preview settings and draw the toolpaths (F7).")
         self.btn_preview.setMinimumHeight(36)
@@ -549,17 +545,17 @@ class SidePanel(QWidget):
 
     def set_held(self, on: bool) -> None:
         """The checks are held (the part is being positioned first): grey dots, an empty list that says so, and the
-        Run DfAM checks button marked as the way out."""
+        Run DfAM Simulation checks button marked as the way out."""
         self._held = on
-        self.btn_checks.setProperty("held", on)
-        self.btn_checks.style().unpolish(self.btn_checks)
-        self.btn_checks.style().polish(self.btn_checks)
+        self.btn_run.setProperty("held", on)
+        self.btn_run.style().unpolish(self.btn_run)
+        self.btn_run.style().polish(self.btn_run)
         if on:
             self._results = {}
             self._combined = None
             for rid, status in self._rule_status.items():
                 status.setPixmap(_dot(brand.LIGHT_GREY))
-                status.setToolTip("Held until you press Run DfAM checks")
+                status.setToolTip("Held until you press Run DfAM Simulation checks")
             self._refresh_list()
 
     def set_results(self, results: dict[str, RuleResult], combined: RuleResult | None = None) -> None:
@@ -587,7 +583,7 @@ class SidePanel(QWidget):
             if self._results:
                 self.lbl_summary.setText("Pick a check above to list its findings.")
             elif getattr(self, "_held", False):
-                self.lbl_summary.setText("Checks are held: position the part, then press Run DfAM checks.")
+                self.lbl_summary.setText("Checks are held: position the part, then press Run DfAM Simulation checks.")
             else:
                 self.lbl_summary.setText("Run a check to see results.")
             return

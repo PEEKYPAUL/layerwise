@@ -830,7 +830,7 @@ def window_tour(win) -> Tour:
              "widths the strength check counts in.", lambda: p.grp_profile),
         Step("The ten DfAM checks",
              "One row per rule with its traffic-light dot: green is clean, amber struggles, red fails (these are example "
-             "colours until a part is loaded). Tick the ones Run Simulation should paint; leave 10 unticked unless you "
+             "colours until a part is loaded). Tick the ones Run DfAM Simulation checks should paint; leave 10 unticked unless you "
              "want wall thickness everywhere.", lambda: p.grp_checks,
              before=lambda: example_dots(p), after=lambda: real_dots(p)),
         Step("Findings",
@@ -853,10 +853,10 @@ def window_tour(win) -> Tour:
              "R turns the part with the rings, F lays a face on the plate, Auto-orient finds the least support, Reset "
              "goes back to as loaded. Every rotation re-seats the part and re-runs the checks.", lambda: p.grp_orient),
         Step("Run, preview, export",
-             "Run DfAM checks runs the ticked checks when you opened a part with \"Position the part first\". Run "
-             "Simulation paints every check. Preview G-code slices with the bundled engine and pages through the "
-             "layers. Export gives a report as HTML or PDF, a screenshot, or the STEP. Scan and fix appears here for "
-             "STEP files.", _union(p.btn_checks, p.btn_run, p.btn_preview, p.btn_export)),
+             "Run DfAM Simulation checks paints every check, and runs them when you opened a part with \"Position the "
+             "part first\". Preview G-code slices with the bundled engine and pages through the layers. Export gives a "
+             "report as HTML or PDF, a screenshot, or the STEP. Scan and fix appears here for STEP files.",
+             _union(p.btn_run, p.btn_preview, p.btn_export)),
         Step("Menus and Help",
              "Orientation holds the rings, Lay on face, Auto-orient and Reset. View has the UI size and the theme. Help "
              "has the licence and both tours, any time.", lambda: win.menuBar(), "below"),
