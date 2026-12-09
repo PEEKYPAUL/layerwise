@@ -378,10 +378,10 @@ docs/ROADMAP.md     where the app goes next: the Scan and fix wizard, phased
 
 ## Status and next steps
 
-As of 23/10/2026 (0.5.0, in source, no installer built yet): all ten checks, the orientation tools, reports, themes,
+As of 09/12/2026 (0.6.1, installer built 08/12 17:18): all ten checks, the orientation tools, reports, themes,
 view cube, the hover tips with the cheat-sheet pictures, View > UI size, licensing, the Licence Maker, the G-code
 preview (with the slicing engine inside the installer) and now Scan and fix for holes are built and verified on the
-eight generated test parts; everything up to 0.4.1 on five real parts too, and 0.4.1 is what Paul has installed.
+ten generated test parts; everything up to 0.5.15 on real parts too, and 0.6.1 is what Paul has installed.
 Read down for each release. Where the app goes next is in [docs/ROADMAP.md](docs/ROADMAP.md): phase 0 (the B-rep
 solid kept on the loaded model, rebuilt after an edit, written back to STEP) and phase 1 (the wizard with the hole
 fixes) both landed on 23/10/2026, phase 2 (the fillet fixes, 0.5.1) and phase 3 (draft straightening, 0.5.2) on
