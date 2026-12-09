@@ -808,7 +808,7 @@ def window_tour(win) -> Tour:
         """The sample bracket is in the view from step 1 (Paul, 08/12/2026: "the model can load right away"); it stays
         for the rest of the tour and the fix tour uses it too. start_tutorial has asked already if a model was up."""
         if win.model is None or win.model.path != bracket_path():
-            win.open_path(bracket_path())
+            win.open_path(bracket_path(), checks="now")
             vp.reset_camera()
 
     def example_findings():
@@ -853,9 +853,10 @@ def window_tour(win) -> Tour:
              "R turns the part with the rings, F lays a face on the plate, Auto-orient finds the least support, Reset "
              "goes back to as loaded. Every rotation re-seats the part and re-runs the checks.", lambda: p.grp_orient),
         Step("Run, preview, export",
-             "Run Simulation paints every ticked check. Preview G-code slices with the bundled engine and pages through "
-             "the layers. Export gives a report as HTML or PDF, a screenshot, or the STEP. Scan and fix appears here "
-             "for STEP files.", _union(p.btn_run, p.btn_preview, p.btn_export)),
+             "Run DfAM checks runs the ticked checks when you opened a part with \"Position the part first\". Run "
+             "Simulation paints every check. Preview G-code slices with the bundled engine and pages through the "
+             "layers. Export gives a report as HTML or PDF, a screenshot, or the STEP. Scan and fix appears here for "
+             "STEP files.", _union(p.btn_checks, p.btn_run, p.btn_preview, p.btn_export)),
         Step("Menus and Help",
              "Orientation holds the rings, Lay on face, Auto-orient and Reset. View has the UI size and the theme. Help "
              "has the licence and both tours, any time.", lambda: win.menuBar(), "below"),
@@ -874,7 +875,7 @@ def fix_tour(win) -> Tour:
             win.wizard.stop()
         path = bracket_path()
         if win.model is None or win.model.path != path:
-            win.open_path(path)
+            win.open_path(path, checks="now")
         vp.reset_camera()
 
     def remember_camera():

@@ -94,7 +94,7 @@ def main(argv: list[str] | None = None) -> int:
     # Optional: a model path on the command line
     for arg in argv[1:]:
         if not arg.startswith("-"):
-            win.open_path(arg)
+            win.open_path(arg, checks="now")
             break
 
     # --screenshot PATH: grab the window after it has rendered, then quit (used by the smoke test).

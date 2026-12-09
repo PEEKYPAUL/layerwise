@@ -53,6 +53,7 @@ class MainWindow(QMainWindow):
         self.combined: RuleResult | None = None      # worst result of every check per face
         self.cum_rotation = np.eye(3)                # rotation applied since the file was loaded
         self._running_rules = False
+        self.checks_held = False                     # "Position the part first": no check runs until Run DfAM checks
         self._rules = {r.id: r for r in ALL_RULES}
 
         self.panel = SidePanel()
@@ -81,6 +82,7 @@ class MainWindow(QMainWindow):
         self.panel.previewRequested.connect(self.preview_gcode)
         self.panel.previewSettingsChanged.connect(self._save_preview_settings)
         self.panel.scanFixRequested.connect(self.scan_and_fix)
+        self.panel.checksRequested.connect(self.run_checks)
         self.wizard: FixWizard | None = None
         self.tour = None                             # the running tutorial tour (ui/tutorial.py)
         self._fix_engine = None                      # the worker process behind Scan and fix, started on first use
@@ -124,7 +126,7 @@ class MainWindow(QMainWindow):
         m.addAction(a)
         a = QAction("&Reload", self)
         a.setShortcut(QKeySequence("F5"))
-        a.triggered.connect(lambda: self.open_path(self.model.path) if self.model else None)
+        a.triggered.connect(lambda: self.open_path(self.model.path, checks="keep") if self.model else None)
         m.addAction(a)
         m.addSeparator()
         self.act_fix = QAction("Scan and &fix...", self)
@@ -253,7 +255,10 @@ class MainWindow(QMainWindow):
         if path:
             self.open_path(path)
 
-    def open_path(self, path: str | Path) -> None:
+    def open_path(self, path: str | Path, checks: str = "ask") -> None:
+        """Load a file. `checks`: "ask" puts the question (run the DfAM checks now, or position the part first and
+        run them from the button; Paul, 09/12/2026: a big part rotates slowly while every move re-runs them),
+        "now" runs them straight away (the sample part, the command line), "keep" keeps the current hold (Reset)."""
         path = Path(path)
         if not self.licence_ok():
             return
@@ -281,7 +286,48 @@ class MainWindow(QMainWindow):
         self.act_export_step.setEnabled(model.shape is not None)
         self.viewport.set_exportable(model.shape is not None)
         self.viewport.set_model(model, self.panel.profile())
-        self._run_rules()
+        if checks == "ask":
+            self.checks_held = not self._ask_run_checks(path)
+        elif checks == "now":
+            self.checks_held = False
+        self.panel.set_held(self.checks_held)
+        if self.checks_held:
+            self._hold_checks()
+        else:
+            self._run_rules()
+
+    def _ask_run_checks(self, path: Path) -> bool:
+        """Run the DfAM checks now? Yes, or position the part first (True = run now)."""
+        box = QMessageBox(self)
+        box.setWindowTitle(APP_NAME)
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setText(f"{path.name} is loaded. Run the DfAM checks now?")
+        box.setInformativeText("Position the part first and the checks wait until you press Run DfAM checks, so a big "
+                               "part turns without a re-check after every move.")
+        btn_now = box.addButton("Yes, run them now", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("Position the part first", QMessageBox.ButtonRole.ActionRole)
+        box.setDefaultButton(btn_now)
+        box.exec()
+        return box.clickedButton() is btn_now
+
+    def _hold_checks(self) -> None:
+        """No results: the model plain, the dots grey, the findings box and status bar say why."""
+        self.results = {}
+        self.combined = None
+        self.viewport.set_results({}, {r.id: r.title for r in ALL_RULES})
+        self.viewport.colour_by(None)
+        self.statusBar().showMessage("Checks held: position the part, then press Run DfAM checks.")
+
+    def run_checks(self) -> None:
+        """The Run DfAM checks button: release the hold (if any) and run the ticked checks with the progress box.
+        From here on they re-run live as the part moves, until the next file is opened."""
+        if self.model is None:
+            QMessageBox.information(self, APP_NAME, "Open a model first.")
+            return
+        self._rerun_timer.stop()
+        self.checks_held = False
+        self.panel.set_held(False)
+        self._run_rules(show_progress=True)
 
     # ---- Scan and fix ------------------------------------------------------------------------------
     def scan_and_fix(self) -> None:
@@ -299,6 +345,8 @@ class MainWindow(QMainWindow):
             return
         if self.viewport.previewing:
             self.exit_preview()
+        if self.checks_held:
+            self.run_checks()                        # the wizard queues the findings, so it needs them
         self.panel.set_mode("")
         self.wizard = FixWizard(self)
         self.wizard.closed.connect(self._on_wizard_closed)
@@ -356,7 +404,7 @@ class MainWindow(QMainWindow):
     def _run_rules(self, show_progress: bool = False) -> None:
         """Run every enabled check. A "Reapplying DfAM checks" box with a bar appears straight away when
         `show_progress` is set, otherwise only when the checks take longer than about half a second."""
-        if self.model is None or self._running_rules:
+        if self.model is None or self._running_rules or self.checks_held:
             return
         self._running_rules = True
         profile = self.panel.profile()
@@ -435,6 +483,8 @@ class MainWindow(QMainWindow):
             self.viewport.set_model(self.model, self.panel.profile())
         self._run_rules()
         self._sync_transform_panel()
+        if self.checks_held:
+            message = message.split(";")[0].rstrip(".") + " (checks held until Run DfAM checks)."
         self.statusBar().showMessage(message)
         self.modelTransformed.emit()
 
@@ -479,7 +529,8 @@ class MainWindow(QMainWindow):
         the colouring is certainly fresh for the final orientation."""
         self.panel.set_mode("")
         self._run_rules(show_progress=True)
-        self.statusBar().showMessage("Orientation applied; every check re-run.")
+        self.statusBar().showMessage("Orientation applied (checks held until Run DfAM checks)." if self.checks_held
+                                     else "Orientation applied; every check re-run.")
 
     def _on_rotation_preview(self, matrix) -> None:
         R = np.asarray(matrix, dtype=float)[:3, :3] @ self.cum_rotation
@@ -528,7 +579,7 @@ class MainWindow(QMainWindow):
 
     def _reset_orientation(self) -> None:
         if self.model is not None:
-            self.open_path(self.model.path)
+            self.open_path(self.model.path, checks="keep")
             self.statusBar().showMessage("Back to the orientation the file was loaded in.")
 
     def _on_wireframe(self, on: bool) -> None:
@@ -579,7 +630,7 @@ class MainWindow(QMainWindow):
     def open_sample_part(self) -> None:
         from layerwise.ui.tutorial import bracket_path
         if self.licence_ok():
-            self.open_path(bracket_path())
+            self.open_path(bracket_path(), checks="now")
 
     # ---- licence ---------------------------------------------------------------------------------
     def licence_ok(self) -> bool:
@@ -615,6 +666,8 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, APP_NAME, "Open a model first.")
             return
         self._rerun_timer.stop()
+        self.checks_held = False                     # Run Simulation runs everything: the hold is over
+        self.panel.set_held(False)
         self.panel.enable_all_rules()
         self.panel.select_all_checks()
         self._run_rules(show_progress=True)
@@ -844,6 +897,8 @@ class MainWindow(QMainWindow):
         if self.model is None:
             QMessageBox.information(self, APP_NAME, "Open a model first.")
             return None
+        if self.checks_held:
+            self.run_checks()                        # a report of no checks is no report
         last = str(self.settings.value("export_format", "pdf"))
         dlg = ExportDialog({"pdf": report.default_pdf_path(self.model), "html": report.default_path(self.model)},
                            self, initial=last if last in ("pdf", "html") else "pdf")

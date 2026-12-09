@@ -162,6 +162,7 @@ QPushButton#Secondary {{
 }}
 QPushButton#Secondary:hover {{ background: {p['TRACK']}; }}
 QPushButton#Secondary:checked {{ background: {BLUE}; color: #FFFFFF; }}
+QPushButton[held="true"] {{ border: 2px solid {SKY}; }}
 QComboBox, QDoubleSpinBox, QSpinBox, QLineEdit {{
     background: {p['PAPER']};
     color: {p['GREY']};
