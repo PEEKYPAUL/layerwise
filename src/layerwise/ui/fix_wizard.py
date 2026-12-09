@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QDialog, QDoubleSpinB
 
 from layerwise import APP_NAME, brand
 from layerwise.fix import Candidate, FixOption, Target, build_candidate, options_for, targets_from
+from layerwise.fix.base import same_place
 from layerwise.model import LoadedModel
 from layerwise.rules import ALL_RULES, PrinterProfile
 
@@ -300,7 +301,12 @@ class FixWizard(QObject):
         self.queue: list[Target] = []
         self.index = 0
         self.skipped: set[tuple] = set()
-        self.undo: list[tuple[LoadedModel, str, tuple | None]] = []   # (model before, log line, key marked dealt with)
+        # Dealt with and not to be offered again: skipped, refused, or applied by an option that leaves the check
+        # flagged on purpose. Matched by PLACE as well as by key, because a key is the finding's centre and another
+        # fix can move it: squaring the boss shifted the centre of the hole through it 1.8 mm along its axis, and
+        # Oversize moved it back, so the oversized hole came round again (the tutorial walk, 09/12/2026).
+        self._dealt: list[Target] = []
+        self.undo: list[tuple[LoadedModel, str, Target | None]] = []   # (model before, log line, target marked dealt with)
         self.log: list[str] = []
         self._choice: dict[str, str] = {}                     # kind -> option id last chosen
         self._params: dict[tuple[str, str], dict[str, float]] = {}
@@ -353,8 +359,24 @@ class FixWizard(QObject):
         model = self.win.model
         profile = self.profile
         self._results = {rid: rule.run(model, profile) for rid, rule in self._rules.items()}
-        self.queue = [t for t in targets_from(self._results) if t.key not in self.skipped]
+        self.queue = [t for t in targets_from(self._results) if not self._is_dealt(t)]
         self._cache.clear()
+
+    def _is_dealt(self, t: Target) -> bool:
+        if t.key in self.skipped:
+            return True
+        for s in self._dealt:
+            if s.rule_id == t.rule_id and s.kind == t.kind:
+                try:
+                    if same_place(s, t.data):
+                        return True
+                except Exception:
+                    pass
+        return False
+
+    def _deal(self, t: Target) -> None:
+        self.skipped.add(t.key)
+        self._dealt.append(t)
 
     def _current(self) -> Target | None:
         if not self.queue:
@@ -492,13 +514,13 @@ class FixWizard(QObject):
         if not c.ok:
             return False
         # An option that leaves the check flagged on purpose (Oversize: the hole is still horizontal, just one that
-        # prints to size) is still dealt with: mark the key so the rebuilt queue moves on. Without this the same hole
+        # prints to size) is still dealt with: mark it so the rebuilt queue moves on. Without this the same hole
         # came straight back, Apply grew it 0.2 mm a press and Apply to all ran 145 times on two holes (Paul, 09/12/2026).
-        handled = None if c.passes else c.target.key
+        handled = None if c.passes else c.target
         self.undo.append((self.win.model, f"{c.target.title} at {c.target.where}: {c.option.describe(c.params)}", handled))
         self.log.append(self.undo[-1][1])
         if handled is not None:
-            self.skipped.add(handled)
+            self._deal(handled)
         self.win.replace_model(c.model, rerun=rerun)
         self._rebuild_queue()
         self.applied.emit()
@@ -547,7 +569,7 @@ class FixWizard(QObject):
                 box.tick("Re-checking the part")
                 if not self._apply_candidate(c, rerun=False):
                     left.append(f"{nxt.title} at {nxt.where}: {c.verdict}")
-                    self.skipped.add(nxt.key)
+                    self._deal(nxt)
                     self._rebuild_queue()
                     continue
                 n += 1
@@ -569,7 +591,7 @@ class FixWizard(QObject):
         t = self._current()
         if t is None:
             return
-        self.skipped.add(t.key)
+        self._deal(t)
         self.queue = [x for x in self.queue if x.key != t.key]
         self._show_current()
 
@@ -580,7 +602,8 @@ class FixWizard(QObject):
         if self.log and self.log[-1] == entry:
             self.log.pop()
         if handled is not None:
-            self.skipped.discard(handled)
+            self.skipped.discard(handled.key)
+            self._dealt = [s for s in self._dealt if s is not handled]
         self.win.replace_model(model)
         self._rebuild_queue()
         self.win.statusBar().showMessage(f"Undone: {entry}")

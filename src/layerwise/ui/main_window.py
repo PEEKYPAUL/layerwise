@@ -785,6 +785,11 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("Back to the checks.")
 
     def _escape(self) -> None:
+        # This shortcut gets Esc before the tour's card does, so Esc never skipped the tour as its card promises
+        # (found by the tutorial walk, 09/12/2026): while a tour runs, Esc is Skip.
+        if self.tour is not None and self.tour.active:
+            self.tour.skip()
+            return
         if self.wizard is not None and self.wizard.active:
             self.wizard.stop()
         elif self.viewport.previewing:

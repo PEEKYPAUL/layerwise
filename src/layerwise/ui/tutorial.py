@@ -21,10 +21,14 @@ Three pieces, none of which changes the window underneath:
                   clicks. Enter is Next, Esc is Skip, Left is Back. The target is tracked on resize and on a timer,
                   so UI size, window size and the panel's scrolling do not matter.
   Tour            the step list and the current index. Targets are the window's own widgets, never pixel
-                  positions. A try-it step waits on one of the window's own signals, or polls a condition, and
-                  "Do it for me" calls the same method a click would.
+                  positions. A try-it step listens for one of the window's own signals, or polls a condition, and
+                  says Done when it happens; "Do it for me" calls the same method a click would. NOTHING is
+                  mandatory (Paul, 09/12/2026: "remove the mandatory steps"; going Back to a step he had just
+                  completed had left Next greyed until he pressed Do it for me): Next and Back work on every step,
+                  and each step's `before` sets up what it needs (the sample part, the wizard open or closed), so
+                  a step reads right whichever way it is reached and whatever was skipped.
 
-The window tour (ten steps) explains every area; the fix-a-part tour (twelve) loads the tutorial bracket
+The window tour (eleven steps) explains every area; the fix-a-part tour (thirteen) loads the tutorial bracket
 (assets/tutorial/bracket.step, the part that fails every check) and walks orientation, Scan and fix, the G-code
 preview and the report. Both are built by `window_tour()` and `fix_tour()` at the bottom.
 """
@@ -310,8 +314,8 @@ class Step:
     also: Callable[[], object] | None = None      # a second cut-out (the view, so the model shows and takes the mouse)
     before: Callable[[], None] | None = None       # runs when the step appears (load the part, open the wizard)
     after: Callable[[], None] | None = None        # runs when the step is left (stop a demo, fade the example out)
-    try_text: str = ""                             # the "try it" sentence; makes this a try-it step
-    signal: object | None = None                   # a Qt signal that marks the try-it done
+    try_text: str = ""                             # the "try it" sentence; makes this a try-it step (never mandatory)
+    signal: object | None = None                   # a Qt signal that marks the try-it done ("Done." on the card)
     poll: Callable[[], bool] | None = None         # or a condition polled every 300 ms
     do_it: Callable[[], None] | None = None        # "Do it for me"
     pass_through: bool = False                     # let the mouse reach the target through the cut-out
@@ -425,7 +429,7 @@ class CoachOverlay(QWidget):
         self.btn_back.setEnabled(index > 0)
         self.btn_next.setText(step.next_label or ("Finish" if index == total - 1 else "Next"))
         self.btn_skip.setText(step.skip_label or "Skip the tour")
-        self.btn_next.setEnabled(not step.try_it)
+        self.btn_next.setEnabled(True)               # a try-it is an invitation, never a gate
         self.card.adjustSize()
         self._relayout()
         self.show()
@@ -434,12 +438,12 @@ class CoachOverlay(QWidget):
         self._track.start()
 
     def mark_done(self) -> None:
-        """The try-it step's thing was done: the card says so and Next lights up."""
-        if self._step is None or self._done:
+        """The try-it step's thing was done: the card says so (Next was never waiting for it)."""
+        if self._step is None or self._done or not self._step.try_it:
             return
         self._done = True
         self.lbl_try.setText(self.lbl_try.text() + "   Done.")
-        self.btn_next.setEnabled(True)
+        self.card.adjustSize()
         self.btn_next.setFocus()
 
     def hide_step(self) -> None:
@@ -581,6 +585,7 @@ class Tour(QObject):
         self._poll.setInterval(300)
         self._poll.timeout.connect(self._check_poll)
         self.active = False
+        self._busy = False                           # a step is being set up (its `before` may show a please-wait box)
 
     def start(self) -> None:
         self.overlay = CoachOverlay(self.win)
@@ -593,16 +598,23 @@ class Tour(QObject):
         self._show()
 
     def _show(self) -> None:
-        self._unhook()
-        self._leave_shown()
-        step = self.steps[self.index]
-        self._shown = step
-        if step.before is not None:
-            try:
-                step.before()
-            except Exception as exc:
-                self.win.statusBar().showMessage(f"The tutorial could not set this step up ({exc}).")
+        self._busy = True
+        try:
+            self._unhook()
+            self._leave_shown()
+            step = self.steps[self.index]
+            self._shown = step
+            if step.before is not None:
+                try:
+                    step.before()
+                except Exception as exc:
+                    self.win.statusBar().showMessage(f"The tutorial could not set this step up ({exc}).")
+        finally:
+            self._busy = False
+        if not self.active or self.overlay is None:      # the tour was closed while the step was being set up
+            return
         self.overlay.show_step(step, self.index, len(self.steps))
+        self.overlay.raise_()
         if step.try_it:
             if step.signal is not None:
                 step.signal.connect(self._tried)
@@ -644,18 +656,23 @@ class Tour(QObject):
 
     def do_it(self) -> None:
         step = self.steps[self.index]
-        if step.do_it is None:
+        if step.do_it is None or self._busy:
             return
+        self._busy = True
         try:
             step.do_it()
         except Exception as exc:
             self.win.statusBar().showMessage(f"The tutorial could not do that ({exc}).")
+        finally:
+            self._busy = False
         if self.overlay is not None:
             self.overlay.raise_()
             self.overlay.mark_done()
         self._unhook()
 
     def next(self) -> None:
+        if self._busy or not self.active:
+            return
         if self.index >= len(self.steps) - 1:
             self.finish(True)
             return
@@ -663,7 +680,7 @@ class Tour(QObject):
         self._show()
 
     def back(self) -> None:
-        if self.index == 0:
+        if self._busy or not self.active or self.index == 0:
             return
         self.index -= 1
         self._show()
@@ -691,6 +708,13 @@ def bracket_path():
 
 def fade(widget: QWidget, start: float, end: float, ms: int, then: Callable[[], None] | None = None) -> None:
     """Fade a widget's opacity; the effect is removed again at full opacity so the widget renders normally."""
+    old = getattr(widget, "_tutorial_fade", None)
+    if old is not None:                              # Back then Next in quick succession: one animation at a time
+        try:
+            old.finished.disconnect()
+            old.stop()
+        except Exception:
+            pass
     eff = widget.graphicsEffect()
     if not isinstance(eff, QGraphicsOpacityEffect):
         eff = QGraphicsOpacityEffect(widget)
@@ -716,21 +740,18 @@ def fade_in(widget: QWidget) -> None:
     fade(widget, 0.0, 1.0, 700)
 
 
-def fade_out_and_back(widget: QWidget) -> None:
-    fade(widget, 1.0, 0.0, 450, then=lambda: fade(widget, 0.0, 1.0, 450))
-
-
-def example_dots(panel) -> None:
-    """Step 4: an example spread of traffic-light colours on the checks' dots (no part is loaded yet, so they would
-    all be grey while the card talks about green, amber and red)."""
-    from layerwise.ui.side_panel import _dot
-    spread = (brand.OK, brand.WARN, brand.FAIL, brand.OK, brand.OK, brand.FAIL, brand.WARN, brand.OK, brand.FAIL, brand.OK)
-    for (rid, status), col in zip(panel._rule_status.items(), spread):
-        status.setPixmap(_dot(col))
-
-
-def real_dots(panel) -> None:
-    panel.set_results(panel._results, panel._combined)
+def fade_stop(widget: QWidget) -> None:
+    """Leave a faded widget at full strength at once (the step was left mid-fade)."""
+    old = getattr(widget, "_tutorial_fade", None)
+    if old is not None:
+        try:
+            old.finished.disconnect()
+            old.stop()
+        except Exception:
+            pass
+        widget._tutorial_fade = None
+    if isinstance(widget.graphicsEffect(), QGraphicsOpacityEffect):
+        widget.setGraphicsEffect(None)
 
 
 class ColourDemo(QObject):
@@ -813,10 +834,11 @@ def window_tour(win) -> Tour:
 
     def example_findings():
         """Step 5: the sample's findings fade in (Paul, 08/12/2026: "shows no findings")."""
+        load_sample()
         fade_in(p.lst)
 
     def example_done():
-        fade_out_and_back(p.lst)
+        fade_stop(p.lst)
 
     steps = [
         Step("What LayerWise does",
@@ -829,10 +851,10 @@ def window_tour(win) -> Tour:
              "Layer height and nozzle set every threshold under them: the overhang angle, the bridge span, and the line "
              "widths the strength check counts in.", lambda: p.grp_profile),
         Step("The ten DfAM checks",
-             "One row per rule with its traffic-light dot: green is clean, amber struggles, red fails (these are example "
-             "colours until a part is loaded). Tick the ones Run DfAM Simulation Check should paint; leave 10 unticked unless you "
-             "want wall thickness everywhere.", lambda: p.grp_checks,
-             before=lambda: example_dots(p), after=lambda: real_dots(p)),
+             "One row per rule with its traffic-light dot: green is clean, amber struggles, red fails (these are the "
+             "sample part's). Untick a check to leave it out while you work; Run DfAM Simulation Check switches them "
+             "all back on. Leave 10 unticked unless you want wall thickness everywhere.", lambda: p.grp_checks,
+             before=load_sample),
         Step("Findings",
              "Every finding in words, collated when there are many of a kind. Click one and the camera flies to it. "
              "Hover the model for a tip with the same words and a picture. These are the sample part's.",
@@ -867,20 +889,77 @@ def window_tour(win) -> Tour:
 
 def fix_tour(win) -> Tour:
     p, vp = win.panel, win.viewport
-    cam0 = {"pos": None}
+    # Every step sets up what it needs in `before`, so it reads right reached by Next, by Back, or with the steps
+    # before it skipped (Paul, 09/12/2026). `pristine` is the sample exactly as loaded (a fix swaps the model object,
+    # a rotation does not); `log` carries the fixes applied so far across the wizard being closed and reopened by
+    # the tour, so Finish still has them to write.
+    state = {"pristine": None, "log": []}
 
-    def load_part():
+    def rotated() -> bool:
+        return not np.allclose(win.cum_rotation, np.eye(3))
+
+    def close_wizard():
         if vp.previewing:
             win.exit_preview()
         if win.wizard is not None and win.wizard.active:
             win.wizard.stop()
-        path = bracket_path()
-        if win.model is None or win.model.path != path:
-            win.open_path(path, checks="now")
+
+    def whole_part():
+        """After the wizard: closed, and the camera off its last finding so the fixed part is seen whole."""
+        close_wizard()
         vp.reset_camera()
 
-    def remember_camera():
-        cam0["pos"] = np.asarray(vp.plotter.camera.position, dtype=float)
+    def have_sample() -> bool:
+        return win.model is not None and win.model.path == bracket_path()
+
+    def fresh_part():
+        """The sample exactly as it loads: unfixed and unrotated (steps 1 and 2)."""
+        close_wizard()
+        if not have_sample() or win.model is not state["pristine"] or rotated():
+            win.open_path(bracket_path(), checks="now")
+            state["pristine"] = win.model
+            state["log"] = []
+        if win.checks_held or not win.results:
+            win.run_simulation()
+        vp.reset_camera()
+
+    def part_ready():
+        """The sample in the view with the wizard and the G-code view closed; fixes and rotations stay."""
+        close_wizard()
+        if not have_sample():
+            fresh_part()
+
+    def under_start():
+        part_ready()
+        if float(vp.plotter.camera.position[2]) < 0.0:      # already underneath (Back): start from above again
+            vp.reset_camera()
+
+    def before_scan():
+        """Scan and Fix starts from the pose the file loaded in, so the findings are the ones the next steps talk
+        about (the lip refused for the holes behind it) however the part was turned in the steps before."""
+        part_ready()
+        if rotated():
+            win._rotate_to_loaded()
+        p.set_mode("")
+
+    def wizard_open():
+        """The wizard up, started here if the Scan and Fix step was skipped or it was closed since."""
+        if vp.previewing:
+            win.exit_preview()
+        if not have_sample():
+            fresh_part()
+        if win.wizard is None or not win.wizard.active:
+            win.scan_and_fix()
+
+    def on_wizard_started():
+        w = win.wizard
+        if w is None:
+            return
+        if state["log"] and not w.log:                       # fixes from before it was closed: Finish writes them too
+            w.log.extend(state["log"])
+            if not w.queue:
+                w.card.show_done(len(w.log), bool(w.undo))
+        w.closed.connect(lambda w=w: state.__setitem__("log", list(w.log)))
 
     def looked_under() -> bool:
         return float(vp.plotter.camera.position[2]) < 0.0
@@ -921,51 +1000,63 @@ def fix_tour(win) -> Tour:
              "wizard puts each one right. Would you like to try?", None, "centre", next_label="Yes", skip_label="No"),
         Step("The sample part",
              "A wall bracket as it would be moulded. The checks have run: nearly everything is red on purpose. Read "
-             "the dots in the checks list and the findings under them.", lambda: vp, "left", before=load_part),
+             "the dots in the checks list and the findings under them.", lambda: vp, "left", before=fresh_part),
         Step("Look underneath",
              "Orbit under the part: the shelf that hangs out, the lip along the wall, the counterbore under the plate.",
-             lambda: vp, "left", before=remember_camera, try_text="Try it: orbit until you see the underside.",
+             lambda: vp, "left", before=under_start, try_text="Try it: orbit until you see the underside.",
              poll=looked_under, pass_through=True),
         Step("Rotate with the rings",
              "Press Rotate (or R) and drag a ring to turn the part. It re-seats on the plate and every check re-runs; "
-             "watch the colours change.", lambda: p.btn_rotate, also=lambda: vp,
+             "watch the colours change.", lambda: p.btn_rotate, also=lambda: vp, before=part_ready,
              try_text="Try it: turn the part about any axis.", signal=win.modelTransformed,
              do_it=lambda: win._rotate_step("x", 90.0), pass_through=True, after=lambda: p.set_mode("")),
         Step("Lay on face",
              "Press Lay on face (or F) and click one of the highlighted faces to put it on the plate.",
-             lambda: p.btn_lay, also=lambda: vp, try_text="Try it: lay the part on another face.",
+             lambda: p.btn_lay, also=lambda: vp, before=part_ready, try_text="Try it: lay the part on another face.",
              signal=win.modelTransformed, do_it=lambda: win._rotate_step("x", -90.0), pass_through=True,
              after=lambda: p.set_mode("")),
         Step("Auto-orient and Reset",
              "Auto-orient finds the pose that needs the least support and re-seats the part on it. Reset goes back to "
              "the pose the file was loaded in. The wizard fixes the design, not the print pose, so either is fine "
-             "before Scan and Fix.", _union(p.btn_auto, p.btn_reset)),
+             "before Scan and Fix.", _union(p.btn_auto, p.btn_reset), before=part_ready),
         Step("Scan and Fix",
-             "The repair wizard. It queues every finding it can fix and flies to each one.", lambda: p.btn_fix,
-             try_text="Try it: press Scan and Fix.", signal=win.wizardStarted, do_it=win.scan_and_fix, pass_through=True),
+             "The repair wizard. It queues every finding it can fix and flies to each one. The tour has put the part "
+             "back in the pose it loaded in, so the findings match the next steps.", lambda: p.btn_fix,
+             before=before_scan, try_text="Try it: press Scan and Fix.", signal=win.wizardStarted,
+             do_it=win.scan_and_fix, pass_through=True),
         Step("The fix card",
              "The options are tabs, the star marks the recommended one, the blue solid is the fix drawn over the faint "
              "original, and the green line says whether the check clears. The numbers under the tabs are yours to "
-             "change.", wizard_card, "left"),
+             "change.", wizard_card, "left", before=wizard_open),
         Step("Fix every finding",
              "Apply each fix, or Apply to all similar for a whole kind at once. The lip's chamfer is refused because "
              "it would cover the holes behind it: press Skip and it is left for support.",
-             wizard_target, "left", also=lambda: vp,
+             wizard_target, "left", also=lambda: vp, before=wizard_open,
              try_text="Try it: Apply each one, or Apply to all similar.", poll=wizard_done, do_it=apply_all_remaining,
              pass_through=True),
         Step("Finish",
              "Finish writes the fixed STEP beside the original and gives you the change summary to mirror in your CAD.",
-             wizard_card, "left", try_text="Try it: press Finish and choose what to export.", poll=wizard_closed,
-             do_it=lambda: win.wizard.stop() if win.wizard else None, pass_through=True),
+             lambda: wizard_card() or vp, "left", before=wizard_open,      # the fixed part once the wizard has closed
+             try_text="Try it: press Finish and choose what to export.",
+             poll=wizard_closed, do_it=lambda: win.wizard.stop() if win.wizard else None, pass_through=True),
         Step("G Code Viewer",
              "Slices the fixed part with the bundled engine when you want it: the slider pages through the layers and "
-             "the toggles show walls, top and bottom, and infill.", lambda: p.btn_preview),
+             "the toggles show walls, top and bottom, and infill.", lambda: p.btn_preview, before=whole_part),
         Step("Export As",
              "The DfAM overview document (HTML or PDF, every check's picture and advice), a schematics PDF drawing "
              "sheet, or the fixed model as STEP, STL, OBJ or 3MF.",
-             lambda: p.btn_export),
+             lambda: p.btn_export, before=close_wizard),
         Step("That is the tour",
              "Both tours live in Help, and the sample part is under File > Open the sample part. Now open one of yours.",
-             lambda: win.menuBar(), "below"),
+             lambda: win.menuBar(), "below", before=close_wizard),
     ]
-    return Tour(win, steps)
+    tour = Tour(win, steps)
+    win.wizardStarted.connect(on_wizard_started)
+
+    def unhook(_completed: bool) -> None:
+        try:
+            win.wizardStarted.disconnect(on_wizard_started)
+        except Exception:
+            pass
+    tour.finished.connect(unhook)
+    return tour

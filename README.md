@@ -97,9 +97,12 @@ every check (`assets/tutorial/bracket.step`, also under File > Open the sample p
 rings, Lay on face, Auto-orient and Reset (a call-out, not a try-it), Scan and fix with every kind of fix (the
 spotlight moves to the wizard's Skip button while a refused fix is current), Finish, and call-outs for the G-code
 preview and the report. Try-it steps keep the lit area live to the mouse (the view is cut out as well
-on the steps that act on the model, so it stays clear and takes the ring drags) and wait for the window's own
-signal (a rotation applied, the wizard opened, the queue emptied) before Next lights up; "Do it for me" on each
-calls the same method a click would. Targets are the window's own widgets, so UI size and window size do not
+on the steps that act on the model, so it stays clear and takes the ring drags) and say Done on the window's own
+signal (a rotation applied, the wizard opened, the queue emptied); "Do it for me" on each calls the same method a
+click would. Nothing is mandatory (0.6.5): Next and Back work on every step, and each step sets up what it needs
+(the sample as loaded on step 2, the part back in its loaded pose for Scan and Fix, the wizard opened or closed,
+the fixes so far carried across a close and reopen so Finish still writes them), so a step reads right reached
+either way or with the steps before it skipped. Esc skips the tour. Targets are the window's own widgets, so UI size and window size do not
 matter; nothing in the window itself changes for the tour, which is one translucent widget over it. The welcome
 card is shown once per PC (`tutorial/offered` in the settings).
 
@@ -383,10 +386,10 @@ docs/ROADMAP.md     where the app goes next: the Scan and fix wizard, phased
 
 ## Status and next steps
 
-As of 09/12/2026 (0.6.4, installer built 09/12): all ten checks, the orientation tools, reports, themes,
+As of 09/12/2026 (0.6.5, installer built 09/12): all ten checks, the orientation tools, reports, themes,
 view cube, the hover tips with the cheat-sheet pictures, View > UI size, licensing, the Licence Maker, the G-code
 preview (with the slicing engine inside the installer) and now Scan and fix for holes are built and verified on the
-ten generated test parts; everything up to 0.5.15 on real parts too, and 0.6.1 is what Paul has installed (0.6.4 owed).
+ten generated test parts; everything up to 0.5.15 on real parts too, and 0.6.1 is what Paul has installed (0.6.5 owed).
 Read down for each release. Where the app goes next is in [docs/ROADMAP.md](docs/ROADMAP.md): phase 0 (the B-rep
 solid kept on the loaded model, rebuilt after an edit, written back to STEP) and phase 1 (the wizard with the hole
 fixes) both landed on 23/10/2026, phase 2 (the fillet fixes, 0.5.1) and phase 3 (draft straightening, 0.5.2) on
@@ -419,7 +422,11 @@ every move re-checking it), and Run Simulation, renamed Run DfAM Simulation chec
 again; Scan and fix and Export run them first if they are held; 0.6.4 (same day) re-stacks the buttons (Run DfAM
 Simulation Check, Scan and Fix, then G Code Viewer beside an Export As menu) and adds Create Schematics PDF, a
 one-page drawing sheet with top, front, right and isometric views to one scale and overall dimensions, and
-Download as STEP, STL, OBJ or 3MF.
+Download as STEP, STL, OBJ or 3MF; 0.6.5 (same day) takes every gate out of the tutorial (Next had been greyed on a
+try-it step until it was done, and again on going Back to one just completed), has each step set up its own state,
+makes Esc skip the tour (the window's own Esc shortcut had been taking the key), and matches a dealt-with finding
+by place as well as by key: squaring the boss moved the centre of the hole through it, so an oversized hole came
+round again. Both tours were walked in the window in both themes, forwards, backwards and through every button.
 
 First real part (20/10/2026, a 35k-triangle STL): the installed 0.1.0 sat at "operation 10" for ever. The frozen
 build was missing the `embreex` package metadata that its import reads, so trimesh fell back without a word to its
