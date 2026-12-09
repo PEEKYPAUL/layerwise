@@ -378,10 +378,10 @@ docs/ROADMAP.md     where the app goes next: the Scan and fix wizard, phased
 
 ## Status and next steps
 
-As of 09/12/2026 (0.6.1, installer built 08/12 17:18): all ten checks, the orientation tools, reports, themes,
+As of 09/12/2026 (0.6.2, installer built 09/12): all ten checks, the orientation tools, reports, themes,
 view cube, the hover tips with the cheat-sheet pictures, View > UI size, licensing, the Licence Maker, the G-code
 preview (with the slicing engine inside the installer) and now Scan and fix for holes are built and verified on the
-ten generated test parts; everything up to 0.5.15 on real parts too, and 0.6.1 is what Paul has installed.
+ten generated test parts; everything up to 0.5.15 on real parts too, and 0.6.1 is what Paul has installed (0.6.2 owed).
 Read down for each release. Where the app goes next is in [docs/ROADMAP.md](docs/ROADMAP.md): phase 0 (the B-rep
 solid kept on the loaded model, rebuilt after an edit, written back to STEP) and phase 1 (the wizard with the hole
 fixes) both landed on 23/10/2026, phase 2 (the fillet fixes, 0.5.1) and phase 3 (draft straightening, 0.5.2) on
@@ -405,7 +405,10 @@ reads through the model and the preview; 0.5.15 (same day) keeps one please-wait
 the fixes, and re-runs the checks once at the end; 0.6.0 (same day) adds the first-run tutorial: a welcome card,
 two coach-mark tours and a sample bracket that fails every check; 0.6.1 (same day) refuses a chamfer or fillet that
 would cover a hole, slot or pocket behind it (the tutorial bracket's lip chamfer had fused over the wall's hole,
-slot and boss bore) and leaves that finding for support, with a shelf-over-hole test part in check_fix.
+slot and boss bore) and leaves that finding for support, with a shelf-over-hole test part in check_fix; 0.6.2 (09/12)
+counts an applied Oversize as dealt with: the hole is still horizontal by design, so the wizard had been queueing it
+again at once (Apply grew it 0.2 mm a press, Apply to all ran 145 times on two holes, and the tutorial's wizard step
+could never finish), and Undo un-marks it.
 
 First real part (20/10/2026, a 35k-triangle STL): the installed 0.1.0 sat at "operation 10" for ever. The frozen
 build was missing the `embreex` package metadata that its import reads, so trimesh fell back without a word to its

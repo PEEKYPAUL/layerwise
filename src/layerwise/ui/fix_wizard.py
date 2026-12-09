@@ -300,7 +300,7 @@ class FixWizard(QObject):
         self.queue: list[Target] = []
         self.index = 0
         self.skipped: set[tuple] = set()
-        self.undo: list[tuple[LoadedModel, str]] = []
+        self.undo: list[tuple[LoadedModel, str, tuple | None]] = []   # (model before, log line, key marked dealt with)
         self.log: list[str] = []
         self._choice: dict[str, str] = {}                     # kind -> option id last chosen
         self._params: dict[tuple[str, str], dict[str, float]] = {}
@@ -491,8 +491,14 @@ class FixWizard(QObject):
         """Swap the fixed solid in. `rerun` False (a run of fixes) leaves the window's checks for the end."""
         if not c.ok:
             return False
-        self.undo.append((self.win.model, f"{c.target.title} at {c.target.where}: {c.option.describe(c.params)}"))
+        # An option that leaves the check flagged on purpose (Oversize: the hole is still horizontal, just one that
+        # prints to size) is still dealt with: mark the key so the rebuilt queue moves on. Without this the same hole
+        # came straight back, Apply grew it 0.2 mm a press and Apply to all ran 145 times on two holes (Paul, 09/12/2026).
+        handled = None if c.passes else c.target.key
+        self.undo.append((self.win.model, f"{c.target.title} at {c.target.where}: {c.option.describe(c.params)}", handled))
         self.log.append(self.undo[-1][1])
+        if handled is not None:
+            self.skipped.add(handled)
         self.win.replace_model(c.model, rerun=rerun)
         self._rebuild_queue()
         self.applied.emit()
@@ -570,9 +576,11 @@ class FixWizard(QObject):
     def undo_last(self) -> None:
         if not self.undo:
             return
-        model, entry = self.undo.pop()
+        model, entry, handled = self.undo.pop()
         if self.log and self.log[-1] == entry:
             self.log.pop()
+        if handled is not None:
+            self.skipped.discard(handled)
         self.win.replace_model(model)
         self._rebuild_queue()
         self.win.statusBar().showMessage(f"Undone: {entry}")
