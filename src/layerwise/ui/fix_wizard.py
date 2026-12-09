@@ -49,12 +49,12 @@ class FixCard(QFrame):
         lay.setSpacing(6)
 
         head = QHBoxLayout()
-        self.lbl_head = QLabel("Scan and fix")
+        self.lbl_head = QLabel("Scan and Fix")
         self.lbl_head.setObjectName("CardHead")
         head.addWidget(self.lbl_head, 1)
         self.btn_close = QToolButton()
         self.btn_close.setText("✕")
-        self.btn_close.setToolTip("Close Scan and fix (Esc). Applied fixes stay; Finish writes them to a STEP file.")
+        self.btn_close.setToolTip("Close Scan and Fix (Esc). Applied fixes stay; Finish writes them to a STEP file.")
         self.btn_close.clicked.connect(self.closeRequested.emit)
         head.addWidget(self.btn_close, 0)
         lay.addLayout(head)
@@ -344,8 +344,8 @@ class FixWizard(QObject):
         self.viewport.refresh_overlays()
         self.card.deleteLater()
         self.win.statusBar().showMessage(
-            f"Scan and fix closed: {len(self.log)} fix{'es' if len(self.log) != 1 else ''} applied." if self.log
-            else "Scan and fix closed.")
+            f"Scan and Fix closed: {len(self.log)} fix{'es' if len(self.log) != 1 else ''} applied." if self.log
+            else "Scan and Fix closed.")
         self.closed.emit()
 
     # ---- the queue -------------------------------------------------------------------------------
@@ -594,7 +594,7 @@ class FixWizard(QObject):
             return
         n = len(self.log)
         box = QMessageBox(self.win)
-        box.setWindowTitle(f"{APP_NAME}: finish Scan and fix")
+        box.setWindowTitle(f"{APP_NAME}: finish Scan and Fix")
         box.setIcon(QMessageBox.Icon.Question)
         box.setText(f"{n} fix{'es' if n != 1 else ''} applied.")
         box.setInformativeText("Export the fixed model as a STEP file now, or go back to the view and keep working "

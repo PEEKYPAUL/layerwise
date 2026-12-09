@@ -9,7 +9,7 @@ from PySide6.QtCore import QSettings, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QAction, QDragEnterEvent, QDropEvent, QKeySequence, QShortcut
 from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMainWindow, QMessageBox, QProgressDialog, QSplitter
 
-from layerwise import APP_NAME, __version__, brand, licence, report
+from layerwise import APP_NAME, __version__, brand, licence, report, schematic
 from layerwise.model import LoadedModel, SUPPORTED_EXTENSIONS, load_model
 from layerwise.model.loader import FILE_FILTER
 from layerwise.rules import ALL_RULES, Finding, PrinterProfile, RuleResult
@@ -40,7 +40,7 @@ class _SliceWorker(QThread):
 
 class MainWindow(QMainWindow):
     modelTransformed = Signal()       # a rotation or orientation was applied (the tutorial listens)
-    wizardStarted = Signal()          # Scan and fix opened
+    wizardStarted = Signal()          # Scan and Fix opened
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle(f"{APP_NAME} {__version__}")
@@ -53,7 +53,7 @@ class MainWindow(QMainWindow):
         self.combined: RuleResult | None = None      # worst result of every check per face
         self.cum_rotation = np.eye(3)                # rotation applied since the file was loaded
         self._running_rules = False
-        self.checks_held = False                     # "Position the part first": no check runs until Run DfAM Simulation checks
+        self.checks_held = False                     # "Position the part first": no check runs until Run DfAM Simulation Check
         self._rules = {r.id: r for r in ALL_RULES}
 
         self.panel = SidePanel()
@@ -76,6 +76,8 @@ class MainWindow(QMainWindow):
         self.panel.themeToggled.connect(self.toggle_theme)
         self.panel.runRequested.connect(self.run_simulation)
         self.panel.exportRequested.connect(self.export_dialog)
+        self.panel.schematicRequested.connect(lambda: self.export_schematic())
+        self.panel.downloadRequested.connect(lambda fmt: self.export_model(fmt))
         self.panel.wireframeToggled.connect(self._on_wireframe)
         self.panel.rotateRequested.connect(self._rotate_step)
         self.panel.modeChanged.connect(self._on_mode)
@@ -84,7 +86,7 @@ class MainWindow(QMainWindow):
         self.panel.scanFixRequested.connect(self.scan_and_fix)
         self.wizard: FixWizard | None = None
         self.tour = None                             # the running tutorial tour (ui/tutorial.py)
-        self._fix_engine = None                      # the worker process behind Scan and fix, started on first use
+        self._fix_engine = None                      # the worker process behind Scan and Fix, started on first use
         self.viewport.legend.closeRequested.connect(self.exit_preview)
         QShortcut(QKeySequence(Qt.Key.Key_Escape), self, activated=self._escape)
         self._preview_cache: dict[str, engine.SliceResult] = {}
@@ -144,20 +146,34 @@ class MainWindow(QMainWindow):
         a = QAction("Save &screenshot...", self)
         a.triggered.connect(self._screenshot)
         m.addAction(a)
-        a = QAction("&Export report...", self)
+        a = QAction("DfAM &Overview Document...", self)
         a.setShortcut(QKeySequence("Ctrl+E"))
-        a.setToolTip("Choose PDF or HTML and where to save it.")
+        a.setToolTip("The report: choose PDF or HTML and where to save it.")
         a.triggered.connect(lambda: self.export_dialog())
         m.addAction(a)
-        a = QAction("Export report (&HTML)...", self)
+        a = QAction("DfAM Overview Document (&HTML)...", self)
         a.setToolTip("Write a self-contained HTML report with the findings and two views of the model.")
         a.triggered.connect(lambda: self.export_report())
         m.addAction(a)
-        a = QAction("Export report (&PDF)...", self)
+        a = QAction("DfAM Overview Document (&PDF)...", self)
         a.setShortcut(QKeySequence("Ctrl+P"))
         a.setToolTip("Write a PDF report: six views of the part next to what passes and what fails.")
         a.triggered.connect(lambda: self.export_pdf())
         m.addAction(a)
+        a = QAction("Create Schematics P&DF...", self)
+        a.setShortcut(QKeySequence("Ctrl+D"))
+        a.setToolTip("A one-page drawing sheet: top, front, right and isometric views with overall dimensions.")
+        a.triggered.connect(lambda: self.export_schematic())
+        m.addAction(a)
+        dl = m.addMenu("&Download model as")
+        self.act_download: dict[str, QAction] = {}
+        for fmt, label in (("step", "STEP..."), ("stl", "STL..."), ("obj", "OBJ..."), ("3mf", "3MF...")):
+            a = QAction(label, self)
+            a.setToolTip("The model as it sits, orientation and fixes included.")
+            a.triggered.connect(lambda _c=False, f=fmt: self.export_model(f))
+            dl.addAction(a)
+            self.act_download[fmt] = a
+        self.act_download["step"].setEnabled(False)
         m.addSeparator()
         a = QAction("E&xit", self)
         a.setShortcut(QKeySequence.StandardKey.Quit)
@@ -283,6 +299,7 @@ class MainWindow(QMainWindow):
         self.panel.set_fixable(model.shape is not None)
         self.act_fix.setEnabled(model.shape is not None)
         self.act_export_step.setEnabled(model.shape is not None)
+        self.act_download["step"].setEnabled(model.shape is not None)
         self.viewport.set_exportable(model.shape is not None)
         self.viewport.set_model(model, self.panel.profile())
         if checks == "ask":
@@ -301,7 +318,7 @@ class MainWindow(QMainWindow):
         box.setWindowTitle(APP_NAME)
         box.setIcon(QMessageBox.Icon.Question)
         box.setText(f"{path.name} is loaded. Run the DfAM checks now?")
-        box.setInformativeText("Position the part first and the checks wait until you press Run DfAM Simulation checks, "
+        box.setInformativeText("Position the part first and the checks wait until you press Run DfAM Simulation Check, "
                                "so a big part turns without a re-check after every move.")
         btn_now = box.addButton("Yes, run them now", QMessageBox.ButtonRole.AcceptRole)
         box.addButton("Position the part first", QMessageBox.ButtonRole.ActionRole)
@@ -315,16 +332,16 @@ class MainWindow(QMainWindow):
         self.combined = None
         self.viewport.set_results({}, {r.id: r.title for r in ALL_RULES})
         self.viewport.colour_by(None)
-        self.statusBar().showMessage("Checks held: position the part, then press Run DfAM Simulation checks.")
+        self.statusBar().showMessage("Checks held: position the part, then press Run DfAM Simulation Check.")
 
-    # ---- Scan and fix ------------------------------------------------------------------------------
+    # ---- Scan and Fix ------------------------------------------------------------------------------
     def scan_and_fix(self) -> None:
         """Start the repair wizard (docs/ROADMAP.md): STEP models only."""
         if self.model is None:
             QMessageBox.information(self, APP_NAME, "Open a model first.")
             return
         if self.model.shape is None:
-            QMessageBox.information(self, APP_NAME, "Scan and fix works on STEP files: the fixes edit the solid's faces, "
+            QMessageBox.information(self, APP_NAME, "Scan and Fix works on STEP files: the fixes edit the solid's faces, "
                                                     "and a mesh has none to edit.")
             return
         if not self.licence_ok():
@@ -366,7 +383,7 @@ class MainWindow(QMainWindow):
             self._fix_engine = None
 
     def replace_model(self, model: LoadedModel, rerun: bool = True) -> None:
-        """Swap in an edited solid (Scan and fix Apply / Undo): same file, same camera, every check re-run
+        """Swap in an edited solid (Scan and Fix Apply / Undo): same file, same camera, every check re-run
         (`rerun` False during a run of fixes: the caller re-runs them once at the end with `rerun_checks`)."""
         self.model = model
         self.viewport.clear_toolpaths()
@@ -472,7 +489,7 @@ class MainWindow(QMainWindow):
         self._run_rules()
         self._sync_transform_panel()
         if self.checks_held:
-            message = message.split(";")[0].rstrip(".") + " (checks held until Run DfAM Simulation checks)."
+            message = message.split(";")[0].rstrip(".") + " (checks held until Run DfAM Simulation Check)."
         self.statusBar().showMessage(message)
         self.modelTransformed.emit()
 
@@ -517,7 +534,7 @@ class MainWindow(QMainWindow):
         the colouring is certainly fresh for the final orientation."""
         self.panel.set_mode("")
         self._run_rules(show_progress=True)
-        self.statusBar().showMessage("Orientation applied (checks held until Run DfAM Simulation checks)." if self.checks_held
+        self.statusBar().showMessage("Orientation applied (checks held until Run DfAM Simulation Check)." if self.checks_held
                                      else "Orientation applied; every check re-run.")
 
     def _on_rotation_preview(self, matrix) -> None:
@@ -649,7 +666,7 @@ class MainWindow(QMainWindow):
 
     # ---- run everything --------------------------------------------------------------------------
     def run_simulation(self) -> None:
-        """Run DfAM Simulation checks: every check on, colour the model by all checks, run with the progress box.
+        """Run DfAM Simulation Check: every check on, colour the model by all checks, run with the progress box.
         Also the way out of a hold: from here on the checks re-run live as the part moves, until the next file."""
         if self.model is None:
             QMessageBox.information(self, APP_NAME, "Open a model first.")
@@ -879,6 +896,84 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, APP_NAME, f"Could not write {path.name}:\n\n{exc}")
             return None
         self.statusBar().showMessage(f"STEP written to {path}")
+        return path
+
+    def export_model(self, fmt: str, path: str | Path | None = None) -> Path | None:
+        """Download as: the model as it sits (orientation and fixes included) as STEP, STL, OBJ or 3MF."""
+        if self.model is None:
+            QMessageBox.information(self, APP_NAME, "Open a model first.")
+            return None
+        fmt = fmt.lower()
+        if fmt == "step":
+            return self.export_step(path)
+        if fmt not in ("stl", "obj", "3mf"):
+            return None
+        if path is None:
+            src = Path(self.model.path)
+            default = src.with_name(f"{src.stem}_layerwise.{fmt}")
+            chosen, _ = QFileDialog.getSaveFileName(self, f"Download as {fmt.upper()}", str(default),
+                                                    f"{fmt.upper()} (*.{fmt})")
+            if not chosen:
+                return None
+            path = chosen
+        path = Path(path)
+        try:
+            self.model.mesh.export(str(path), file_type=fmt)
+        except Exception as exc:
+            QMessageBox.critical(self, APP_NAME, f"Could not write {path.name}:\n\n{exc}")
+            return None
+        self.statusBar().showMessage(f"{fmt.upper()} written to {path}")
+        return path
+
+    def export_schematic(self, path: str | Path | None = None) -> Path | None:
+        """Create Schematics PDF: a one-page drawing sheet (schematic.py). The four views are captured plain on
+        white with the plate hidden and a parallel camera, so the silhouettes measure true; the viewport is put
+        back afterwards."""
+        if self.model is None:
+            QMessageBox.information(self, APP_NAME, "Open a model first.")
+            return None
+        if self.checks_held:
+            self.run_simulation()                    # the notes box lists each check's verdict
+        if path is None:
+            chosen, _ = QFileDialog.getSaveFileName(self, "Create Schematics PDF", str(schematic.default_path(self.model)),
+                                                    "PDF (*.pdf)")
+            if not chosen:
+                return None
+            path = chosen
+        path = Path(path)
+        vp = self.viewport
+        plotter = vp.plotter
+        camera_before = plotter.camera_position
+        active = self.panel.active_rule()
+        if vp.previewing:
+            self.exit_preview()
+        vp.clear_highlight()
+        vp.gizmos_visible(False)
+        vp.toolpaths_visible(False)
+        vp.plate_visible(False)
+        plotter.set_background("white")
+        plotter.enable_parallel_projection()
+        vp.colour_by(None)
+        views: dict[str, bytes] = {}
+        try:
+            for key in schematic.VIEW_ORDER:
+                vp.view_from(key)
+                views[key] = report.png_bytes(plotter, self.model.bounds, margin=0.10)
+        finally:
+            plotter.disable_parallel_projection()
+            plotter.set_background(brand.VIEW_BOTTOM, top=brand.VIEW_TOP)
+            vp.plate_visible(True)
+            vp.colour_by(self._result_for(active))
+            vp.gizmos_visible(True)
+            vp.toolpaths_visible(True)
+            plotter.camera_position = camera_before
+            plotter.render()
+        try:
+            schematic.build_schematic(path, self.model, self.panel.profile(), self.results, ALL_RULES, views)
+        except Exception as exc:
+            QMessageBox.critical(self, APP_NAME, f"Could not write {path.name}:\n\n{exc}")
+            return None
+        self.statusBar().showMessage(f"Schematics PDF written to {path}")
         return path
 
     def export_dialog(self) -> Path | None:

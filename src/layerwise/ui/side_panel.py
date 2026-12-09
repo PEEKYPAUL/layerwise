@@ -4,8 +4,8 @@ from __future__ import annotations
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout,
-                               QLabel, QListView, QListWidget, QListWidgetItem, QPushButton, QScrollArea, QSizePolicy,
-                               QSpinBox, QSplitter, QToolButton, QVBoxLayout, QWidget)
+                               QLabel, QListView, QListWidget, QListWidgetItem, QMenu, QPushButton, QScrollArea,
+                               QSizePolicy, QSpinBox, QSplitter, QToolButton, QVBoxLayout, QWidget)
 
 from layerwise import brand
 from layerwise.rules import ALL_RULES, Finding, PrinterProfile, RuleResult, Severity
@@ -103,8 +103,10 @@ class SidePanel(QWidget):
     runRequested = Signal()
     previewRequested = Signal()              # Preview G-code: slice the part and draw the toolpaths
     previewSettingsChanged = Signal()                  # Run Simulation: every check on, colour by all checks, run
-    exportRequested = Signal()               # the Export report dialog
-    scanFixRequested = Signal()              # Scan and fix: the STEP-only repair wizard
+    exportRequested = Signal()               # Export As > DfAM Overview Document: the report dialog (PDF or HTML)
+    schematicRequested = Signal()            # Export As > Schematics PDF: the drawing sheet
+    downloadRequested = Signal(str)          # Export As > Download as: "step", "stl", "obj" or "3mf"
+    scanFixRequested = Signal()              # Scan and Fix: the STEP-only repair wizard
     wireframeToggled = Signal(bool)
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -116,7 +118,7 @@ class SidePanel(QWidget):
         self._rule_status: dict[str, QLabel] = {}
         self._results: dict[str, RuleResult] = {}
         self._combined: RuleResult | None = None
-        self._held = False                        # the checks wait for Run DfAM Simulation checks (set_held)
+        self._held = False                        # the checks wait for Run DfAM Simulation Check (set_held)
         self._updating = False
 
         outer = QVBoxLayout(self)
@@ -210,7 +212,7 @@ class SidePanel(QWidget):
             cb = QCheckBox(f"{rule.id}  {rule.title}")
             tip = rule.short if rule.implemented else rule.short + "\n\n(Coming soon)"
             if optional:
-                tip += "\n\nOff by default; Run DfAM Simulation checks leaves it as you set it."
+                tip += "\n\nOff by default; Run DfAM Simulation Check leaves it as you set it."
             cb.setToolTip(tip)
             cb.setEnabled(rule.implemented)
             cb.setChecked(rule.implemented and not optional)
@@ -278,7 +280,7 @@ class SidePanel(QWidget):
             presets.addWidget(b)
         presets.addStretch(1)
         pf.addRow(presets)
-        hint = QLabel("Preview G-code slices the part at these settings and draws the toolpaths, layer by layer.")
+        hint = QLabel("G Code Viewer slices the part at these settings and draws the toolpaths, layer by layer.")
         hint.setWordWrap(True)
         hint.setObjectName("hint")
         pf.addRow(hint)
@@ -402,19 +404,11 @@ class SidePanel(QWidget):
         self.btn_apply.clicked.connect(self._apply_clicked)
         fl.addWidget(self.btn_apply)
 
-        # Scan and fix: only for a STEP model (the fixes edit the B-rep solid; meshes have no faces to edit)
-        self.btn_fix = QPushButton("Scan and fix")
-        self.btn_fix.setToolTip("Walk through every flagged hole and cut a fix into the model, with a preview of each "
-                                "option. STEP files only.")
-        self.btn_fix.setMinimumHeight(36)
-        self.btn_fix.setVisible(False)
-        self.btn_fix.clicked.connect(self.scanFixRequested.emit)
-        fl.addWidget(self.btn_fix)
-
-        # Its own full-width row (the name no longer fits beside Preview G-code). Also the way out of a hold: a file
-        # opened with "Position the part first" (Paul, 09/12/2026: big parts rotate slowly while every move re-runs
-        # the checks) runs no check until this is pressed.
-        self.btn_run = QPushButton("Run DfAM Simulation checks")
+        # The action stack (Paul, 09/12/2026): Run DfAM Simulation Check on top, Scan and Fix under it, then
+        # G Code Viewer beside Export As.
+        # Run: every check on, run, colour by all. Also the way out of a hold: a file opened with "Position the part
+        # first" (big parts rotate slowly while every move re-runs the checks) runs no check until this is pressed.
+        self.btn_run = QPushButton("Run DfAM Simulation Check")
         self.btn_run.setToolTip("Switch every check on, run them all, and colour the model by the worst result per face. "
                                 "While the checks are held (you chose to position the part first) nothing runs until "
                                 "you press this.")
@@ -422,20 +416,43 @@ class SidePanel(QWidget):
         self.btn_run.clicked.connect(self.runRequested.emit)
         fl.addWidget(self.btn_run)
 
+        # Scan and Fix: only for a STEP model (the fixes edit the B-rep solid; meshes have no faces to edit)
+        self.btn_fix = QPushButton("Scan and Fix")
+        self.btn_fix.setToolTip("Walk through every flagged hole and cut a fix into the model, with a preview of each "
+                                "option. STEP files only.")
+        self.btn_fix.setMinimumHeight(36)
+        self.btn_fix.setVisible(False)
+        self.btn_fix.clicked.connect(self.scanFixRequested.emit)
+        fl.addWidget(self.btn_fix)
+
         actions = QHBoxLayout()
         actions.setSpacing(6)
-        self.btn_preview = QPushButton("Preview G-code")
+        self.btn_preview = QPushButton("G Code Viewer")
         self.btn_preview.setToolTip("Slice the part at the Print preview settings and draw the toolpaths (F7).")
         self.btn_preview.setMinimumHeight(36)
         self.btn_preview.clicked.connect(self.previewRequested.emit)
         actions.addWidget(self.btn_preview, 1)
-        self.btn_export = QPushButton()
+        # Export As: a menu. The DfAM overview document (the report), the drawing sheet, or the model as it sits.
+        self.btn_export = QPushButton("Export As")
         self.btn_export.setIcon(_export_icon())
         self.btn_export.setIconSize(self.btn_export.iconSize() * 1.3)
-        self.btn_export.setFixedSize(44, 36)
-        self.btn_export.setToolTip("Export the report as PDF or HTML...")
-        self.btn_export.clicked.connect(self.exportRequested.emit)
-        actions.addWidget(self.btn_export, 0)
+        self.btn_export.setMinimumHeight(36)
+        self.btn_export.setToolTip("The DfAM overview document (PDF or HTML), a schematics PDF (a drawing sheet), or "
+                                   "the model as STEP, STL, OBJ or 3MF.")
+        self.menu_export = QMenu(self.btn_export)
+        self.act_overview = self.menu_export.addAction("DfAM Overview Document...")
+        self.act_overview.triggered.connect(self.exportRequested.emit)
+        self.act_schematic = self.menu_export.addAction("Create Schematics PDF...")
+        self.act_schematic.triggered.connect(self.schematicRequested.emit)
+        self.menu_download = self.menu_export.addMenu("Download as")
+        self.act_download: dict[str, object] = {}
+        for fmt, label in (("step", "STEP..."), ("stl", "STL..."), ("obj", "OBJ..."), ("3mf", "3MF...")):
+            act = self.menu_download.addAction(label)
+            act.triggered.connect(lambda _c=False, f=fmt: self.downloadRequested.emit(f))
+            self.act_download[fmt] = act
+        self.act_download["step"].setEnabled(False)
+        self.btn_export.setMenu(self.menu_export)
+        actions.addWidget(self.btn_export, 1)
         fl.addLayout(actions)
 
         credit = QLabel("LayerWise  |  CDG 3D TECH  |  designed by Paul Sharman")
@@ -526,8 +543,9 @@ class SidePanel(QWidget):
         return self.cmb_active.currentData() or ""
 
     def set_fixable(self, on: bool) -> None:
-        """Show the Scan and fix button (a STEP model is loaded)."""
+        """Show the Scan and Fix button and allow Download as STEP (a STEP model is loaded)."""
         self.btn_fix.setVisible(on)
+        self.act_download["step"].setEnabled(on)
 
     def set_model_text(self, text: str) -> None:
         self.lbl_model.setText(text)
@@ -545,7 +563,7 @@ class SidePanel(QWidget):
 
     def set_held(self, on: bool) -> None:
         """The checks are held (the part is being positioned first): grey dots, an empty list that says so, and the
-        Run DfAM Simulation checks button marked as the way out."""
+        Run DfAM Simulation Check button marked as the way out."""
         self._held = on
         self.btn_run.setProperty("held", on)
         self.btn_run.style().unpolish(self.btn_run)
@@ -555,7 +573,7 @@ class SidePanel(QWidget):
             self._combined = None
             for rid, status in self._rule_status.items():
                 status.setPixmap(_dot(brand.LIGHT_GREY))
-                status.setToolTip("Held until you press Run DfAM Simulation checks")
+                status.setToolTip("Held until you press Run DfAM Simulation Check")
             self._refresh_list()
 
     def set_results(self, results: dict[str, RuleResult], combined: RuleResult | None = None) -> None:
@@ -583,7 +601,7 @@ class SidePanel(QWidget):
             if self._results:
                 self.lbl_summary.setText("Pick a check above to list its findings.")
             elif getattr(self, "_held", False):
-                self.lbl_summary.setText("Checks are held: position the part, then press Run DfAM Simulation checks.")
+                self.lbl_summary.setText("Checks are held: position the part, then press Run DfAM Simulation Check.")
             else:
                 self.lbl_summary.setText("Run a check to see results.")
             return

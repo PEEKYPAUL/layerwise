@@ -830,7 +830,7 @@ def window_tour(win) -> Tour:
              "widths the strength check counts in.", lambda: p.grp_profile),
         Step("The ten DfAM checks",
              "One row per rule with its traffic-light dot: green is clean, amber struggles, red fails (these are example "
-             "colours until a part is loaded). Tick the ones Run DfAM Simulation checks should paint; leave 10 unticked unless you "
+             "colours until a part is loaded). Tick the ones Run DfAM Simulation Check should paint; leave 10 unticked unless you "
              "want wall thickness everywhere.", lambda: p.grp_checks,
              before=lambda: example_dots(p), after=lambda: real_dots(p)),
         Step("Findings",
@@ -853,9 +853,10 @@ def window_tour(win) -> Tour:
              "R turns the part with the rings, F lays a face on the plate, Auto-orient finds the least support, Reset "
              "goes back to as loaded. Every rotation re-seats the part and re-runs the checks.", lambda: p.grp_orient),
         Step("Run, preview, export",
-             "Run DfAM Simulation checks paints every check, and runs them when you opened a part with \"Position the "
-             "part first\". Preview G-code slices with the bundled engine and pages through the layers. Export gives a "
-             "report as HTML or PDF, a screenshot, or the STEP. Scan and fix appears here for STEP files.",
+             "Run DfAM Simulation Check paints every check, and runs them when you opened a part with \"Position the "
+             "part first\". Scan and Fix appears under it for STEP files. G Code Viewer slices with the bundled engine "
+             "and pages through the layers. Export As gives the DfAM overview document, a schematics PDF (a drawing "
+             "sheet), or the model as STEP, STL, OBJ or 3MF.",
              _union(p.btn_run, p.btn_preview, p.btn_export)),
         Step("Menus and Help",
              "Orientation holds the rings, Lay on face, Auto-orient and Reset. View has the UI size and the theme. Help "
@@ -938,10 +939,10 @@ def fix_tour(win) -> Tour:
         Step("Auto-orient and Reset",
              "Auto-orient finds the pose that needs the least support and re-seats the part on it. Reset goes back to "
              "the pose the file was loaded in. The wizard fixes the design, not the print pose, so either is fine "
-             "before Scan and fix.", _union(p.btn_auto, p.btn_reset)),
-        Step("Scan and fix",
+             "before Scan and Fix.", _union(p.btn_auto, p.btn_reset)),
+        Step("Scan and Fix",
              "The repair wizard. It queues every finding it can fix and flies to each one.", lambda: p.btn_fix,
-             try_text="Try it: press Scan and fix.", signal=win.wizardStarted, do_it=win.scan_and_fix, pass_through=True),
+             try_text="Try it: press Scan and Fix.", signal=win.wizardStarted, do_it=win.scan_and_fix, pass_through=True),
         Step("The fix card",
              "The options are tabs, the star marks the recommended one, the blue solid is the fix drawn over the faint "
              "original, and the green line says whether the check clears. The numbers under the tabs are yours to "
@@ -956,11 +957,12 @@ def fix_tour(win) -> Tour:
              "Finish writes the fixed STEP beside the original and gives you the change summary to mirror in your CAD.",
              wizard_card, "left", try_text="Try it: press Finish and choose what to export.", poll=wizard_closed,
              do_it=lambda: win.wizard.stop() if win.wizard else None, pass_through=True),
-        Step("Preview G-code",
+        Step("G Code Viewer",
              "Slices the fixed part with the bundled engine when you want it: the slider pages through the layers and "
              "the toggles show walls, top and bottom, and infill.", lambda: p.btn_preview),
-        Step("Export",
-             "One report as HTML or PDF with every check's picture and advice, a screenshot, or the fixed STEP.",
+        Step("Export As",
+             "The DfAM overview document (HTML or PDF, every check's picture and advice), a schematics PDF drawing "
+             "sheet, or the fixed model as STEP, STL, OBJ or 3MF.",
              lambda: p.btn_export),
         Step("That is the tour",
              "Both tours live in Help, and the sample part is under File > Open the sample part. Now open one of yours.",

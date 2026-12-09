@@ -115,15 +115,19 @@ card is shown once per PC (`tutorial/offered` in the settings).
   the part: a square 40 mm wider than the part's footprint, so every model lands on a plate with room around it.
 - **Hover the model** and a small box by the cursor names every check that struggles or fails on that face, with
   the finding it belongs to (nothing shows on clean faces).
-- **Preview G-code** (under Run DfAM Simulation checks, F7) slices the part with the slicing engine that ships inside
+- **G Code Viewer** (under Scan and Fix, F7) slices the part with the slicing engine that ships inside
   LayerWise at the **Print preview** settings (walls, top and bottom layers, infill pattern and density, with the
   two 4-5-5 card presets as one-click chips) and draws the toolpaths over a ghost of the model. A layer slider
   on the right edge plays the print from the bed up, the legend bottom-left lists each feature with its length and
   hides it on a tick, **Back to checks** (or Esc) returns to the DfAM colouring. See "Print preview" below.
-- **Run DfAM Simulation checks** (bottom of the left pane, F6) switches every check on, runs them behind the progress
-  box and colours the model by the worst result per face. It is also the way out when a file was opened with
-  "Position the part first": until it is pressed no check runs while the part is moved. The **export button** beside Preview G-code (File > Export report, Ctrl+E)
-  asks for PDF or HTML and where to save, and opens the report when done. **Wireframe** (under Orientation, W) draws the triangle edges
+- **Run DfAM Simulation Check** (top of the action stack at the bottom of the left pane, F6) switches every check
+  on, runs them behind the progress box and colours the model by the worst result per face. It is also the way out
+  when a file was opened with "Position the part first": until it is pressed no check runs while the part is moved.
+  **Scan and Fix** sits under it for STEP files. The **Export As** menu beside G Code Viewer (the same items are
+  under File) offers the **DfAM Overview Document** (the report, PDF or HTML, Ctrl+E: asks where to save and opens
+  it when done), **Create Schematics PDF** (Ctrl+D: a one-page A4 landscape drawing sheet, third angle, top, front,
+  right and isometric views to one stated scale with overall dimensions, a title block and each check's verdict in
+  the notes) and **Download as** STEP, STL, OBJ or 3MF (the model as it sits, orientation and fixes included). **Wireframe** (under Orientation, W) draws the triangle edges
   instead of solid faces, still coloured by the checks.
 - **View cube** (top right, as in Fusion 360): the labelled cube follows the camera. Hovering highlights the face,
   edge or corner under the cursor; click it to snap the view that way (a corner gives an isometric view). Click
@@ -379,10 +383,10 @@ docs/ROADMAP.md     where the app goes next: the Scan and fix wizard, phased
 
 ## Status and next steps
 
-As of 09/12/2026 (0.6.3, installer built 09/12): all ten checks, the orientation tools, reports, themes,
+As of 09/12/2026 (0.6.4, installer built 09/12): all ten checks, the orientation tools, reports, themes,
 view cube, the hover tips with the cheat-sheet pictures, View > UI size, licensing, the Licence Maker, the G-code
 preview (with the slicing engine inside the installer) and now Scan and fix for holes are built and verified on the
-ten generated test parts; everything up to 0.5.15 on real parts too, and 0.6.1 is what Paul has installed (0.6.3 owed).
+ten generated test parts; everything up to 0.5.15 on real parts too, and 0.6.1 is what Paul has installed (0.6.4 owed).
 Read down for each release. Where the app goes next is in [docs/ROADMAP.md](docs/ROADMAP.md): phase 0 (the B-rep
 solid kept on the loaded model, rebuilt after an edit, written back to STEP) and phase 1 (the wizard with the hole
 fixes) both landed on 23/10/2026, phase 2 (the fillet fixes, 0.5.1) and phase 3 (draft straightening, 0.5.2) on
@@ -412,7 +416,10 @@ again at once (Apply grew it 0.2 mm a press, Apply to all ran 145 times on two h
 could never finish), and Undo un-marks it; 0.6.3 (same day) asks on open whether to run the checks now or position
 the part first: held, nothing runs while the part is rotated, laid or reset (a big part had been slow to turn with
 every move re-checking it), and Run Simulation, renamed Run DfAM Simulation checks, runs them and lets them go live
-again; Scan and fix and Export run them first if they are held.
+again; Scan and fix and Export run them first if they are held; 0.6.4 (same day) re-stacks the buttons (Run DfAM
+Simulation Check, Scan and Fix, then G Code Viewer beside an Export As menu) and adds Create Schematics PDF, a
+one-page drawing sheet with top, front, right and isometric views to one scale and overall dimensions, and
+Download as STEP, STL, OBJ or 3MF.
 
 First real part (20/10/2026, a 35k-triangle STL): the installed 0.1.0 sat at "operation 10" for ever. The frozen
 build was missing the `embreex` package metadata that its import reads, so trimesh fell back without a word to its

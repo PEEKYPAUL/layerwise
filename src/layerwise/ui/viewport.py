@@ -576,6 +576,12 @@ class Viewport(QWidget):
             self._ghost(True)
         self.plotter.render()
 
+    def plate_visible(self, on: bool) -> None:
+        """Hide the build plate and its grid (the schematic's captures) and show them again afterwards."""
+        for a in (self._plate_actor, self._plate_grid_actor):
+            if a is not None:
+                a.SetVisibility(on)
+
     def gizmos_visible(self, on: bool) -> None:
         """Hide the gizmo actors and the view cube (report captures) and show them again afterwards."""
         for g in (self._gizmo_rotate, self._gizmo_lay):
