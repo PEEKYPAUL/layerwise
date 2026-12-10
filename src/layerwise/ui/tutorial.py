@@ -207,11 +207,11 @@ class WelcomeDialog(QDialog):
         ll = QVBoxLayout(look)
         ll.setContentsMargins(24, 22, 24, 20)
         ll.setSpacing(12)
-        t1 = QLabel("Choose your look")
+        t1 = QLabel("Choose your style")
         t1.setObjectName("Title")
         t1.setAlignment(Qt.AlignmentFlag.AlignHCenter)
         ll.addWidget(t1)
-        s1 = QLabel("Light or dark, applied as you click. You can change it any time with the button at the top of the panel.")
+        s1 = QLabel("Light or dark. You can change it any time with the button at the top of the panel.")
         s1.setWordWrap(True)
         s1.setAlignment(Qt.AlignmentFlag.AlignHCenter)
         ll.addWidget(s1)
@@ -253,8 +253,9 @@ class WelcomeDialog(QDialog):
         title = QLabel(f"Welcome to {APP_NAME}")
         title.setObjectName("Title")
         col.addWidget(title)
-        text = QLabel("Open a part, see where it breaks the ten rules of printing, fix it, and print it. The tutorial "
-                      "takes about five minutes and uses a sample part. You can run it again any time from Help.")
+        text = QLabel("Open a part, use the 10 DfAM rules checker to see where it breaks them, and apply fixes (STEP "
+                      "format only). The tutorial takes about 5 minutes and uses a sample part so you can see how "
+                      f"{APP_NAME} works. You can run it again at any time from the Help menu above.")
         text.setWordWrap(True)
         text.setMinimumWidth(340)
         col.addWidget(text)
@@ -878,47 +879,48 @@ def window_tour(win) -> Tour:
 
     steps = [
         Step("What LayerWise does",
-             "Open a part, see where it breaks the ten rules of printing, fix it, and print it. This tour shows you round "
+             "Open a part, see where it breaks the 10 rules of printing, fix it, and print it. This tour shows you round "
              "the window with a sample part loaded; the next one fixes it.", None, "centre", before=load_sample),
         Step("Open model",
-             "STEP, STL, OBJ or 3MF, or drop a file anywhere on the window. STEP is the one the fixes need: the wizard "
-             "edits faces, and a mesh has none.", lambda: p.btn_open),
+             "STEP, STL, OBJ or 3MF, or drop a file anywhere on the window. STEP is the only format supported for "
+             "fixing.", lambda: p.btn_open),
         Step("Printer profile",
-             "Layer height and nozzle set every threshold under them: the overhang angle, the bridge span, and the line "
-             "widths the strength check counts in.", lambda: p.grp_profile),
+             "Layer height and nozzle size are set here. It is worth getting these right, so if you are printing with "
+             "a 0.4 mm nozzle, set that here.", lambda: p.grp_profile),
         Step("The ten DfAM checks",
-             "One row per rule with its traffic-light dot: green is clean, amber struggles, red fails (these are the "
-             "sample part's). Untick a check to leave it out while you work; Run DfAM Simulation Check switches them "
-             "all back on. Leave 10 unticked unless you want wall thickness everywhere.", lambda: p.grp_checks,
+             "One row per rule, each with a traffic-light dot. The colours are as follows: green is clean, amber "
+             "struggles, red fails (these are the sample part's). Untick a check to leave it out while you work; Run "
+             "DfAM Simulation Check switches them all back on.", lambda: p.grp_checks,
              before=load_sample),
         Step("Findings",
-             "Every finding in words, collated when there are many of a kind. Click one and the camera flies to it. "
-             "Hover the model for a tip with the same words and a picture. These are the sample part's.",
+             "Information about each failed point, as text.",
              lambda: p.lst, before=example_findings, after=example_done),
         Step("The view",
              "Left-drag orbits, right-drag pans, the wheel zooms. Home resets the camera and W is wireframe.",
              lambda: vp, "left", before=remember_camera, try_text="Try it: drag in the view to orbit.",
              poll=camera_moved, pass_through=True),
         Step("The view cube",
-             "Click a face to look from there, the arrows to step round, the house to reset.", _viewcube_rect(vp), "left",
-             before=remember_camera, try_text="Try it: click a face of the cube.", poll=camera_moved,
+             "Click a face to look from there, use the arrows to move round, and use the house icon to reset the view.",
+             _viewcube_rect(vp), "left",
+             before=remember_camera, try_text="Try it: click a face on the cube.", poll=camera_moved,
              pass_through=True),
         Step("Colour the model by",
              "One check at a time, or all of them. Green is clean, amber is rough, red fails. Watch the model and the "
-             "dots follow as the box cycles through a few checks. Orbit the view meanwhile if you like.",
+             "dots follow as the box cycles through a few checks. Orbit the view meanwhile if you like, to see how the "
+             "operations are performed.",
              lambda: p.grp_colour, also=lambda: vp, before=demo.start, after=demo.stop, pass_through=True),
         Step("Orientation",
-             "R turns the part with the rings, F lays a face on the plate, Auto-orient finds the least support, Reset "
-             "goes back to as loaded. Every rotation re-seats the part and re-runs the checks.", lambda: p.grp_orient),
+             "\"R\" turns the part with the orbit rings, \"F\" lays a face on the plate, Auto-orient finds the least "
+             "support, Reset goes back to as loaded. Every rotation re-seats the part and re-runs the checks.",
+             lambda: p.grp_orient),
         Step("Run, preview, export",
-             "Run DfAM Simulation Check paints every check, and runs them when you opened a part with \"Position the "
-             "part first\". Scan and Fix appears under it for STEP files. G Code Viewer slices with the bundled engine "
-             "and pages through the layers. Export As gives the DfAM overview document, a schematics PDF (a drawing "
-             "sheet), or the model as STEP, STL, OBJ or 3MF.",
+             "\"Run DfAM Simulation Check\" paints every check, and runs them when you opened a part with \"Position "
+             "the part first\". \"Scan and Fix\" appears under it for STEP files. \"G Code Viewer\" slices with the "
+             "bundled engine and pages through the layers. \"Export As\" gives the DfAM overview document, a "
+             "schematics PDF or the model as STEP, STL, OBJ or 3MF.",
              _union(p.btn_run, p.btn_preview, p.btn_export)),
         Step("Menus and Help",
-             "Orientation holds the rings, Lay on face, Auto-orient and Reset. View has the UI size and the theme. Help "
-             "has the licence and both tours, any time.", lambda: win.menuBar(), "below"),
+             "Software features can be found up here.", lambda: win.menuBar(), "below"),
     ]
     return Tour(win, steps)
 
@@ -1062,19 +1064,20 @@ def fix_tour(win) -> Tour:
              "Let's attempt to fix a part now. The sample bracket fails nearly every check on purpose, and the repair "
              "wizard puts each one right. Would you like to try?", None, "centre", next_label="Yes", skip_label="No"),
         Step("The sample part",
-             "A wall bracket as it would be moulded. The checks have run: nearly everything is red on purpose. Read "
+             "A part as it would be injection moulded. The checks have run: nearly everything is red on purpose. Read "
              "the dots in the checks list and the findings under them.", lambda: vp, "left", before=fresh_part),
         Step("Look underneath",
-             "Orbit under the part: the shelf that hangs out, the lip along the wall, the counterbore under the plate.",
-             lambda: vp, "left", before=under_start, try_text="Try it: orbit until you see the underside.",
+             "Orbit under the part so that you can see the counterbore hole under the plate. We will fix this later.",
+             lambda: vp, "left", before=under_start, try_text="Try it: orbit until you see the underside of the part.",
              poll=looked_under, pass_through=True),
         Step("Rotate with the rings",
-             "Press Rotate (or R) and drag a ring to turn the part. It re-seats on the plate and every check re-runs; "
-             "watch the colours change.", lambda: p.btn_rotate, also=lambda: vp, before=part_ready,
-             try_text="Try it: turn the part about any axis.", signal=win.modelTransformed,
+             "Press Rotate (\"R\"), then click and drag a ring to turn the part. It re-seats on the plate and every "
+             "check re-runs; watch the colours change.", lambda: p.btn_rotate, also=lambda: vp, before=part_ready,
+             try_text="Try it: turn the part around any axis.", signal=win.modelTransformed,
              do_it=lambda: win._rotate_step("x", 90.0), pass_through=True, after=lambda: p.set_mode("")),
         Step("Lay on face",
-             "Press Lay on face (or F) and click one of the highlighted faces to put it on the plate.",
+             "Press Lay on face (\"F\") and click one of the highlighted faces to put it on the plate, so that face "
+             "touches the build plate.",
              lambda: p.btn_lay, also=lambda: vp, before=part_ready, try_text="Try it: lay the part on another face.",
              signal=win.modelTransformed, do_it=lambda: win._rotate_step("x", -90.0), pass_through=True,
              after=lambda: p.set_mode("")),
@@ -1086,7 +1089,7 @@ def fix_tour(win) -> Tour:
              "Scan and Fix starts the repair wizard. It builds a fix list of every finding it can repair, then takes "
              "you through them one feature at a time so you can choose how each one is changed. The tour has put the "
              "part back in the pose it loaded in, so the list matches the next steps.", lambda: p.btn_fix,
-             before=before_scan, try_text="Try it: press Scan and Fix.", signal=win.wizardStarted,
+             before=before_scan, try_text="Try it: click \"Scan and Fix\".", signal=win.wizardStarted,
              do_it=win.scan_and_fix, pass_through=True),
         Step("The fix card",
              "The options are tabs, the star marks the recommended one, the blue solid is the fix drawn over the faint "
@@ -1094,14 +1097,14 @@ def fix_tour(win) -> Tour:
              "change.", wizard_card, "left", before=wizard_open),
         Step("Fix every finding",
              "Apply each fix, or Apply to all similar for a whole kind at once. The lip's chamfer is refused because "
-             "it would cover the holes behind it: press Skip and it is left for support.",
+             "it would cover the holes behind it: press \"Skip\" and it is left for support in your slicer of choice.",
              wizard_target, "left", also=lambda: vp, before=wizard_open,
              try_text="Try it: Apply each one, or Apply to all similar.", poll=wizard_done, do_it=apply_all_remaining,
              pass_through=True, attention=lambda: wizard_target() is not None and wizard_target() is not wizard_card()),
         Step("Finish",
              "Finish writes the fixed STEP beside the original and gives you the change summary to mirror in your CAD.",
              lambda: wizard_card() or vp, "left", before=finish_ready,     # the fixed part once the wizard has closed
-             try_text="Try it: press Finish and choose what to export.",
+             try_text="Try it: press \"Finish\" and choose what to export.",
              poll=wizard_closed, do_it=lambda: win.wizard.stop() if win.wizard else None, pass_through=True),
         Step("G Code Viewer",
              "Slices the fixed part with the bundled engine when you want it: the slider pages through the layers and "
@@ -1111,7 +1114,8 @@ def fix_tour(win) -> Tour:
              "sheet, or the fixed model as STEP, STL, OBJ or 3MF.",
              lambda: p.btn_export, before=close_wizard),
         Step("That is the tour",
-             "Both tours live in Help, and the sample part is under File > Open the sample part. Now open one of yours.",
+             "The tour can be accessed at any time in the \"Help\" menu, and the sample part is under File > Open the "
+             "sample part if you wish to try it yourself without the tour overlay.",
              lambda: win.menuBar(), "below", before=close_wizard),
     ]
     tour = Tour(win, steps)

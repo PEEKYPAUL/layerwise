@@ -389,10 +389,10 @@ docs/ROADMAP.md     where the app goes next: the Scan and fix wizard, phased
 
 ## Status and next steps
 
-As of 10/12/2026 (0.6.6, installer built 10/12): all ten checks, the orientation tools, reports, themes,
+As of 10/12/2026 (0.6.7, installer built 10/12): all ten checks, the orientation tools, reports, themes,
 view cube, the hover tips with the cheat-sheet pictures, View > UI size, licensing, the Licence Maker, the G-code
 preview (with the slicing engine inside the installer) and now Scan and fix for holes are built and verified on the
-ten generated test parts; everything up to 0.5.15 on real parts too, and 0.6.4 is what Paul has installed (0.6.6 owed).
+ten generated test parts; everything up to 0.5.15 on real parts too, and 0.6.4 is what Paul has installed (0.6.7 owed).
 Read down for each release. Where the app goes next is in [docs/ROADMAP.md](docs/ROADMAP.md): phase 0 (the B-rep
 solid kept on the loaded model, rebuilt after an edit, written back to STEP) and phase 1 (the wizard with the hole
 fixes) both landed on 23/10/2026, phase 2 (the fillet fixes, 0.5.1) and phase 3 (draft straightening, 0.5.2) on
@@ -435,7 +435,8 @@ that counted the wrapping summary as one line, so the list ran about 10 px over 
 size, and the tutorial's box round the findings with it), gives the window a minimum size of 940 x 660, actually
 draws the box round the wizard's Skip button (it fell inside the view's cut-out, where the tour paints nothing),
 moves the tour on when the wizard is closed by hand, and rewords the Scan and Fix step. The walk now also drags the
-window to three other sizes on every step.
+window to three other sizes on every step; 0.6.7 (same day) is wording only: Paul's own text for the welcome card
+and for every step of both tours.
 
 First real part (20/10/2026, a 35k-triangle STL): the installed 0.1.0 sat at "operation 10" for ever. The frozen
 build was missing the `embreex` package metadata that its import reads, so trimesh fell back without a word to its
