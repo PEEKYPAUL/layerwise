@@ -134,16 +134,25 @@ def options_for(target: Target, profile: PrinterProfile) -> list[FixOption]:
     if target.kind == "lip":
         from layerwise.fix import lips
         return lips.lip_options(target, profile)
+    if target.kind == "bridge":
+        from layerwise.fix import bridges
+        return bridges.bridge_options(target, profile)
     return []
 
 
 def build_candidate(model: LoadedModel, target: Target, option: FixOption, params: dict[str, float],
                     rule: Rule, profile: PrinterProfile, before: RuleResult | None) -> Candidate:
     """Try one option on the model's solid: build, validate, rebuild the model, re-run the one rule."""
-    from layerwise.model.step_loader import check_shape
+    from layerwise.model.step_loader import check_shape, count_solids
     cand = Candidate(target, option, dict(params))
     if model.shape is None:
         cand.error = "Only a model loaded from STEP can be fixed."
+        cand.verdict = cand.error
+        return cand
+    if count_solids(model.shape) == 0:
+        # a boolean on a skin has no material to work on; say so instead of "the edit left 0 solids"
+        cand.error = ("This STEP file holds a surface skin, not a solid, so there is nothing to cut or fill. "
+                      "Re-export the part from CAD as a solid body.")
         cand.verdict = cand.error
         return cand
     from layerwise.fix.clearance import Blocked

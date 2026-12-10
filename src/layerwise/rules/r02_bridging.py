@@ -86,7 +86,11 @@ class BridgingRule(Rule):
                     verdict = "Long for a bridge: expect sag. Shorten it, add a rib, or turn it the short way."
                 else:
                     sev = Severity.FAIL
-                    verdict = "Too long to bridge: it will fall. Support it, add a rib, or re-orient."
+                    verdict = (f"Too long to bridge (over {profile.bridge_limit_mm:.0f} mm): it will sag or fall. Put a "
+                               "45° corner under each end (Scan and Fix), add a rib, support it, or re-orient.")
+                    geo = bridge_geometry(model, c)
+                    if geo is not None:
+                        extra["fix"] = geo
                 if c.corner:
                     title = f"Corner bridge {span:.0f} mm"
                     detail = (f"{c.area:.0f} mm² at Z {c.z:.1f}, anchored on two edges that meet; its far point is "
@@ -137,8 +141,63 @@ class BridgingRule(Rule):
             summary = (f"{n_bridge} bridge(s), {n_fail} unanchored ceiling(s)"
                        + (f", {n_lips} lip(s)" if n_lips else "")
                        + (f", {n_lip} short lip(s)" if n_lip else "")
-                       + f". Clean to {profile.bridge_ok_mm:.0f} mm, rough to {profile.bridge_limit_mm:.0f} mm.")
+                       + (f". Clean to {profile.bridge_ok_mm:.0f} mm, rough to {profile.bridge_limit_mm:.0f} mm."
+                          if profile.bridge_limit_mm > profile.bridge_ok_mm else
+                          f". A bridge is clean to {profile.bridge_ok_mm:.0f} mm and fails beyond."))
         return RuleResult(rule_id=self.id, summary=summary, categories=cats, findings=findings, worst=worst)
+
+
+def bridge_geometry(model: LoadedModel, c) -> dict | None:
+    """What Scan and Fix needs to put a 45° corner under each end of a bridge, or None when the ceiling is not a
+    plain rectangle between two upright walls.
+
+    Paul, 10/12/2026, on the filter housing (window openings 57 to 175 mm wide through its walls): a bridge that is
+    too long should be offered 45° corners, a gusset under each end, so only a short flat is left to bridge. The
+    gusset is a straight prism across the bridge's width, so the ceiling must be a rectangle: both ends anchored on
+    one straight edge square to the span and running most of the width, and the area the span times the width. The
+    wall under each end must be vertical; how far it runs down is read off its own B-rep face, so the fix knows how
+    big a corner it can stand on it.
+    """
+    if c.axis is None or c.corner or not c.span or c.anchored_nbr is None or len(c.anchored) == 0:
+        return None
+    mesh = model.mesh
+    V, F = mesh.vertices, mesh.faces
+    pts = V[np.unique(F[c.tris])][:, :2]
+    ctr = pts.mean(axis=0)
+    axis = np.asarray(c.axis, dtype=float)[:2]
+    axis = axis / max(float(np.linalg.norm(axis)), 1e-12)
+    across = np.array([-axis[1], axis[0]])
+    t, w = (pts - ctr) @ axis, (pts - ctr) @ across
+    t_min, t_max, w_lo, w_hi = float(t.min()), float(t.max()), float(w.min()), float(w.max())
+    width, ext = w_hi - w_lo, t_max - t_min
+    if width < 0.8 or ext < 1.0:
+        return None
+    d = c.anchored[:, 1, :2] - c.anchored[:, 0, :2]
+    n = np.linalg.norm(d, axis=1)
+    keep = n > 1e-6
+    square = np.zeros(len(d), dtype=bool)
+    square[keep] = np.abs(d[keep] @ across) / n[keep] > ALONG_COS       # runs across the bridge, square to the span
+    mid_t = (c.anchored.mean(axis=1)[:, :2] - ctr) @ axis
+    ends = {}
+    for name, sel in (("lo", square & (mid_t < t_min + 0.2 * ext)), ("hi", square & (mid_t > t_max - 0.2 * ext))):
+        if not sel.any():
+            return None
+        at = float(np.average(mid_t[sel], weights=n[sel]))
+        if np.abs(mid_t[sel] - at).max() > 0.1 or n[sel].sum() < 0.8 * width:
+            return None                                   # a stepped or partly open end: not one straight wall
+        nbr = c.anchored_nbr[sel]
+        if np.abs(mesh.face_normals[nbr][:, 2]).max() > 0.1:
+            return None                                   # the wall under this end leans
+        wall = _whole_faces(model, nbr)
+        ends[name] = (at, float(c.z - V[F[wall]][:, :, 2].min()))
+    (t_lo, drop_lo), (t_hi, drop_hi) = ends["lo"], ends["hi"]
+    span = t_hi - t_lo
+    if span <= 0.0 or abs(c.area - span * width) > 0.1 * span * width:
+        return None                                       # an L, a T or a notched ceiling: one prism will not fit it
+    return {"center": np.asarray(c.centroid, dtype=float), "origin": np.array([ctr[0], ctr[1], 0.0]),
+            "axis": np.array([axis[0], axis[1], 0.0]), "across": np.array([across[0], across[1], 0.0]),
+            "t_lo": t_lo, "t_hi": t_hi, "w_lo": w_lo, "w_hi": w_hi, "z": float(c.z), "span": float(span),
+            "width": float(width), "drop_lo": drop_lo, "drop_hi": drop_hi}
 
 
 def lip_geometry(model: LoadedModel, c) -> dict | None:

@@ -78,20 +78,20 @@ def _solids_only(shape, notes: list[str]):
     empty compound of presentation curves. The kernel's booleans refuse to FUSE anything into a compound of mixed
     dimension (BOPAlgo_AlertBOPNotAllowed, every fix option "could not build") while a CUT quietly works, so the
     checks all passed and only Scan and fix failed. One solid becomes the model as a bare solid, as the cowl was;
-    several stay together in a compound of solids only; a file with no solid at all is left as it came.
+    several stay together in a compound of solids only; a file with no solid at all goes to `_solid_from_skin`.
     """
     from OCP.BRep import BRep_Builder
     from OCP.TopAbs import TopAbs_COMPOUND, TopAbs_SOLID
     from OCP.TopExp import TopExp_Explorer
     from OCP.TopoDS import TopoDS_Compound
-    if shape.ShapeType() != TopAbs_COMPOUND:
-        return shape
     solids = []
     ex = TopExp_Explorer(shape, TopAbs_SOLID)
     while ex.More():
         solids.append(ex.Current())
         ex.Next()
     if not solids:
+        return _solid_from_skin(shape, notes)
+    if shape.ShapeType() != TopAbs_COMPOUND:
         return shape
     if len(solids) == 1:
         return solids[0]
@@ -102,6 +102,119 @@ def _solids_only(shape, notes: list[str]):
         b.Add(comp, sol)
     notes.append(f"STEP file holds {len(solids)} solids.")
     return comp
+
+
+SEW_TOLERANCES = (1e-3, 1e-2, 0.05)     # mm, tried in turn: the tightest that leaves no free edge wins
+MAX_GAPS = 200                          # more holes in a skin than this is a surface model, not a leaky solid
+SKIN_NOTE = ("This STEP file holds a surface skin, not a solid, and it could not be closed into one{why}. The checks "
+             "run on the skin; Scan and Fix needs a solid body, so re-export the part from CAD as a solid.")
+
+
+def count_solids(shape) -> int:
+    from OCP.TopAbs import TopAbs_SOLID
+    from OCP.TopExp import TopExp_Explorer
+    n = 0
+    ex = TopExp_Explorer(shape, TopAbs_SOLID)
+    while ex.More():
+        n += 1
+        ex.Next()
+    return n
+
+
+def _solid_from_skin(shape, notes: list[str]):
+    """A file that holds faces but no solid, closed into a solid when its skin can be made watertight.
+
+    Paul's filter housing (10/12/2026, a SpinFire / HOOPS Exchange AP203 export) arrives as ONE open shell of 1,711
+    faces: the translator dropped eight narrow curved strips, so nothing bounds a volume. The checks ran on the
+    skin's triangles and looked right, and every Scan and Fix option failed with "the edit left 0 solids instead of
+    one", because a boolean on a shell has no material to cut. Here each closed loop of free edges gets a patch (a
+    plane where the loop is flat, else a surface filled to its edges), everything is sewn, and each closed shell
+    becomes a solid. Anything that will not close is left as it came, with a note that says why Scan and Fix cannot
+    work on it.
+    """
+    from OCP.BRep import BRep_Builder
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakeSolid, BRepBuilderAPI_Sewing
+    from OCP.BRepCheck import BRepCheck_Analyzer
+    from OCP.BRepFill import BRepFill_Filling
+    from OCP.BRepGProp import BRepGProp
+    from OCP.GeomAbs import GeomAbs_C0
+    from OCP.GProp import GProp_GProps
+    from OCP.ShapeAnalysis import ShapeAnalysis_FreeBounds
+    from OCP.ShapeFix import ShapeFix_Solid
+    from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_SHELL, TopAbs_WIRE
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS, TopoDS_Compound
+
+    def each(s, kind):
+        ex = TopExp_Explorer(s, kind)
+        while ex.More():
+            yield ex.Current()
+            ex.Next()
+
+    if next(each(shape, TopAbs_FACE), None) is None:
+        return shape                                   # curves or points only: nothing to close
+    try:
+        bounds = ShapeAnalysis_FreeBounds(shape, False)
+        gaps = [_static(TopoDS, "Wire")(w) for w in each(bounds.GetClosedWires(), TopAbs_WIRE)]
+        n_open = sum(1 for _ in each(bounds.GetOpenWires(), TopAbs_WIRE))
+        if len(gaps) > MAX_GAPS:
+            notes.append(SKIN_NOTE.format(why=f" ({len(gaps)} openings)"))
+            return shape
+        patches = []
+        for wire in gaps:
+            flat = BRepBuilderAPI_MakeFace(wire, True)
+            if flat.IsDone():
+                patches.append(flat.Face())
+                continue
+            fill = BRepFill_Filling()
+            for e in each(wire, TopAbs_EDGE):
+                fill.Add(_static(TopoDS, "Edge")(e), GeomAbs_C0)
+            fill.Build()
+            if fill.IsDone():
+                patches.append(fill.Face())
+        for tol in SEW_TOLERANCES:
+            sew = BRepBuilderAPI_Sewing(tol)
+            sew.Add(shape)
+            for p in patches:
+                sew.Add(p)
+            sew.Perform()
+            sewn = sew.SewedShape()
+            shells = list(each(sewn, TopAbs_SHELL))
+            if sew.NbFreeEdges() or not shells:
+                continue
+            solids = []
+            for sh in shells:
+                fix = ShapeFix_Solid(BRepBuilderAPI_MakeSolid(_static(TopoDS, "Shell")(sh)).Solid())
+                fix.Perform()
+                solid = fix.Solid()
+                props = GProp_GProps()
+                _static(BRepGProp, "VolumeProperties")(solid, props)
+                if props.Mass() < 0:
+                    solid = solid.Reversed()
+                solids.append(solid)
+            if len(solids) == 1:
+                out = solids[0]
+            else:
+                out = TopoDS_Compound()
+                b = BRep_Builder()
+                b.MakeCompound(out)
+                for sol in solids:
+                    b.Add(out, sol)
+            if not BRepCheck_Analyzer(out).IsValid():
+                continue
+            if gaps:
+                notes.append(f"The STEP file held a surface skin with {len(gaps)} small opening"
+                             f"{'s' if len(gaps) != 1 else ''}, not a solid. They were patched and the skin closed into "
+                             "a solid, so the checks and Scan and Fix work on it.")
+            else:
+                notes.append("The STEP file held a closed surface skin, not a solid. It was made into a solid, so the "
+                             "checks and Scan and Fix work on it.")
+            return out
+        left = f" ({n_open} open edge run{'s' if n_open != 1 else ''})" if n_open else ""
+        notes.append(SKIN_NOTE.format(why=left))
+    except Exception as exc:
+        notes.append(SKIN_NOTE.format(why=f" ({exc.__class__.__name__})"))
+    return shape
 
 
 # ---- tessellation ----------------------------------------------------------------------------

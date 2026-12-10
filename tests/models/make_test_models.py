@@ -602,6 +602,38 @@ def lip_step(path: Path) -> None:
     writer.Write(str(path))
 
 
+def _window_wall(path: Path, wall: tuple, windows: list[tuple]) -> None:
+    """A wall standing on the plate (x1, thickness, z1 from the origin) with rectangular windows cut through it,
+    each (x0, x1, z0, z1)."""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+    from OCP.gp import gp_Pnt
+    from OCP.Interface import Interface_Static
+    from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
+    x1, thick, z1 = wall
+    shape = BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), gp_Pnt(x1, thick, z1)).Shape()
+    for wx0, wx1, wz0, wz1 in windows:
+        shape = BRepAlgoAPI_Cut(shape, BRepPrimAPI_MakeBox(gp_Pnt(wx0, -1, wz0), gp_Pnt(wx1, thick + 1, wz1)).Shape()).Shape()
+    writer = STEPControl_Writer()
+    Interface_Static.SetCVal_s("write.step.schema", "AP214")
+    writer.Transfer(shape, STEPControl_AsIs)
+    writer.Write(str(path))
+
+
+def window_step(path: Path) -> None:
+    """Long bridges for Scan and Fix (Paul's filter housing, 10/12/2026: window openings 39 to 175 mm wide through
+    thin walls): a 120 x 6 x 70 wall with a 60 x 40 window and a 30 x 25 window through it. Check 02 lists two
+    bridges over 20 mm, both red, and both tall enough for 45° corners or a 45° peak."""
+    _window_wall(path, (120, 6, 70), [(10, 70, 20, 60), (80, 110, 35, 60)])
+
+
+def window_low_step(path: Path) -> None:
+    """A wide, low window: 40 x 8 through an 80 x 6 x 40 wall. The bridge is red and the wall under each end runs
+    only 8 mm down, so neither the corners (12.5 mm) nor the peak (20 mm) fits: both must be refused and the
+    bridge left for a rib or for support."""
+    _window_wall(path, (80, 6, 40), [(20, 60, 22, 30)])
+
+
 def tutorial_bracket_step(path: Path) -> None:
     """The tutorial's sample part (Paul, 08/12/2026: "a part that fails on all DfAM requirements... some form of
     injection moulded wall bracket"): a 90 x 60 x 6 back plate lying flat, as moulded, with every kind of thing
@@ -802,7 +834,7 @@ def main(only: set[str] | None = None) -> None:
     for name, fn in (("holes", holes_step), ("bracket", bracket_step), ("fillet", fillet_step), ("draft", draft_step),
                      ("draft_complex", draft_complex_step), ("boss", boss_step), ("bellmouth", bellmouth_step),
                      ("slot", slot_step), ("lip", lip_step), ("tutorial", tutorial_bracket_step),
-                     ("shelf_hole", shelf_hole_step)):
+                     ("shelf_hole", shelf_hole_step), ("window", window_step), ("window_low", window_low_step)):
         if only and name not in only:
             continue
         step = HERE / f"dfam_test_{name}.step"

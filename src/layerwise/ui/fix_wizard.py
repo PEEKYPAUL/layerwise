@@ -404,9 +404,57 @@ class FixWizard(QObject):
         self.card.show_target(self.index, len(self.queue), t, self._options, chosen, params,
                               self._n_similar(t), bool(self.undo))
         f = t.finding
-        self.viewport.focus_on(f.triangles, f.centroid, f.lines, direction=self._view_dir(t), radius=self._view_radius(t),
-                               severity=f.severity)
+        if t.kind == "bridge":
+            direction, radius = self._bridge_view(t)
+            # aim a little right of and below the bridge, so it sits up and left of the card with its corners in view
+            right = np.cross(-direction, np.array([0.0, 0.0, 1.0]))
+            right = right / max(float(np.linalg.norm(right)), 1e-9)
+            aim = np.asarray(f.centroid, dtype=float) + 0.5 * radius * right - np.array([0.0, 0.0, 0.45 * radius])
+            self.viewport.focus_on(f.triangles, aim, f.lines, direction=direction, radius=radius,
+                                   severity=f.severity, exact=True)
+        else:
+            self.viewport.focus_on(f.triangles, f.centroid, f.lines, direction=self._view_dir(t),
+                                   radius=self._view_radius(t), severity=f.severity)
         self._preview()
+
+    def _bridge_view(self, t: Target):
+        """Where to look at a bridge from, and how big to frame it: square on to the opening and a little below, as
+        it is drawn (Paul's sketch, 10/12/2026), because looking straight up at the ceiling shows a 2.5 mm strip and
+        the corners edge on. A housing has walls behind walls, so each side is tried with a ray from the middle of
+        the opening and the first with a clear line to where the camera would sit wins (the outside of the part
+        first, then the other side, then each from further underneath). With no clear line the camera comes in to
+        just short of whatever is in the way on the clearest side."""
+        model = self.win.model
+        across = np.asarray(t.data["across"], dtype=float)
+        centre = np.asarray(t.data["center"], dtype=float)
+        radius = float(t.data["span"]) / 2.0 + 2.0
+        if float(across[:2] @ (centre - model.mesh.bounds.mean(axis=0))[:2]) < 0:
+            across = -across
+        dirs = []
+        for dz in (-0.25, -0.9):
+            for side in (1.0, -1.0):
+                d = side * across + np.array([0.0, 0.0, dz])
+                dirs.append(d / np.linalg.norm(d))
+        try:
+            half = np.radians(float(self.viewport.plotter.camera.view_angle) / 2.0)
+            need = max(radius / np.tan(half) * 1.8, 2.5 * radius)
+            eye = centre - np.array([0.0, 0.0, 1.5])                    # in the opening, just under the ceiling
+            free = np.full(len(dirs), np.inf)
+            hits, rays, _ = model.mesh.ray.intersects_location(np.tile(eye, (len(dirs), 1)), np.array(dirs),
+                                                               multiple_hits=False)
+            for p, i in zip(hits, rays):
+                free[i] = min(free[i], float(np.linalg.norm(p - eye)))
+        except Exception:
+            return dirs[0], radius
+        for d, clear in zip(dirs, free):
+            if clear >= need:
+                return d, radius
+        # No side has the full distance: take the first that still fits the whole opening in the view from just
+        # short of what is in the way (inside the cell between two walls), else the clearest
+        fits = (radius - 2.0) / np.tan(half) / 0.85
+        best = next((i for i, clear in enumerate(free) if clear >= fits), int(np.argmax(free)))
+        near = 0.85 * float(free[best])
+        return dirs[best], max(min(radius, near * np.tan(half) / 1.8), 3.0)
 
     @staticmethod
     def _view_radius(t: Target) -> float | None:
@@ -491,6 +539,12 @@ class FixWizard(QObject):
             self.viewport.show_candidate(c.model.mesh)
         else:
             self.viewport.clear_candidate()
+        if t.kind == "bridge":
+            # the corners outlined over the preview: they sit in front of walls of the same colour
+            from layerwise.fix import bridges
+            f = t.finding
+            self.viewport.highlight(f.triangles, None, f.lines, severity=f.severity,
+                                    accent=bridges.outline(t, opt.id, params))
         self.card.show_verdict(c)
 
     def _on_option(self, oid: str) -> None:

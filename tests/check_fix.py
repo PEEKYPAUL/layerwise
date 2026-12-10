@@ -29,13 +29,15 @@ WIZARD = ("01", "02", "03", "05", "06", "07")
 EXPECT_CLEARS = {"teardrop": True, "diamond": True, "oversize": False, "steps": True, "countersink": True,
                  "chamfer": True, "fillet": False, "remove": True, "top": True, "bottom": True,
                  "square": True, "flat": True, "fill": True, "extend": True, "trim": True,
-                 "chamfer_under": True, "trim_lip": True}
+                 "chamfer_under": True, "trim_lip": True, "corners": True, "peak": True}
 MAY_REDDEN = {"remove": {"02"}, "fillet": {"02"}, "square": {"02"}, "flat": {"02"},    # options whose note admits a knock-on finding
               "trim": {"10"}}                                                           # a thin skin cut flat gets a feather edge inside
 # (kind, option) pairs the clearance check refuses on a part: a feature behind the fix (Paul, 08/12/2026, the tutorial
 # bracket's lip runs over the wall's hole, slot and boss bore). The option must come back not built, naming it.
+# A bridge's corners are refused the same way when the wall under it is too low for them (the low window).
 BLOCKED = {"dfam_test_tutorial.step": {("lip", "chamfer_under")},
-           "dfam_test_shelf_hole.step": {("fillet under an overhang", "chamfer"), ("fillet under an overhang", "fillet")}}
+           "dfam_test_shelf_hole.step": {("fillet under an overhang", "chamfer"), ("fillet under an overhang", "fillet")},
+           "dfam_test_window_low.step": {("bridge", "corners"), ("bridge", "peak")}}
 PARTS = {
     "dfam_test_holes.step": ["horizontal hole", "floating hole"],
     "dfam_test_fillet.step": ["fillet under an overhang"],
@@ -49,6 +51,8 @@ PARTS = {
     "dfam_test_tutorial.step": ["drafted wall"] * 4 + ["floating hole", "horizontal hole", "horizontal hole",
                                 "round boss on its side", "horizontal slot", "lip", "fillet under an overhang"],
     "dfam_test_shelf_hole.step": ["fillet under an overhang", "horizontal hole"],
+    "dfam_test_window.step": ["bridge", "bridge"],
+    "dfam_test_window_low.step": ["bridge"],
 }
 
 
@@ -69,6 +73,13 @@ def worst_but_lips(r) -> Severity:
     return max(sev) if sev else Severity.OK
 
 
+def fixable(result, kind: str) -> int:
+    """Flagged findings of this kind that carry fix geometry (a long bridge that is not a plain rectangle has none
+    and is not the wizard's to clear)."""
+    return sum(1 for f in result.findings for m in (f.extra.get("members") or [f])
+               if m.kind == kind and m.severity > Severity.OK and "fix" in m.extra)
+
+
 def clean(res, left: dict[str, int] | None = None) -> bool:
     """No flagged target kinds left, bar the ones the clearance check left for support (`left`: kind -> count);
     check 07 may read amber for the corner fillers the steps create."""
@@ -80,6 +91,7 @@ def clean(res, left: dict[str, int] | None = None) -> bool:
             and count_flagged(res["03"], "fillet under an overhang") == left.get("fillet under an overhang", 0)
             and count_flagged(res["03"], "curved fillet") == 0
             and count_flagged(res["05"], "drafted wall") == 0 and count_flagged(res["02"], "lip") == left.get("lip", 0)
+            and fixable(res["02"], "bridge") == left.get("bridge", 0)
             and res["07"].worst <= Severity.WARN)
 
 
@@ -105,7 +117,7 @@ def check_part(name: str, kinds: list[str], profile: PrinterProfile) -> None:
             c = build_candidate(m, t, opt, opt.defaults(), RULES[t.rule_id], profile, results[t.rule_id])
             dt = time.perf_counter() - t0
             if (t.kind, opt.id) in blocked:
-                expect(not c.ok and "would cover" in c.error, f"{opt.label}: refused, a feature behind ({c.error})")
+                expect(not c.ok and "Left as it is" in c.error, f"{opt.label}: refused, left for support ({c.error})")
                 continue
             expect(c.ok, f"{opt.label}: built in {dt:.2f}s" + (f" ({c.error})" if c.error else ""))
             expect(c.passes == EXPECT_CLEARS[opt.id], f"{opt.label}: {c.verdict}")

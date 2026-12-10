@@ -77,6 +77,7 @@ class Viewport(QWidget):
         self._highlight_actor = None
         self._glow_actor = None
         self._lines_actor = None
+        self._accent_actor = None
         self._poly: pv.PolyData | None = None
         self._bounds = None
         self._profile = PrinterProfile()
@@ -374,9 +375,12 @@ class Viewport(QWidget):
         return actor
 
     def highlight(self, triangles: np.ndarray | None, centroid: np.ndarray | None = None,
-                  lines: np.ndarray | None = None, severity: Severity | int | None = None) -> None:
+                  lines: np.ndarray | None = None, severity: Severity | int | None = None,
+                  accent: np.ndarray | None = None) -> None:
         """Mark a finding: its faces tinted in the finding's own colour and outlined, plus any extra lines, all on
-        the overlay layer so they read through the model and the preview from any angle."""
+        the overlay layer so they read through the model and the preview from any angle. `accent` lines are drawn
+        in amber: the outline of material a fix adds, which the preview's one colour cannot show against a wall
+        behind it."""
         self.clear_highlight()
         if self._poly is None:
             return
@@ -391,12 +395,16 @@ class Viewport(QWidget):
         if lines is not None and len(lines) > 0:
             pts = np.asarray(lines, dtype=float).reshape(-1, 3)
             self._lines_actor = self._overlay_actor(pv.line_segments_from_points(pts), outline, width=4, tubes=True)
+        if accent is not None and len(accent) > 0:
+            pts = np.asarray(accent, dtype=float).reshape(-1, 3)
+            self._accent_actor = self._overlay_actor(pv.line_segments_from_points(pts), brand.hex_to_rgb01(brand.WARN),
+                                                     width=4, tubes=True)
         if centroid is not None:
             self.fly_to(centroid)
         self.plotter.render()
 
     def clear_highlight(self) -> None:
-        for attr in ("_highlight_actor", "_glow_actor", "_lines_actor"):
+        for attr in ("_highlight_actor", "_glow_actor", "_lines_actor", "_accent_actor"):
             a = getattr(self, attr)
             if a is not None:
                 self._overlay.RemoveActor(a)
@@ -413,10 +421,11 @@ class Viewport(QWidget):
 
     def focus_on(self, triangles: np.ndarray | None, centroid: np.ndarray | None,
                  lines: np.ndarray | None = None, direction=None, radius: float | None = None,
-                 severity: Severity | int | None = None) -> None:
+                 severity: Severity | int | None = None, exact: bool = False) -> None:
         """Scan and fix: outline the finding and fly the camera to frame it (a short animated move that brings
         the finding to about a third of the view). `direction` is where the camera should sit relative to the
-        finding (a vector from it towards the camera); None keeps the current viewing direction."""
+        finding (a vector from it towards the camera); None keeps the current viewing direction. `exact` takes the
+        direction as given (the caller has checked the line of sight) instead of whichever end is nearer the camera."""
         self.highlight(triangles, None, lines, severity=severity)
         if self._poly is None or centroid is None or self._model is None:
             return
@@ -441,7 +450,7 @@ class Viewport(QWidget):
         else:
             direction = np.asarray(direction, dtype=float)
             direction /= max(float(np.linalg.norm(direction)), 1e-9)
-            if float(direction @ current) < 0 and abs(float(direction[2])) < 0.5:
+            if not exact and float(direction @ current) < 0 and abs(float(direction[2])) < 0.5:
                 direction = -direction            # whichever end of the axis is nearer the camera
                 direction[2] = abs(direction[2])
         half = np.radians(float(cam.view_angle) / 2.0)
