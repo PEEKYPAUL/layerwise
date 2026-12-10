@@ -1,7 +1,7 @@
 """Left-hand panel: printer profile, rule toggles, and the findings list."""
 from __future__ import annotations
 
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout,
                                QLabel, QListView, QListWidget, QListWidgetItem, QMenu, QPushButton, QScrollArea,
@@ -87,6 +87,34 @@ def _theme_icon(dark: bool, colour: str, size: int = 22) -> QIcon:
     return QIcon(pm)
 
 
+class _FitPane(QWidget):
+    """A pane that is never shorter than its content at the width it has.
+
+    The findings pane holds a word-wrapped summary, and a splitter sizes a pane from its minimum size hint, which
+    counts a wrapping label as one line. With the third row of buttons (0.6.4) the pane sat exactly at that
+    minimum, so a two-line summary pushed the list about 10 px over the Run button at every window size (Paul,
+    10/12/2026: the tutorial's box round the findings ran over the button). The real minimum, height for width,
+    is set here whenever the pane is resized or its layout changes, and the splitter honours it."""
+
+    def _fit(self) -> None:
+        lay = self.layout()
+        if lay is None or self.width() <= 0:
+            return
+        h = lay.totalMinimumHeightForWidth(self.width()) if lay.hasHeightForWidth() else lay.totalMinimumSize().height()
+        if h > 0 and h != self.minimumHeight():
+            self.setMinimumHeight(h)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._fit()
+
+    def event(self, event) -> bool:
+        handled = super().event(event)
+        if event.type() == QEvent.Type.LayoutRequest:
+            self._fit()
+        return handled
+
+
 class SidePanel(QWidget):
     profileChanged = Signal(PrinterProfile)
     themeToggled = Signal()
@@ -137,14 +165,15 @@ class SidePanel(QWidget):
         lay.setContentsMargins(14, 10, 14, 10)
         lay.setSpacing(6)
 
-        findings = QWidget()
+        findings = _FitPane()
         fl = QVBoxLayout(findings)
         fl.setContentsMargins(14, 6, 14, 10)
         fl.setSpacing(4)
         vsplit.addWidget(findings)
+        vsplit.setCollapsible(1, False)
         vsplit.setStretchFactor(0, 3)
         vsplit.setStretchFactor(1, 2)
-        vsplit.setSizes([560, 300])
+        vsplit.setSizes([520, 340])
 
         # ---- header: logo left, the light/dark toggle top right
         head = QHBoxLayout()

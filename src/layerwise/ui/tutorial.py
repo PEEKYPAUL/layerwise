@@ -51,6 +51,7 @@ OFFERED_KEY = "tutorial/offered"
 CARD_WIDTH = 320
 HOLE_PAD = 6
 HOLE_RADIUS = 8
+RING_OUT, RING_IN = 5, 3        # the frame round a target that sits inside another cut-out: how far it reaches out and in
 
 
 def settings() -> QSettings:
@@ -319,6 +320,7 @@ class Step:
     poll: Callable[[], bool] | None = None         # or a condition polled every 300 ms
     do_it: Callable[[], None] | None = None        # "Do it for me"
     pass_through: bool = False                     # let the mouse reach the target through the cut-out
+    attention: Callable[[], bool] | None = None    # True: frame the target in amber, thicker (press THIS: the Skip button)
     next_label: str = ""                           # the primary button's text on this step (default Next / Finish)
     skip_label: str = ""                           # the skip link's text on this step (default Skip the tour)
 
@@ -342,6 +344,12 @@ class CoachOverlay(QWidget):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self._hole: QRect | None = None            # the target's cut-out: the card sits beside this one
         self._holes: list[QRect] = []              # every cut-out drawn and, on a pass-through step, unmasked
+        # A target INSIDE the second cut-out (the wizard's card or its Skip button, inside the view): the view is
+        # left out of this widget's mask so the mouse reaches it, which also means nothing painted there shows.
+        # The box round Skip had never been drawn at all (Paul, 10/12/2026: "we should highlight a box over the
+        # skip button"). Its frame is put back into the mask as a thin band and painted there.
+        self._ring: QRect | None = None
+        self._attention = False
         self._step: Step | None = None
         self._done = False
         dark = QColor(brand.PAPER).lightness() < 128
@@ -394,7 +402,7 @@ class CoachOverlay(QWidget):
         row.addWidget(self.btn_next)
         lay.addLayout(row)
         self._track = QTimer(self)
-        self._track.setInterval(300)
+        self._track.setInterval(100)                 # the target is followed closely while the window is dragged
         self._track.timeout.connect(self._relayout)
         window.installEventFilter(self)
         self.setGeometry(window.rect())
@@ -448,6 +456,7 @@ class CoachOverlay(QWidget):
 
     def hide_step(self) -> None:
         self._track.stop()
+        self._step = None                            # a relayout still queued for this card does nothing
         self.hide()
 
     # ---- geometry ----------------------------------------------------------------------------------------
@@ -479,13 +488,24 @@ class CoachOverlay(QWidget):
         hole = self._target_rect()
         also = self._rect_of(self._step.also)
         holes = [h for h in (hole, also) if h is not None]
-        if holes != self._holes:
-            self._hole, self._holes = hole, holes
+        ring = hole if (hole is not None and also is not None and hole != also and also.contains(hole)) else None
+        attention = False
+        if ring is not None and self._step.attention is not None:
+            try:
+                attention = bool(self._step.attention())
+            except Exception:
+                attention = False
+        if holes != self._holes or ring != self._ring or attention != self._attention:
+            self._hole, self._holes, self._ring, self._attention = hole, holes, ring, attention
             self.update()
         if self._step.pass_through and holes:
             region = QRegion(self.rect())
             for h in holes:
                 region = region.subtracted(QRegion(h, QRegion.RegionType.Rectangle))
+            if ring is not None:                             # the frame's band, back in: it paints, the middle stays live
+                band = QRegion(ring.adjusted(-RING_OUT, -RING_OUT, RING_OUT, RING_OUT)).subtracted(
+                    QRegion(ring.adjusted(RING_IN, RING_IN, -RING_IN, -RING_IN)))
+                region = region.united(band)
             self._place_card(hole, also)
             self.setMask(region.united(QRegion(self.card.geometry())))   # the card stays whole over a cut-out
         else:
@@ -538,17 +558,33 @@ class CoachOverlay(QWidget):
         path.setFillRule(Qt.FillRule.OddEvenFill)
         path.addRect(QRectF(self.rect()))
         for h in self._holes:
-            path.addRoundedRect(QRectF(h), HOLE_RADIUS, HOLE_RADIUS)
+            if h is not self._ring:                          # a target inside another cut-out is not a second hole
+                path.addRoundedRect(QRectF(h), HOLE_RADIUS, HOLE_RADIUS)
         p.fillPath(path, self._dim)
-        p.setPen(QPen(self._edge, 2))
         p.setBrush(Qt.BrushStyle.NoBrush)
         for h in self._holes:
+            if h is self._ring:
+                continue
+            p.setPen(QPen(self._edge, 2))
             p.drawRoundedRect(QRectF(h), HOLE_RADIUS, HOLE_RADIUS)
+        if self._ring is not None:
+            r = QRectF(self._ring)
+            if self._attention:                              # press THIS: amber, thick, with a soft halo outside it
+                amber = QColor(brand.WARN)
+                halo = QColor(amber)
+                halo.setAlpha(90)
+                p.setPen(QPen(halo, 3))
+                p.drawRoundedRect(r.adjusted(-2.5, -2.5, 2.5, 2.5), HOLE_RADIUS, HOLE_RADIUS)
+                p.setPen(QPen(amber, 3))
+            else:
+                p.setPen(QPen(self._edge, 2))
+            p.drawRoundedRect(r, HOLE_RADIUS - 2, HOLE_RADIUS - 2)
 
     # ---- events ------------------------------------------------------------------------------------------
     def eventFilter(self, obj, event) -> bool:
         if obj is self.win and event.type() in (QEvent.Type.Resize, QEvent.Type.Move):
             self._relayout()
+            QTimer.singleShot(0, self._relayout)     # again once the window's own layouts have settled at the new size
         return False
 
     def mousePressEvent(self, event) -> None:
@@ -893,7 +929,9 @@ def fix_tour(win) -> Tour:
     # before it skipped (Paul, 09/12/2026). `pristine` is the sample exactly as loaded (a fix swaps the model object,
     # a rotation does not); `log` carries the fixes applied so far across the wizard being closed and reopened by
     # the tour, so Finish still has them to write.
-    state = {"pristine": None, "log": []}
+    # `user_closed`: the user closed the wizard themself (Finish, or its X), as opposed to the tour closing it to
+    # set a step up. Then the Finish step shows as done over the fixed part and does not open the wizard again.
+    state = {"pristine": None, "log": [], "closing": False, "user_closed": False}
 
     def rotated() -> bool:
         return not np.allclose(win.cum_rotation, np.eye(3))
@@ -902,7 +940,11 @@ def fix_tour(win) -> Tour:
         if vp.previewing:
             win.exit_preview()
         if win.wizard is not None and win.wizard.active:
-            win.wizard.stop()
+            state["closing"] = True
+            try:
+                win.wizard.stop()
+            finally:
+                state["closing"] = False
 
     def whole_part():
         """After the wizard: closed, and the camera off its last finding so the fixed part is seen whole."""
@@ -951,15 +993,36 @@ def fix_tour(win) -> Tour:
         if win.wizard is None or not win.wizard.active:
             win.scan_and_fix()
 
+    def finish_ready():
+        """The Finish step: the wizard up to press Finish on, unless the user has finished it already."""
+        if state["user_closed"] and (win.wizard is None or not win.wizard.active):
+            if vp.previewing:
+                win.exit_preview()
+            return
+        wizard_open()
+
+    def on_wizard_closed(w):
+        state["log"] = list(w.log)
+        if state["closing"]:
+            return
+        state["user_closed"] = True
+        # Closed by hand on the Fix every finding step (Paul, 10/12/2026: "i clicked finish early.. and now the fix
+        # every finding step appears, however i closed the fix wizard"): that step is over, so the tour moves on to
+        # Finish, which shows as done over the fixed part.
+        t = win.tour
+        if t is not None and t.active and t.steps[t.index].title == "Fix every finding":
+            QTimer.singleShot(0, lambda: t.next() if (t.active and t.steps[t.index].title == "Fix every finding") else None)
+
     def on_wizard_started():
         w = win.wizard
         if w is None:
             return
+        state["user_closed"] = False
         if state["log"] and not w.log:                       # fixes from before it was closed: Finish writes them too
             w.log.extend(state["log"])
             if not w.queue:
                 w.card.show_done(len(w.log), bool(w.undo))
-        w.closed.connect(lambda w=w: state.__setitem__("log", list(w.log)))
+        w.closed.connect(lambda w=w: on_wizard_closed(w))
 
     def looked_under() -> bool:
         return float(vp.plotter.camera.position[2]) < 0.0
@@ -1020,8 +1083,9 @@ def fix_tour(win) -> Tour:
              "the pose the file was loaded in. The wizard fixes the design, not the print pose, so either is fine "
              "before Scan and Fix.", _union(p.btn_auto, p.btn_reset), before=part_ready),
         Step("Scan and Fix",
-             "The repair wizard. It queues every finding it can fix and flies to each one. The tour has put the part "
-             "back in the pose it loaded in, so the findings match the next steps.", lambda: p.btn_fix,
+             "Scan and Fix starts the repair wizard. It builds a fix list of every finding it can repair, then takes "
+             "you through them one feature at a time so you can choose how each one is changed. The tour has put the "
+             "part back in the pose it loaded in, so the list matches the next steps.", lambda: p.btn_fix,
              before=before_scan, try_text="Try it: press Scan and Fix.", signal=win.wizardStarted,
              do_it=win.scan_and_fix, pass_through=True),
         Step("The fix card",
@@ -1033,10 +1097,10 @@ def fix_tour(win) -> Tour:
              "it would cover the holes behind it: press Skip and it is left for support.",
              wizard_target, "left", also=lambda: vp, before=wizard_open,
              try_text="Try it: Apply each one, or Apply to all similar.", poll=wizard_done, do_it=apply_all_remaining,
-             pass_through=True),
+             pass_through=True, attention=lambda: wizard_target() is not None and wizard_target() is not wizard_card()),
         Step("Finish",
              "Finish writes the fixed STEP beside the original and gives you the change summary to mirror in your CAD.",
-             lambda: wizard_card() or vp, "left", before=wizard_open,      # the fixed part once the wizard has closed
+             lambda: wizard_card() or vp, "left", before=finish_ready,     # the fixed part once the wizard has closed
              try_text="Try it: press Finish and choose what to export.",
              poll=wizard_closed, do_it=lambda: win.wizard.stop() if win.wizard else None, pass_through=True),
         Step("G Code Viewer",

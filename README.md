@@ -102,7 +102,10 @@ signal (a rotation applied, the wizard opened, the queue emptied); "Do it for me
 click would. Nothing is mandatory (0.6.5): Next and Back work on every step, and each step sets up what it needs
 (the sample as loaded on step 2, the part back in its loaded pose for Scan and Fix, the wizard opened or closed,
 the fixes so far carried across a close and reopen so Finish still writes them), so a step reads right reached
-either way or with the steps before it skipped. Esc skips the tour. Targets are the window's own widgets, so UI size and window size do not
+either way or with the steps before it skipped. Esc skips the tour. A wizard closed by hand on the Fix every
+finding step (Finish pressed early, or its X) moves the tour on to Finish, shown as done over the fixed part
+(0.6.6). A target inside the lit view (the wizard's card, or its Skip button while a refused fix is current) gets
+its own frame, amber for Skip. Targets are the window's own widgets, so UI size and window size do not
 matter; nothing in the window itself changes for the tour, which is one translucent widget over it. The welcome
 card is shown once per PC (`tutorial/offered` in the settings).
 
@@ -386,10 +389,10 @@ docs/ROADMAP.md     where the app goes next: the Scan and fix wizard, phased
 
 ## Status and next steps
 
-As of 09/12/2026 (0.6.5, installer built 09/12): all ten checks, the orientation tools, reports, themes,
+As of 10/12/2026 (0.6.6, installer built 10/12): all ten checks, the orientation tools, reports, themes,
 view cube, the hover tips with the cheat-sheet pictures, View > UI size, licensing, the Licence Maker, the G-code
 preview (with the slicing engine inside the installer) and now Scan and fix for holes are built and verified on the
-ten generated test parts; everything up to 0.5.15 on real parts too, and 0.6.1 is what Paul has installed (0.6.5 owed).
+ten generated test parts; everything up to 0.5.15 on real parts too, and 0.6.4 is what Paul has installed (0.6.6 owed).
 Read down for each release. Where the app goes next is in [docs/ROADMAP.md](docs/ROADMAP.md): phase 0 (the B-rep
 solid kept on the loaded model, rebuilt after an edit, written back to STEP) and phase 1 (the wizard with the hole
 fixes) both landed on 23/10/2026, phase 2 (the fillet fixes, 0.5.1) and phase 3 (draft straightening, 0.5.2) on
@@ -426,7 +429,13 @@ Download as STEP, STL, OBJ or 3MF; 0.6.5 (same day) takes every gate out of the 
 try-it step until it was done, and again on going Back to one just completed), has each step set up its own state,
 makes Esc skip the tour (the window's own Esc shortcut had been taking the key), and matches a dealt-with finding
 by place as well as by key: squaring the boss moved the centre of the hole through it, so an oversized hole came
-round again. Both tours were walked in the window in both themes, forwards, backwards and through every button.
+round again. Both tours were walked in the window in both themes, forwards, backwards and through every button;
+0.6.6 (10/12) keeps the findings pane as tall as its content (with 0.6.4's third button row it sat at a minimum
+that counted the wrapping summary as one line, so the list ran about 10 px over the Run button at every window
+size, and the tutorial's box round the findings with it), gives the window a minimum size of 940 x 660, actually
+draws the box round the wizard's Skip button (it fell inside the view's cut-out, where the tour paints nothing),
+moves the tour on when the wizard is closed by hand, and rewords the Scan and Fix step. The walk now also drags the
+window to three other sizes on every step.
 
 First real part (20/10/2026, a 35k-triangle STL): the installed 0.1.0 sat at "operation 10" for ever. The frozen
 build was missing the `embreex` package metadata that its import reads, so trimesh fell back without a word to its

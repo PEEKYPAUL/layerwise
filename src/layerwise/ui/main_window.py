@@ -45,6 +45,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle(f"{APP_NAME} {__version__}")
         self.resize(1400, 860)
+        self.setMinimumSize(940, 660)                # below this the panel's two panes and the view crush each other
         self.setAcceptDrops(True)
         self.settings = QSettings("CDG 3D TECH", APP_NAME)
 

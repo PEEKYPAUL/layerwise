@@ -1,4 +1,4 @@
 ﻿"""LayerWise: DfAM checker for FDM 3D printing."""
 
-__version__ = "0.6.5"
+__version__ = "0.6.6"
 APP_NAME = "LayerWise"
