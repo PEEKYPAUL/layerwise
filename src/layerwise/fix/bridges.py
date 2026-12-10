@@ -154,6 +154,12 @@ def _measure(b: _Bridge, flat: float, angle: float, what: str) -> tuple[float, f
     leg = b.leg(flat)
     k = math.tan(math.radians(angle))
     height = leg * k
+    have = b.f_hi - b.f_lo                                            # the flat as it stands
+    if flat > have - 1.0:
+        # nothing to add: the corners asked for end where the flat already ends (a bridge that has had its
+        # corners). Fusing the same prism on again lays every face on an existing one, which the kernel botches.
+        raise Blocked(f"{what} that leaves {flat:.0f} mm of flat adds nothing here: the flat is {have:.0f} mm already. "
+                      "Left as it is: ask for less flat, with a lower angle if the wall is short.")
     if height > b.room + 1e-6:
         fits = math.floor(b.fit_angle(flat))
         raise Blocked(f"{what} {leg:.0f} mm wide at {angle:.0f}° would be {height:.0f} mm tall and the wall under the "

@@ -214,6 +214,17 @@ def same_place(target: Target, data: dict) -> bool:
         along = abs(float(off @ ax_a))                              # how far apart along the axis
         reach = (float(target.data.get("length", 0)) + float(data.get("length", 0))) / 2.0 + 1.0
         return float(np.linalg.norm(perp)) <= max(float(target.data["radius"]), 0.5) and along <= reach
+    if target.kind == "bridge" and "axis" in target.data:
+        # What is left of a bridge after its corners is the flat between them, centred between the WALLS: a
+        # millimetre off the old centre when one end had a fillet and the other did not. Anything flagged along
+        # the same strip, between the same two walls, is this bridge (the housing, 10/12/2026: the leftover
+        # counted as cleared, came back as a new target, and the same corner was fused onto itself).
+        d = target.data
+        off = b - np.asarray(d["origin"], dtype=float)
+        t = float(off @ np.asarray(d["axis"], dtype=float))
+        w = float(off @ np.asarray(d["across"], dtype=float))
+        return (float(d["t_lo"]) - 0.5 <= t <= float(d["t_hi"]) + 0.5 and float(d["w_lo"]) - 0.5 <= w <= float(d["w_hi"]) + 0.5
+                and abs(float(b[2]) - float(d["z"])) <= 1.0)
     if target.kind in ("fillet under an overhang", "curved fillet"):
         # A replacement fillet sits in the same corner, within the old fillet's radius of the old centroid
         return float(np.linalg.norm(b - a)) <= float(target.data["radius"]) + 1.0

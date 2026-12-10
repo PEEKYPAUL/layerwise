@@ -244,25 +244,21 @@ def bridge_spans(model: LoadedModel, c) -> list[dict] | None:
         return bool((~(neg & pos)).any())
 
     spans: list[dict] = []
-    for axis in (main, np.array([-main[1], main[0]])):
-        across = np.array([-axis[1], axis[0]])
-        axis3 = np.array([axis[0], axis[1], 0.0])
-        across3 = np.array([across[0], across[1], 0.0])
+    def split(segs, axis, across):
+        """Each boundary segment in a frame: its two ends along the strip, its place across it, its length, and
+        whether it runs along the strip or square to it."""
+        d = segs[:, 1, :2] - segs[:, 0, :2]
+        n = np.linalg.norm(d, axis=1)
+        ok = n > 1e-6
+        st = (segs[:, :, :2] - ctr) @ axis
+        sw = (segs[:, :, :2] - ctr) @ across
+        run = ok & (np.abs(d @ axis) > ALONG_COS * np.maximum(n, 1e-12))
+        sq = ok & (np.abs(d @ across) > ALONG_COS * np.maximum(n, 1e-12))
+        return st, sw, n, run, sq
 
-        def split(segs):
-            """Each boundary segment in this frame: its two ends along the strip, its place across it, its length,
-            and whether it runs along the strip or square to it."""
-            d = segs[:, 1, :2] - segs[:, 0, :2]
-            n = np.linalg.norm(d, axis=1)
-            ok = n > 1e-6
-            st = (segs[:, :, :2] - ctr) @ axis
-            sw = (segs[:, :, :2] - ctr) @ across
-            run = ok & (np.abs(d @ axis) > ALONG_COS * np.maximum(n, 1e-12))
-            sq = ok & (np.abs(d @ across) > ALONG_COS * np.maximum(n, 1e-12))
-            return st, sw, n, run, sq
-
-        f_t, f_w, f_n, f_run, f_sq = split(c.free)
-        a_t, a_w, a_n, a_run, a_sq = split(c.anchored)
+    for way in (main, np.array([-main[1], main[0]])):
+        axis, across = way, np.array([-way[1], way[0]])
+        f_t, f_w, f_n, f_run, f_sq = split(c.free, axis, across)
         # the free edges that run this way, gathered into lines by where they sit across
         lines_w: list[tuple[float, np.ndarray]] = []
         group: list[int] = []
@@ -274,7 +270,39 @@ def bridge_spans(model: LoadedModel, c) -> list[dict] | None:
             if group and f_n[group].sum() >= 5.0:
                 lines_w.append((float(np.average(f_w[group].mean(axis=1), weights=f_n[group])), np.array(group)))
             group = [] if i is None else [int(i)]
-        for (w_lo, g_lo), (w_hi, g_hi) in zip(lines_w[:-1], lines_w[1:]):
+        pairs = list(zip(lines_w[:-1], lines_w[1:]))
+        for (_, g_lo), (_, g_hi) in pairs:
+            # The strip's own frame, exact. A corner's side faces are flush with the wall's two faces, and flush
+            # means the same plane to the kernel's tolerance: a direction averaged off the ceiling's edges, or a
+            # position averaged off mesh points in a frame a hair askew, puts them a twentieth of a micron to a
+            # few hundredths of a millimetre apart, and the kernel then leaves spikes of the old ceiling in the
+            # solid (the housing, 10/12/2026: two arms of an L fixed one after the other came out with a face the
+            # mesher would not touch). So the frame is read off the wall's own B-rep planes: their normal is the
+            # direction across, their own points give where they stand.
+            own = c.free[np.concatenate([g_lo, g_hi])]
+            od = own[:, 1, :2] - own[:, 0, :2]
+            od = (od * np.sign(od @ way)[:, None]).sum(axis=0)
+            axis = od / np.linalg.norm(od)
+            across = np.array([-axis[1], axis[0]])
+            planes = [_side_plane(model, c.free_nbr[g], np.linalg.norm(c.free[g][:, 1, :2] - c.free[g][:, 0, :2], axis=1))
+                      for g in (g_lo, g_hi)]
+            exact = next((pl for pl in planes if pl is not None), None)
+            if exact is not None:
+                across = exact[0] * np.sign(float(exact[0] @ across))
+                axis = np.array([across[1], -across[0]])
+            axis3 = np.array([axis[0], axis[1], 0.0])
+            across3 = np.array([across[0], across[1], 0.0])
+            f_t, f_w, f_n, f_run, f_sq = split(c.free, axis, across)
+            a_t, a_w, a_n, a_run, a_sq = split(c.anchored, axis, across)
+            sides = []
+            for g, pl in zip((g_lo, g_hi), planes):
+                if pl is not None and abs(float(pl[0] @ axis)) < 1e-6:        # this wall is parallel to the frame
+                    sides.append(float(np.sign(float(pl[0] @ across)) * pl[1] - ctr @ across))
+                else:
+                    sides.append(float(np.average(f_w[g].mean(axis=1), weights=f_n[g])))
+            w_lo, w_hi = sides
+            if w_hi < w_lo:
+                w_lo, w_hi, g_lo, g_hi = w_hi, w_lo, g_hi, g_lo
             width = w_hi - w_lo
             if width < 0.8:
                 continue
@@ -367,6 +395,25 @@ def bridge_spans(model: LoadedModel, c) -> list[dict] | None:
             sp["fix"]["center"] = sp["center"]
         del sp["box"]
     return spans
+
+
+def _side_plane(model: LoadedModel, nbr: np.ndarray, lengths: np.ndarray):
+    """The wall face that runs along one edge of a strip, as the kernel has it: (its unit normal in plan, where it
+    stands along that normal), or None when the edge is not on one upright plane (a mesh model, a curved wall)."""
+    if model.face_ids is None or len(nbr) == 0:
+        return None
+    ids = model.face_ids[nbr]
+    best = max(np.unique(ids), key=lambda f: float(lengths[ids == f].sum()))
+    info = model.faces.get(int(best))
+    if info is None or info.surface != "plane" or info.normal is None:
+        return None
+    normal = np.asarray(info.normal, dtype=float)
+    if abs(float(normal[2])) > 1e-6:
+        return None
+    n2 = normal[:2] / np.linalg.norm(normal[:2])
+    V, F = model.mesh.vertices, model.mesh.faces
+    P = V[np.unique(F[np.flatnonzero(model.face_ids == best)])][:, :2]
+    return n2, float(np.median(P @ n2))
 
 
 def _strip_axis(c) -> np.ndarray:

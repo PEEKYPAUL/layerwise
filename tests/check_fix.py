@@ -163,6 +163,9 @@ def check_part(name: str, kinds: list[str], profile: PrinterProfile) -> None:
     left: dict[str, int] = {}
     for k in skipped | dealt:
         left[k[1]] = left.get(k[1], 0) + 1
+    # a boolean can come back "valid" with a face the mesher will not touch (a corner fused a hair off its wall
+    # left spikes of the old ceiling, the filter housing, 10/12/2026): the mesh must still close
+    expect(cur.mesh.is_watertight or not m.mesh.is_watertight, "the fixed part's mesh is still watertight")
     final = run(cur, profile)
     for rid, r in final.items():
         print(f"      [{rid}] {r.worst.name:4s} {r.summary}")
