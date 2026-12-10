@@ -41,7 +41,7 @@ import numpy as np
 
 from layerwise.fix.base import FixOption, FixParam, Target
 from layerwise.fix.bosses import _fuse
-from layerwise.fix.holes import _o, _pnt, _unit
+from layerwise.fix.holes import _cut, _o, _pnt, _unit
 from layerwise.model import LoadedModel
 from layerwise.rules.base import PrinterProfile
 
@@ -62,6 +62,7 @@ class _Bridge:
         self.t_lo, self.t_hi = float(d["t_lo"]), float(d["t_hi"])
         self.f_lo, self.f_hi = float(d.get("f_lo", self.t_lo)), float(d.get("f_hi", self.t_hi))
         self.r_lo, self.r_hi = float(d.get("r_lo", 0.0)), float(d.get("r_hi", 0.0))
+        self.rz_lo, self.rz_hi = float(d.get("rz_lo", self.r_lo)), float(d.get("rz_hi", self.r_hi))
         self.w_lo, self.w_hi = float(d["w_lo"]), float(d["w_hi"])
         self.wall_lo = tuple(float(v) for v in d.get("wall_lo", (self.w_lo, self.w_hi)))
         self.wall_hi = tuple(float(v) for v in d.get("wall_hi", (self.w_lo, self.w_hi)))
@@ -88,24 +89,26 @@ class _Bridge:
         return 90.0 if leg <= 1e-6 else math.degrees(math.atan2(self.room, leg))
 
     def ends(self, leg: float, height: float):
-        """Each end as (wall t, flat end t, corner tip t, into the wall (-1 or +1), wall bottom z, fillet radius,
-        the wall's share of the width)."""
-        return ((self.t_lo, self.f_lo, self.t_lo + leg, -1.0, max(self.z - self.drop_lo, self.floor), self.r_lo, self.wall_lo),
-                (self.t_hi, self.f_hi, self.t_hi - leg, 1.0, max(self.z - self.drop_hi, self.floor), self.r_hi, self.wall_hi))
+        """Each end as (wall t, flat end t, corner tip t, into the wall (-1 or +1), wall bottom z, how far down
+        the rounded corner in front of the wall reaches, the wall's share of the width)."""
+        return ((self.t_lo, self.f_lo, self.t_lo + leg, -1.0, max(self.z - self.drop_lo, self.floor), self.rz_lo, self.wall_lo),
+                (self.t_hi, self.f_hi, self.t_hi - leg, 1.0, max(self.z - self.drop_hi, self.floor), self.rz_hi, self.wall_hi))
 
-    def prism(self, o, poly_tz: list[tuple[float, float]]):
-        """A straight prism: the (t, z) polygon drawn on one free edge and extruded across the width."""
+    def prism(self, o, poly_tz: list[tuple[float, float]], w0: float | None = None, w1: float | None = None):
+        """A straight prism: the (t, z) polygon drawn at w0 and extruded across to w1 (the full width by default)."""
         from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism
+        w0 = self.w_lo if w0 is None else w0
+        w1 = self.w_hi if w1 is None else w1
         wire = o["BRepBuilderAPI_MakeWire"]()
         n = len(poly_tz)
         for i in range(n):
             a, b = poly_tz[i], poly_tz[(i + 1) % n]
             if math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-6:
                 continue
-            wire.Add(o["BRepBuilderAPI_MakeEdge"](_pnt(o, self.P(a[0], self.w_lo, a[1])),
-                                                 _pnt(o, self.P(b[0], self.w_lo, b[1]))).Edge())
+            wire.Add(o["BRepBuilderAPI_MakeEdge"](_pnt(o, self.P(a[0], w0, a[1])),
+                                                 _pnt(o, self.P(b[0], w0, b[1]))).Edge())
         face = o["BRepBuilderAPI_MakeFace"](wire.Wire(), True).Face()
-        v = self.across * self.width
+        v = self.across * (w1 - w0)
         return BRepPrimAPI_MakePrism(face, o["gp_Vec"](float(v[0]), float(v[1]), float(v[2]))).Shape()
 
 
@@ -190,7 +193,18 @@ def _build(model: LoadedModel, target: Target, flat: float, angle: float, what: 
     flat = max(float(flat), 0.0)
     leg, height, k = _measure(b, flat, angle, what)
     check_clear(model, b, leg, height, what)
-    return _fuse(o, model.shape, b.prism(o, _profile(b, flat, leg, k)))
+    tool = b.prism(o, _profile(b, flat, leg, k))
+    # Where a wall takes only part of the width (a post half the wall's thickness, a wall thinner than the strip
+    # over it) there is air beside it behind the wall's face: the tool's 0.3 mm of overlap would stand out there
+    # as a ledge thinner than a printed line. Trim the tool back to the wall's own face over that part.
+    lo_z, hi_z = b.z - height - 2.0 * PROUD - 1.0, b.z + PROUD + 1.0
+    for t_wall, _, _, into, _, _, share in b.ends(leg, height):
+        t0, t1 = sorted((t_wall, t_wall + into * (PROUD + 1.0)))
+        box = [(t0, lo_z), (t1, lo_z), (t1, hi_z), (t0, hi_z)]
+        for w0, w1 in ((b.w_lo - 1.0, share[0]), (share[1], b.w_hi + 1.0)):
+            if w1 - w0 > 1.0 + 0.05:                                  # the wall stops short of this edge of the strip
+                tool = _cut(o, tool, b.prism(o, box, w0, w1))
+    return _fuse(o, model.shape, tool)
 
 
 def outline(target: Target, option_id: str, params: dict) -> np.ndarray:

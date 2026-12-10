@@ -101,25 +101,33 @@ class BridgingRule(Rule):
                 group = "{n} short lips, {lo:.1f} to {hi:.1f} mm"
                 advice = "{area:.0f} mm² in {n} places hangs a line or two out. The edges droop a little, nothing falls."
             elif c.kind == "bridge":
+                strip = None if c.corner else bridge_spans(model, c)
+                if strip:
+                    # a straight strip: one finding for each free span between its supports, and every one that is
+                    # flagged (amber or red) with something to stand a corner on is a target for Scan and Fix
+                    for sp in strip:
+                        n_bridge += 1
+                        sev, verdict = _band(sp["span"], profile)
+                        ex: dict = {}
+                        if sev > Severity.OK:
+                            ex["fix" if sp["fix"] is not None else "where"] = sp["fix"] or {"center": sp["center"]}
+                        if len(sp["tris"]):
+                            cats[sp["tris"]] = np.maximum(cats[sp["tris"]], int(sev))
+                        seg = np.array([[sp["a"], sp["b"]]])
+                        findings.append(Finding(
+                            sev, f"Bridge {sp['span']:.0f} mm, anchored both ends",
+                            f"{sp['area']:.0f} mm² at Z {c.z:.1f}. {verdict}", centroid=sp["center"],
+                            triangles=sp["tris"], lines=seg if len(strip) > 1 else np.vstack([lines, seg]),
+                            area_mm2=sp["area"], kind="bridge", value=float(sp["span"]),
+                            group="{n} bridges, {lo:.0f} to {hi:.0f} mm, anchored both ends",
+                            advice=f"{{area:.0f}} mm² in {{n}} places. {verdict}", extra=ex))
+                    continue
                 n_bridge += 1
                 span = c.span or 0.0
-                # (a twentieth of a millimetre of slack: a flat cut to exactly 20 mm measures 20.00001 off the mesh)
-                if span <= profile.bridge_ok_mm + SPAN_SLACK_MM:
-                    sev = Severity.OK
-                    verdict = "Bridges cleanly."
-                elif span <= profile.bridge_limit_mm + SPAN_SLACK_MM:
-                    sev = Severity.WARN
-                    verdict = "Long for a bridge: expect sag. Shorten it, add a rib, or turn it the short way."
-                    # not a wizard target, but a corner fix that leaves this much flat must be told it is still amber
+                sev, verdict = _band(span, profile)
+                if sev > Severity.OK:
+                    # not a wizard target (no one prism fits it), but a fix beside it must still find it flagged
                     extra["where"] = {"center": np.asarray(c.centroid, dtype=float)}
-                else:
-                    sev = Severity.FAIL
-                    verdict = (f"Too long to bridge (over {profile.bridge_limit_mm:.0f} mm): it will sag or fall. Put a "
-                               "corner under each end, 45° where there is room (Scan and Fix), add a rib, support "
-                               "it, or re-orient.")
-                    geo = bridge_geometry(model, c)
-                    if geo is not None:
-                        extra["fix"] = geo
                 if c.corner:
                     title = f"Corner bridge {span:.0f} mm"
                     detail = (f"{c.area:.0f} mm² at Z {c.z:.1f}, anchored on two edges that meet; its far point is "
@@ -177,97 +185,272 @@ class BridgingRule(Rule):
         return RuleResult(rule_id=self.id, summary=summary, categories=cats, findings=findings, worst=worst)
 
 
-def bridge_geometry(model: LoadedModel, c) -> dict | None:
-    """What Scan and Fix needs to put a corner under each end of a bridge, or None when the ceiling is not a plain
-    rectangle between two upright walls.
+def _band(span: float, profile: PrinterProfile) -> tuple[Severity, str]:
+    """A bridge's verdict from its span (a twentieth of a millimetre of slack: a flat cut to exactly 20 mm
+    measures 20.00001 off the mesh)."""
+    if span <= profile.bridge_ok_mm + SPAN_SLACK_MM:
+        return Severity.OK, "Bridges cleanly."
+    if span <= profile.bridge_limit_mm + SPAN_SLACK_MM:
+        return Severity.WARN, ("Long for a bridge: expect sag. Put a corner under each end to shorten it (Scan and "
+                               "Fix), add a rib, or turn it the short way.")
+    return Severity.FAIL, (f"Too long to bridge (over {profile.bridge_limit_mm:.0f} mm): it will sag or fall. Put a "
+                           "corner under each end, 45° where there is room (Scan and Fix), add a rib, support it, or "
+                           "re-orient.")
 
-    Paul, 10/12/2026, on the filter housing (window openings 40 to 175 mm wide through its 2.5 mm walls): a bridge
-    that is too long should be offered 45° corners, a gusset under each end, so only a short flat is left to bridge.
-    The gusset is a straight prism across the bridge's width, so the ceiling must be a rectangle: both ends
-    anchored on one straight edge square to the span and running most of the width, and the area the span times
-    the width. Each end is either an upright wall, or a corner fillet that runs down into one (a window with
-    rounded corners: the wall's face is then the fillet's radius back from the end of the flat). How far the wall
-    runs down is read off its own B-rep face, so the fix knows how big a corner it can stand on it.
+
+def bridge_spans(model: LoadedModel, c) -> list[dict] | None:
+    """The free spans of the straight strips a ceiling is made of, one dict each, or None when it has none (a wide
+    plate, a notched shape: one prism will not fit those and they stay one finding with no fix).
+
+    Paul, 10/12/2026, on the filter housing (window openings 24 to 175 mm wide through its 2.5 mm walls): every
+    bridge that is too long should be offered corners, a gusset under each end. Four things about real ceilings,
+    all from that part:
+
+    - A ceiling is the underside of walls, so it is made of strips: a stretch with a free edge down each side. Two
+      walls that cross share one T-shaped underside; each arm is a strip of its own, found from its own pair of
+      edges, along the ceiling's axis or square to it.
+    - A strip is often held part-way along: a wall crosses under it, or one of its long edges runs along a thicker
+      stretch of wall. Its lines bridge from support to support, so each free stretch between two supports is its
+      own bridge with its own span (a 175 mm strip over a crossing wall is a 111 mm bridge and a 62 mm one, and a
+      76 mm window top whose last 28 mm sits along a wall is a 48 mm bridge).
+    - An end is an upright wall, or a rounded corner that runs down into one. The corner need not be a cylinder:
+      the housing's slots end in a spline corner 1.3 mm wide and 2 mm tall, which the translator wrote as a
+      general surface. Any surface that starts level with the ceiling, faces down or sideways all the way, runs
+      straight across the wall and lands on an upright face will do; the wall's face is then that corner's width
+      back from the end of the flat.
+    - An end can be several faces side by side (a fillet over part of the width, a plain wall over the rest), or
+      no wall at all: where an arm of a T runs into the other arm it hangs from that arm, and is listed with no fix.
+
+    Each span: span (the flat, support to support), tris (its triangles), area, center, a / b (the ends of the
+    span line), fix (what Scan and Fix needs, or None when an end is not something a corner can stand on).
     """
-    if c.axis is None or c.corner or not c.span or c.anchored_nbr is None or len(c.anchored) == 0:
+    if c.axis is None or c.anchored_nbr is None or len(c.anchored) == 0 or len(c.free) == 0:
         return None
     mesh = model.mesh
     V, F = mesh.vertices, mesh.faces
     pts = V[np.unique(F[c.tris])][:, :2]
     ctr = pts.mean(axis=0)
+    main = _strip_axis(c)
+    origin = np.array([ctr[0], ctr[1], 0.0])
+    tri2 = V[F[c.tris]][:, :, :2] - ctr                                # (m, 3, 2) the ceiling's triangles in plan
+
+    def inside(p: np.ndarray) -> bool:
+        a, b, cc = tri2[:, 0], tri2[:, 1], tri2[:, 2]
+        d1 = (p[0] - b[:, 0]) * (a[:, 1] - b[:, 1]) - (a[:, 0] - b[:, 0]) * (p[1] - b[:, 1])
+        d2 = (p[0] - cc[:, 0]) * (b[:, 1] - cc[:, 1]) - (b[:, 0] - cc[:, 0]) * (p[1] - cc[:, 1])
+        d3 = (p[0] - a[:, 0]) * (cc[:, 1] - a[:, 1]) - (cc[:, 0] - a[:, 0]) * (p[1] - a[:, 1])
+        neg = (d1 < -1e-9) | (d2 < -1e-9) | (d3 < -1e-9)
+        pos = (d1 > 1e-9) | (d2 > 1e-9) | (d3 > 1e-9)
+        return bool((~(neg & pos)).any())
+
+    spans: list[dict] = []
+    for axis in (main, np.array([-main[1], main[0]])):
+        across = np.array([-axis[1], axis[0]])
+        axis3 = np.array([axis[0], axis[1], 0.0])
+        across3 = np.array([across[0], across[1], 0.0])
+
+        def split(segs):
+            """Each boundary segment in this frame: its two ends along the strip, its place across it, its length,
+            and whether it runs along the strip or square to it."""
+            d = segs[:, 1, :2] - segs[:, 0, :2]
+            n = np.linalg.norm(d, axis=1)
+            ok = n > 1e-6
+            st = (segs[:, :, :2] - ctr) @ axis
+            sw = (segs[:, :, :2] - ctr) @ across
+            run = ok & (np.abs(d @ axis) > ALONG_COS * np.maximum(n, 1e-12))
+            sq = ok & (np.abs(d @ across) > ALONG_COS * np.maximum(n, 1e-12))
+            return st, sw, n, run, sq
+
+        f_t, f_w, f_n, f_run, f_sq = split(c.free)
+        a_t, a_w, a_n, a_run, a_sq = split(c.anchored)
+        # the free edges that run this way, gathered into lines by where they sit across
+        lines_w: list[tuple[float, np.ndarray]] = []
+        group: list[int] = []
+        order = [i for i in np.argsort(f_w.mean(axis=1)) if f_run[i] and f_n[i] > 0.5]
+        for i in order + [None]:
+            if i is not None and (not group or f_w[i].mean() - f_w[group[-1]].mean() <= 0.15):
+                group.append(int(i))
+                continue
+            if group and f_n[group].sum() >= 5.0:
+                lines_w.append((float(np.average(f_w[group].mean(axis=1), weights=f_n[group])), np.array(group)))
+            group = [] if i is None else [int(i)]
+        for (w_lo, g_lo), (w_hi, g_hi) in zip(lines_w[:-1], lines_w[1:]):
+            width = w_hi - w_lo
+            if width < 0.8:
+                continue
+            e_lo, e_hi = f_t[g_lo], f_t[g_hi]
+            t_min, t_max = float(min(e_lo.min(), e_hi.min())), float(max(e_lo.max(), e_hi.max()))
+            lap = min(e_lo.max(), e_hi.max()) - max(e_lo.min(), e_hi.min())
+            w_mid = (w_lo + w_hi) / 2.0
+            if lap < 2.0 or t_max - t_min <= 1.5 * width:
+                continue                                   # the two edges do not face each other: not a strip
+
+            def covered(e: np.ndarray, u: float, v: float) -> float:
+                return float(np.clip(np.minimum(e.max(axis=1), v) - np.maximum(e.min(axis=1), u), 0.0, None).sum())
+
+            mine = (a_w.mean(axis=1) >= w_lo - 0.15) & (a_w.mean(axis=1) <= w_hi + 0.15) & \
+                   (a_t.mean(axis=1) >= t_min - 1.5) & (a_t.mean(axis=1) <= t_max + 1.5)
+            # the stretches held along a long edge (or along a wall that takes part of the width), merged
+            held: list[list[float]] = []
+            for lo, hi in sorted((float(min(p)), float(max(p))) for p in a_t[mine & a_run & (a_n > 0.05)]):
+                if held and lo <= held[-1][1] + 0.1:
+                    held[-1][1] = max(held[-1][1], hi)
+                else:
+                    held.append([lo, hi])
+            # the places a wall stands under the strip: square segments at one position, covering enough of the width
+            walls: list[tuple[float, np.ndarray]] = []
+            mid_t = a_t.mean(axis=1)
+            group = []
+            order = [i for i in np.argsort(mid_t) if mine[i] and a_sq[i]]
+            for i in order + [None]:
+                if i is not None and (not group or mid_t[i] - mid_t[group[-1]] <= 0.15):
+                    group.append(int(i))
+                    continue
+                if group and a_n[group].sum() >= max(0.3 * width, 0.8):
+                    walls.append((float(np.average(mid_t[group], weights=a_n[group])), np.array(group)))
+                group = [] if i is None else [int(i)]
+            marks = {round(p, 3) for p, _ in walls} | {round(v, 3) for h in held for v in h}
+            # an end with no wall and no free edge across it runs into another arm of the ceiling: it hangs there
+            for end, step in ((t_min, -1.0), (t_max, 1.0)):
+                if any(abs(m - end) <= 1.5 for m in marks):       # (an edge can stop a little short of its wall)
+                    continue
+                tip = f_sq & (np.abs(f_t.mean(axis=1) - end) <= 0.3) & (f_w.mean(axis=1) > w_lo - 0.15) & \
+                      (f_w.mean(axis=1) < w_hi + 0.15)
+                if not tip.any() and inside(axis * (end + step * 0.3) + across * w_mid):
+                    marks.add(round(end, 3))
+            marks = sorted(marks)
+
+            def end_at(p: float, into: float):
+                for at, idx in walls:
+                    if abs(at - p) <= 0.15:
+                        return _bridge_end(model, c.anchored_nbr[idx], a_w[idx].min(axis=1), a_w[idx].max(axis=1),
+                                           axis3, across3, float(c.z), origin + at * axis3, into)
+                return None
+
+            for u, v in zip(marks[:-1], marks[1:]):
+                mid = (u + v) / 2.0
+                if v - u < 0.5 or any(lo - 1e-6 <= mid <= hi + 1e-6 for lo, hi in held):
+                    continue                               # no length, or held along its edge all the way
+                if covered(e_lo, u, v) < 0.9 * (v - u) or covered(e_hi, u, v) < 0.9 * (v - u):
+                    continue                               # not its full width with both edges free: no one prism fits
+                lo_end, hi_end = end_at(u, -1.0), end_at(v, 1.0)
+                fix = None
+                if lo_end is not None and hi_end is not None:
+                    (r_lo, rz_lo, drop_lo, share_lo), (r_hi, rz_hi, drop_hi, share_hi) = lo_end, hi_end
+                    fix = {"origin": origin, "axis": axis3, "across": across3,
+                           "t_lo": u - r_lo, "t_hi": v + r_hi, "f_lo": u, "f_hi": v, "r_lo": r_lo, "r_hi": r_hi,
+                           "rz_lo": rz_lo, "rz_hi": rz_hi, "w_lo": w_lo, "w_hi": w_hi,
+                           "wall_lo": share_lo, "wall_hi": share_hi, "z": float(c.z), "floor": float(mesh.bounds[0][2]),
+                           "span": float(v + r_hi - u + r_lo), "width": float(width),
+                           "drop_lo": drop_lo, "drop_hi": drop_hi}
+                a3 = origin + u * axis3 + w_mid * across3 + np.array([0.0, 0.0, c.z])
+                b3 = origin + v * axis3 + w_mid * across3 + np.array([0.0, 0.0, c.z])
+                spans.append({"span": float(v - u), "fix": fix, "a": a3, "b": b3, "area": float((v - u) * width),
+                              "center": (a3 + b3) / 2.0,
+                              "box": (axis, across, u, v, w_lo, w_hi)})
+    if not spans:
+        return None
+    # each triangle goes to the span whose rectangle its centre is in, else to the nearest one
+    centres = mesh.triangles_center[c.tris][:, :2] - ctr
+
+    def gap(sp: dict, p: np.ndarray) -> float:
+        axis, across, u, v, w_lo, w_hi = sp["box"]
+        t, w = float(p @ axis), float(p @ across)
+        return max(u - t, t - v, 0.0) + max(w_lo - w, w - w_hi, 0.0)
+
+    owner = np.array([min(range(len(spans)), key=lambda k: gap(spans[k], p)) for p in centres], dtype=int)
+    for k, sp in enumerate(spans):
+        sp["tris"] = c.tris[owner == k]
+        if len(spans) == 1:
+            sp["area"] = float(c.area)
+        if sp["fix"] is not None:
+            sp["fix"]["center"] = sp["center"]
+        del sp["box"]
+    return spans
+
+
+def _strip_axis(c) -> np.ndarray:
+    """The way the ceiling's strips run: the direction most of its free edge runs in. (The ceiling's own axis
+    comes from the scatter of a few vertices: half a degree off on a plain strip, enough to read a 2.5 mm strip as
+    2.9 wide, and ten degrees off on a T.) Falls back to that axis when there are no free edges to go by."""
     axis = np.asarray(c.axis, dtype=float)[:2]
     axis = axis / max(float(np.linalg.norm(axis)), 1e-12)
-    across = np.array([-axis[1], axis[0]])
-    t, w = (pts - ctr) @ axis, (pts - ctr) @ across
-    t_min, t_max, w_lo, w_hi = float(t.min()), float(t.max()), float(w.min()), float(w.max())
-    width, ext = w_hi - w_lo, t_max - t_min
-    if width < 0.8 or ext < 1.0:
-        return None
-    d = c.anchored[:, 1, :2] - c.anchored[:, 0, :2]
+    if len(c.free) == 0:
+        return axis
+    d = c.free[:, 1, :2] - c.free[:, 0, :2]
     n = np.linalg.norm(d, axis=1)
-    keep = n > 1e-6
-    square = np.zeros(len(d), dtype=bool)
-    square[keep] = np.abs(d[keep] @ across) / n[keep] > ALONG_COS       # runs across the bridge, square to the span
-    mid = c.anchored.mean(axis=1)[:, :2] - ctr
-    mid_t, mid_w = mid @ axis, mid @ across
-    axis3 = np.array([axis[0], axis[1], 0.0])
-    across3 = np.array([across[0], across[1], 0.0])
-    ends = {}
-    for name, sel in (("lo", square & (mid_t < t_min + 0.2 * ext)), ("hi", square & (mid_t > t_max - 0.2 * ext))):
-        if not sel.any():
-            return None
-        at = float(np.average(mid_t[sel], weights=n[sel]))
-        if np.abs(mid_t[sel] - at).max() > 0.1 or n[sel].sum() < 0.7 * width:
-            return None                                   # a stepped or partly open end: not one straight wall
-        below = _bridge_end(model, c.anchored_nbr[sel], axis3, across3, float(c.z))
-        if below is None:
-            return None
-        radius, drop = below
-        half = n[sel] / 2.0
-        ends[name] = (at, radius, drop, float((mid_w[sel] - half).min()), float((mid_w[sel] + half).max()))
-    (f_lo, r_lo, drop_lo, a0, a1), (f_hi, r_hi, drop_hi, b0, b1) = ends["lo"], ends["hi"]
-    flat = f_hi - f_lo
-    if flat <= 0.0 or abs(c.area - flat * width) > 0.1 * flat * width:
-        return None                                       # an L, a T or a notched ceiling: one prism will not fit it
-    t_lo, t_hi = f_lo - r_lo, f_hi + r_hi                 # the walls' faces: behind the fillets where there are any
-    return {"center": np.asarray(c.centroid, dtype=float), "origin": np.array([ctr[0], ctr[1], 0.0]),
-            "axis": axis3, "across": across3, "t_lo": t_lo, "t_hi": t_hi, "f_lo": f_lo, "f_hi": f_hi,
-            "r_lo": r_lo, "r_hi": r_hi, "w_lo": w_lo, "w_hi": w_hi, "wall_lo": (a0, a1), "wall_hi": (b0, b1),
-            "z": float(c.z), "floor": float(mesh.bounds[0][2]), "span": float(t_hi - t_lo), "width": float(width),
-            "drop_lo": drop_lo, "drop_hi": drop_hi}
+    keep = n > 1.0
+    if not keep.any():
+        return axis
+    d, n = d[keep] / n[keep, None], n[keep]
+    best, best_len = axis, 0.0
+    for seed in d[np.argsort(-n)][:8]:                       # the longest few edges as candidate directions
+        par = np.abs(d @ seed) > ALONG_COS
+        total = float(n[par].sum())
+        if total > best_len * 1.001:
+            true = (d[par] * np.sign(d[par] @ seed)[:, None] * n[par, None]).sum(axis=0)
+            best, best_len = true / np.linalg.norm(true), total
+    return best if float(best @ axis) >= 0 else -best
 
 
-def _bridge_end(model: LoadedModel, nbr: np.ndarray, axis: np.ndarray, across: np.ndarray, z: float):
-    """What stands under one end of a bridge: (fillet radius or 0, how far the wall runs down from the ceiling), or
-    None when it is neither an upright wall nor a corner fillet that runs down into one."""
+def _bridge_end(model: LoadedModel, nbr: np.ndarray, w0: np.ndarray, w1: np.ndarray, axis: np.ndarray,
+                across: np.ndarray, z: float, at: np.ndarray, into: float):
+    """What stands under one end of a span: (how far back the wall's face is from the end of the flat, how far down
+    the corner in front of it reaches, how far the wall runs down from the ceiling, the stretch of the width that
+    wall covers), or None when any of it is neither an upright wall nor a corner that runs down into one."""
     mesh = model.mesh
     V, F = mesh.vertices, mesh.faces
-    nz = mesh.face_normals[nbr][:, 2]
-    if np.abs(nz).max() <= 0.1:
-        wall = _whole_faces(model, nbr)
-        return 0.0, float(z - V[F[wall]][:, :, 2].min())
-    if model.face_ids is None:
+    ids = model.face_ids[nbr] if model.face_ids is not None else np.zeros(len(nbr), dtype=int)
+    parts = []
+    for f in np.unique(ids):
+        sel = ids == f
+        share = (float(w0[sel].min()), float(w1[sel].max()))
+        nz = mesh.face_normals[nbr[sel]][:, 2]
+        if np.abs(nz).max() <= 0.1:
+            wall = _whole_faces(model, nbr[sel])
+            parts.append((0.0, 0.0, float(z - V[F[wall]][:, :, 2].min()), share))
+            continue
+        if model.face_ids is None or nz.max() > -0.5:
+            return None
+        corner = _corner(model, int(f), axis, across, z, at, into)
+        if corner is None:
+            return None
+        parts.append((*corner, share))
+    back = max(p[0] for p in parts)
+    deep = [p for p in parts if p[0] >= back - 0.05]           # the faces whose wall is the one furthest back
+    return (back, max(p[1] for p in deep), min(p[2] for p in parts),
+            (min(p[3][0] for p in deep), max(p[3][1] for p in deep)))
+
+
+def _corner(model: LoadedModel, f: int, axis: np.ndarray, across: np.ndarray, z: float, at: np.ndarray, into: float):
+    """A rounded corner between a ceiling and the wall under its end, whatever surface it is written as: (how far
+    back from the end of the flat, `at`, it reaches the wall, its height, how far the wall it lands on runs down
+    from the ceiling), or None. The flat can end a little way into the corner (its first half millimetre is as
+    good as level), so the distance is measured from `at`, not taken as the corner's own width."""
+    mesh = model.mesh
+    V, F = mesh.vertices, mesh.faces
+    inset = model.face_ids == f
+    tris = np.flatnonzero(inset)
+    P = V[np.unique(F[tris])]
+    if abs(float(P[:, 2].max()) - z) > 0.05:
         return None
-    fids = np.unique(model.face_ids[nbr])
-    info = model.faces.get(int(fids[0])) if len(fids) == 1 else None
-    if info is None or info.surface != "cylinder" or info.radius is None or info.axis is None:
+    r_z = float(z - P[:, 2].min())
+    r_t = float(((P - at) @ axis * into).max())
+    if not (0.2 < r_z <= 30.0 and 0.2 < r_t <= 30.0) or float(np.ptp(P @ axis)) > 30.0:
         return None
-    ax = np.asarray(info.axis, dtype=float)
-    ax = ax / max(float(np.linalg.norm(ax)), 1e-12)
-    if abs(float(ax[2])) > 0.1 or abs(float(ax @ across)) < 0.98:
-        return None                                       # not a corner fillet lying across the bridge
-    # the wall the fillet runs down into: an upright face beside it, facing along the span
-    inset = model.face_ids == fids[0]
+    normals = mesh.face_normals[tris]
+    if normals[:, 2].max() > 0.05 or np.abs(normals @ across).max() > 0.1:
+        return None                                       # it turns upward, or it is not straight across the wall
     adj = mesh.face_adjacency
     a_in, b_in = inset[adj[:, 0]], inset[adj[:, 1]]
     rows = a_in ^ b_in
     other = np.where(a_in[rows], adj[rows, 1], adj[rows, 0])
-    normals = mesh.face_normals[other]
-    jamb = other[(np.abs(normals[:, 2]) <= 0.1) & (np.abs(normals @ axis) > 0.9)]
+    nb = mesh.face_normals[other]
+    jamb = other[(np.abs(nb[:, 2]) <= 0.1) & (np.abs(nb @ axis) > 0.9)]
     if len(jamb) == 0:
-        return None
+        return None                                       # nothing upright under it to stand a corner on
     wall = _whole_faces(model, jamb)
-    return float(info.radius), float(z - V[F[wall]][:, :, 2].min())
+    return r_t, r_z, float(z - V[F[wall]][:, :, 2].min())
 
 
 def lip_geometry(model: LoadedModel, c) -> dict | None:

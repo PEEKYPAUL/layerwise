@@ -622,9 +622,10 @@ def _window_wall(path: Path, wall: tuple, windows: list[tuple]) -> None:
 
 def window_step(path: Path) -> None:
     """Long bridges for Scan and Fix (Paul's filter housing, 10/12/2026: window openings 41 to 175 mm wide through
-    thin walls): a 150 x 6 x 70 wall with a 60 x 40 window and a 50 x 25 window through it. Check 02 lists two
-    bridges over 40 mm, both red, and both tall enough for 45° corners down to 20 mm of flat, or a 45° peak."""
-    _window_wall(path, (150, 6, 70), [(10, 70, 20, 60), (85, 135, 35, 60)])
+    thin walls): a 190 x 6 x 70 wall with a 60 x 40 window, a 50 x 25 window and a 30 x 25 window through it.
+    Check 02 lists two bridges over 40 mm, red, and one of 30 mm, amber; all three are targets and all are tall
+    enough for 45° corners down to 20 mm of flat, or a 45° peak."""
+    _window_wall(path, (190, 6, 70), [(10, 70, 20, 60), (85, 135, 35, 60), (150, 180, 35, 60)])
 
 
 def window_low_step(path: Path) -> None:
@@ -663,6 +664,55 @@ def window_round_step(path: Path) -> None:
         ex.Next()
     wall = BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), gp_Pnt(100, 4, 70)).Shape()
     shape = BRepAlgoAPI_Cut(wall, mk.Shape()).Shape()
+    writer = STEPControl_Writer()
+    Interface_Static.SetCVal_s("write.step.schema", "AP214")
+    writer.Transfer(shape, STEPControl_AsIs)
+    writer.Write(str(path))
+
+
+def window_mid_step(path: Path) -> None:
+    """A strip held part-way along (the housing's 175 mm strips over a crossing wall, and its window tops that run
+    along a thicker stretch of wall): a 120 x 40 window through a 150 x 4 x 70 wall, with a 4 x 2 post standing in
+    it under the top, half the wall's thickness. The top is one ceiling 120 mm long; its lines bridge from the
+    wall to the post and from the post to the wall, so check 02 lists a 65 mm bridge and a 51 mm one, each with
+    its own corners."""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+    from OCP.gp import gp_Pnt
+    from OCP.Interface import Interface_Static
+    from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
+
+    def box(x0, y0, z0, x1, y1, z1):
+        return BRepPrimAPI_MakeBox(gp_Pnt(x0, y0, z0), gp_Pnt(x1, y1, z1)).Shape()
+
+    shape = BRepAlgoAPI_Cut(box(0, 0, 0, 150, 4, 70), box(15, -1, 20, 135, 5, 60)).Shape()
+    shape = BRepAlgoAPI_Fuse(shape, box(80, 0, 20, 84, 2, 60)).Shape()
+    writer = STEPControl_Writer()
+    Interface_Static.SetCVal_s("write.step.schema", "AP214")
+    writer.Transfer(shape, STEPControl_AsIs)
+    writer.Write(str(path))
+
+
+def window_tee_step(path: Path) -> None:
+    """Two walls that cross share one underside (the housing's partitions, hung between the outer walls): a beam
+    100 long, 4 thick and 30 tall with a 46 mm stem off its side at x = 20, both 50 mm up, carried by a post at
+    each of the three ends. The underside is one T. Check 02 lists the long arm as a 100 mm bridge with corners
+    to offer, and the stem as a 46 mm bridge that hangs from the arm (no fix). Once the arm has its corners the
+    stem's end lands on one of them and becomes a target itself."""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Fuse
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+    from OCP.gp import gp_Pnt
+    from OCP.Interface import Interface_Static
+    from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
+
+    def box(x0, y0, z0, x1, y1, z1):
+        return BRepPrimAPI_MakeBox(gp_Pnt(x0, y0, z0), gp_Pnt(x1, y1, z1)).Shape()
+
+    shape = box(0, 0, 50, 100, 4, 80)                                       # the long arm
+    for part in (box(20, 4, 50, 24, 50, 80),                                # the stem
+                 box(-8, -2, 0, 0, 6, 80), box(100, -2, 0, 108, 6, 80),      # a post at each end of the arm
+                 box(18, 50, 0, 26, 58, 80)):                                # and one at the end of the stem
+        shape = BRepAlgoAPI_Fuse(shape, part).Shape()
     writer = STEPControl_Writer()
     Interface_Static.SetCVal_s("write.step.schema", "AP214")
     writer.Transfer(shape, STEPControl_AsIs)
@@ -887,7 +937,8 @@ def main(only: set[str] | None = None) -> None:
                      ("draft_complex", draft_complex_step), ("boss", boss_step), ("bellmouth", bellmouth_step),
                      ("slot", slot_step), ("lip", lip_step), ("tutorial", tutorial_bracket_step),
                      ("shelf_hole", shelf_hole_step), ("window", window_step), ("window_low", window_low_step),
-                     ("window_round", window_round_step), ("offplate", offplate_step)):
+                     ("window_round", window_round_step), ("window_mid", window_mid_step),
+                     ("window_tee", window_tee_step), ("offplate", offplate_step)):
         if only and name not in only:
             continue
         step = HERE / f"dfam_test_{name}.step"

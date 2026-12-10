@@ -33,6 +33,8 @@ EXPECT_CLEARS = {"teardrop": True, "diamond": True, "oversize": False, "steps": 
 # Where a part's geometry changes what an option can do: the low window's corners only bring the bridge to amber
 EXPECT_HERE = {"dfam_test_window_low.step": {"corners": False}}
 ONE_OPTION = {"off the plate"}                     # kinds with a single way to fix them
+# Targets that only appear once another is fixed: the stem of the T hangs from the arm until the arm has its corners
+LATER = {"dfam_test_window_tee.step": 1}
 MAY_REDDEN = {"remove": {"02"}, "fillet": {"02"}, "square": {"02"}, "flat": {"02"},    # options whose note admits a knock-on finding
               "trim": {"10"}}                                                           # a thin skin cut flat gets a feather edge inside
 # (kind, option) pairs the clearance check refuses on a part: a feature behind the fix (Paul, 08/12/2026, the tutorial
@@ -54,9 +56,11 @@ PARTS = {
     "dfam_test_tutorial.step": ["drafted wall"] * 4 + ["floating hole", "horizontal hole", "horizontal hole",
                                 "round boss on its side", "horizontal slot", "lip", "fillet under an overhang"],
     "dfam_test_shelf_hole.step": ["fillet under an overhang", "horizontal hole"],
-    "dfam_test_window.step": ["bridge", "bridge"],
+    "dfam_test_window.step": ["bridge", "bridge", "bridge"],
     "dfam_test_window_low.step": ["bridge"],
     "dfam_test_window_round.step": ["bridge"],
+    "dfam_test_window_mid.step": ["bridge", "bridge"],
+    "dfam_test_window_tee.step": ["bridge"],
     "dfam_test_offplate.step": ["off the plate"],
 }
 
@@ -137,9 +141,10 @@ def check_part(name: str, kinds: list[str], profile: PrinterProfile) -> None:
     cur = m
     n = 0
     skipped: set = set()
+    dealt: set = set()                           # applied and still flagged by design: done with, as in the wizard
     for _ in range(50):
         res = run(cur, profile)
-        todo = [t for t in targets_from(res) if t.key not in skipped]
+        todo = [t for t in targets_from(res) if t.key not in skipped and t.key not in dealt]
         if not todo:
             break
         t = todo[0]
@@ -152,9 +157,11 @@ def check_part(name: str, kinds: list[str], profile: PrinterProfile) -> None:
                f"{t.title}: {opt.describe(c.params)} -> {c.verdict}")
         cur = c.model
         n += 1
-    expect(n == len(targets) - len(skipped), f"{n} fixes applied, {len(skipped)} left for support")
+        if not c.passes:
+            dealt.add(t.key)
+    expect(n == len(targets) - len(skipped) + LATER.get(name, 0), f"{n} fixes applied, {len(skipped)} left for support")
     left: dict[str, int] = {}
-    for k in skipped:
+    for k in skipped | dealt:
         left[k[1]] = left.get(k[1], 0) + 1
     final = run(cur, profile)
     for rid, r in final.items():
