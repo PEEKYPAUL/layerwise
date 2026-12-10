@@ -114,6 +114,27 @@ def _ceilings(model: LoadedModel) -> list[Ceiling]:
     for cyl in cylinders(model):
         mask[cyl.tris] = False
     adj, adj_edges, faces, V = mesh.face_adjacency, mesh.face_adjacency_edges, mesh.faces, mesh.vertices
+    face_zmin = grounded = None                      # per B-rep face (STEP models only)
+    if model.face_ids is not None and len(model.face_ids) == len(faces):
+        fid = model.face_ids
+        tri_zmin = V[faces][:, :, 2].min(axis=1)
+        face_zmin = np.full(int(fid.max()) + 1, np.inf)             # the lowest point of each face
+        np.minimum.at(face_zmin, fid, tri_zmin)
+        # A face is grounded when something it touches runs on below its own lowest point (a fillet into the wall
+        # under it, a gusset onto its wall), when its foot stands on a floor (a gusset that comes down exactly
+        # onto a window's sill), or when it reaches the plate. A wedge hanging under the front of a shelf ends on
+        # its own bottom edge with nothing below: it is not grounded, and it anchors nothing.
+        below = np.full(len(face_zmin), np.inf)
+        cross = fid[adj[:, 0]] != fid[adj[:, 1]]
+        a, b = adj[cross, 0], adj[cross, 1]
+        np.minimum.at(below, fid[a], face_zmin[fid[b]])      # the neighbouring FACE's lowest point: a fillet that
+        np.minimum.at(below, fid[b], face_zmin[fid[a]])      # leaves tangent drops a hundredth in its first facet
+        stands = np.zeros(len(face_zmin), dtype=bool)
+        nz = mesh.face_normals[:, 2]
+        for one, other in ((a, b), (b, a)):
+            floor = (nz[other] > 0.5) & (tri_zmin[other] <= face_zmin[fid[one]] + 0.02)
+            stands[fid[one][floor]] = True
+        grounded = (below < face_zmin - 0.002) | stands | (face_zmin <= float(V[:, 2].min()) + PLATE_TOL)
     out: list[Ceiling] = []
     for tris in connected_regions(model, mask):
         area = float(mesh.area_faces[tris].sum())
@@ -136,6 +157,19 @@ def _ceilings(model: LoadedModel) -> list[Ceiling]:
             goes_down = V[third, 2] < z_ceiling - 0.02
         else:
             goes_down = np.zeros(len(rows), dtype=bool)
+        # A rounded corner at the end of a ceiling leaves it tangent: the fillet's first facet drops a hundredth
+        # of a millimetre, so the edge read as free, and the top of every window with filleted corners as a
+        # ceiling with nothing under any edge (Paul's filter housing, 10/12/2026: 60 "unsupported ceilings" that
+        # were bridges between their corners). A neighbour that faces down and whose own face runs on down is
+        # material beside the edge all the same. A round-over that climbs away from the ceiling does not qualify.
+        # And a neighbour that slopes down under the ceiling's edge only anchors it when that slope stands on
+        # something: the tutorial bracket's shelf read as a bridge between its wall fillet and the wedge hanging
+        # under its front edge.
+        if face_zmin is not None:
+            slope = mesh.face_normals[other][:, 2] < -0.5
+            if slope.any():
+                ids = model.face_ids[other[slope]]
+                goes_down[slope] = (goes_down[slope] | (face_zmin[ids] < z_ceiling - 0.2)) & grounded[ids]
         anchored, free = segs[goes_down], segs[~goes_down]
         anchored_nbr, free_nbr = other[goes_down], other[~goes_down]
 

@@ -621,17 +621,69 @@ def _window_wall(path: Path, wall: tuple, windows: list[tuple]) -> None:
 
 
 def window_step(path: Path) -> None:
-    """Long bridges for Scan and Fix (Paul's filter housing, 10/12/2026: window openings 39 to 175 mm wide through
-    thin walls): a 120 x 6 x 70 wall with a 60 x 40 window and a 30 x 25 window through it. Check 02 lists two
-    bridges over 20 mm, both red, and both tall enough for 45° corners or a 45° peak."""
-    _window_wall(path, (120, 6, 70), [(10, 70, 20, 60), (80, 110, 35, 60)])
+    """Long bridges for Scan and Fix (Paul's filter housing, 10/12/2026: window openings 41 to 175 mm wide through
+    thin walls): a 150 x 6 x 70 wall with a 60 x 40 window and a 50 x 25 window through it. Check 02 lists two
+    bridges over 40 mm, both red, and both tall enough for 45° corners down to 20 mm of flat, or a 45° peak."""
+    _window_wall(path, (150, 6, 70), [(10, 70, 20, 60), (85, 135, 35, 60)])
 
 
 def window_low_step(path: Path) -> None:
-    """A wide, low window: 40 x 8 through an 80 x 6 x 40 wall. The bridge is red and the wall under each end runs
-    only 8 mm down, so neither the corners (12.5 mm) nor the peak (20 mm) fits: both must be refused and the
-    bridge left for a rib or for support."""
-    _window_wall(path, (80, 6, 40), [(20, 60, 22, 30)])
+    """A wide, low window: 60 x 8 through a 100 x 6 x 40 wall. The bridge is red and the wall under each end runs
+    only 8 mm down: the corners start at 40 mm of flat and 38° (the bridge goes amber, not green), and a peak
+    does not fit at any angle the option allows, so it is refused."""
+    _window_wall(path, (100, 6, 40), [(20, 80, 22, 30)])
+
+
+def window_round_step(path: Path) -> None:
+    """A window with rounded corners, the housing's commonest opening: 70 x 40 with R8 corners through a
+    100 x 4 x 70 wall. The flat top between the fillets is 54 mm, a red bridge (it read as a ceiling with nothing
+    under any edge before the fillets counted as anchors), and the corners run through the fillets to the walls."""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+    from OCP.BRepFilletAPI import BRepFilletAPI_MakeFillet
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+    from OCP.gp import gp_Pnt
+    from OCP.Interface import Interface_Static
+    from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
+    from OCP.TopAbs import TopAbs_EDGE
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS
+    from OCP.BRepAdaptor import BRepAdaptor_Curve
+    cutter = BRepPrimAPI_MakeBox(gp_Pnt(15, -1, 15), gp_Pnt(85, 5, 55)).Shape()
+    mk = BRepFilletAPI_MakeFillet(cutter)
+    ex = TopExp_Explorer(cutter, TopAbs_EDGE)
+    seen = []
+    while ex.More():
+        edge = (getattr(TopoDS, "Edge_s", None) or TopoDS.Edge)(ex.Current())
+        c = BRepAdaptor_Curve(edge)
+        a, b = c.Value(c.FirstParameter()), c.Value(c.LastParameter())
+        key = (round(min(a.X(), b.X()), 3), round(min(a.Z(), b.Z()), 3))
+        if abs(a.X() - b.X()) < 1e-6 and abs(a.Z() - b.Z()) < 1e-6 and key not in seen:   # the four edges along Y
+            seen.append(key)
+            mk.Add(8.0, edge)
+        ex.Next()
+    wall = BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), gp_Pnt(100, 4, 70)).Shape()
+    shape = BRepAlgoAPI_Cut(wall, mk.Shape()).Shape()
+    writer = STEPControl_Writer()
+    Interface_Static.SetCVal_s("write.step.schema", "AP214")
+    writer.Transfer(shape, STEPControl_AsIs)
+    writer.Write(str(path))
+
+
+def offplate_step(path: Path) -> None:
+    """A bottom that is not flat (the housing's modules sit 0.2 to 0.5 mm out of level): two 40 x 10 x 20 blocks
+    side by side, the second 0.4 mm higher. Check 02 lists its underside as 0.4 mm above the plate, and the fix
+    extends it down."""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Fuse
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+    from OCP.gp import gp_Pnt
+    from OCP.Interface import Interface_Static
+    from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
+    shape = BRepAlgoAPI_Fuse(BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), gp_Pnt(40, 10, 20)).Shape(),
+                             BRepPrimAPI_MakeBox(gp_Pnt(40, 0, 0.4), gp_Pnt(80, 10, 20.4)).Shape()).Shape()
+    writer = STEPControl_Writer()
+    Interface_Static.SetCVal_s("write.step.schema", "AP214")
+    writer.Transfer(shape, STEPControl_AsIs)
+    writer.Write(str(path))
 
 
 def tutorial_bracket_step(path: Path) -> None:
@@ -834,7 +886,8 @@ def main(only: set[str] | None = None) -> None:
     for name, fn in (("holes", holes_step), ("bracket", bracket_step), ("fillet", fillet_step), ("draft", draft_step),
                      ("draft_complex", draft_complex_step), ("boss", boss_step), ("bellmouth", bellmouth_step),
                      ("slot", slot_step), ("lip", lip_step), ("tutorial", tutorial_bracket_step),
-                     ("shelf_hole", shelf_hole_step), ("window", window_step), ("window_low", window_low_step)):
+                     ("shelf_hole", shelf_hole_step), ("window", window_step), ("window_low", window_low_step),
+                     ("window_round", window_round_step), ("offplate", offplate_step)):
         if only and name not in only:
             continue
         step = HERE / f"dfam_test_{name}.step"

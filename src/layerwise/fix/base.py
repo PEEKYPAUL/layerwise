@@ -39,6 +39,8 @@ class FixOption:
     params: list[FixParam] = field(default_factory=list)
     recommended: bool = False
     note: str = ""                               # a caveat worth reading before applying
+    fitted: bool = False                         # the defaults are worked out for this one target (a bridge's flat
+                                                 # and angle from its own walls): never carried on to the next
 
     def defaults(self) -> dict[str, float]:
         return {p.key: p.value for p in self.params}
@@ -137,6 +139,9 @@ def options_for(target: Target, profile: PrinterProfile) -> list[FixOption]:
     if target.kind == "bridge":
         from layerwise.fix import bridges
         return bridges.bridge_options(target, profile)
+    if target.kind == "off the plate":
+        from layerwise.fix import plate
+        return plate.plate_options(target, profile)
     return []
 
 
@@ -181,9 +186,10 @@ def build_candidate(model: LoadedModel, target: Target, option: FixOption, param
         cand.verdict = f"Built, but check {rule.id} failed to run on it ({exc})."
         return cand
     # Judge THIS hole, not the count: find the flagged finding of the same kind at the same place, if any
+    # ("where" marks a finding that is flagged but is not a target itself: a bridge left amber by its corners)
     still = [m for f in after.findings for m in _members(f)
-             if m.kind == target.kind and m.severity > Severity.OK and "fix" in m.extra
-             and same_place(target, m.extra["fix"])]
+             if m.kind == target.kind and m.severity > Severity.OK and ("fix" in m.extra or "where" in m.extra)
+             and same_place(target, m.extra.get("fix") or m.extra["where"])]
     cand.passes = not still
     if cand.passes:
         cand.verdict = f"Clears this on check {rule.id}."

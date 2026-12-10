@@ -400,7 +400,7 @@ class FixWizard(QObject):
             chosen = next((o.id for o in self._options if o.recommended), self._options[0].id if self._options else "")
             self._choice[t.kind] = chosen
         opt = self._opt(chosen)
-        params = dict(self._params.get((t.kind, chosen), opt.defaults() if opt else {}))
+        params = self._start_params(t, opt)
         self.card.show_target(self.index, len(self.queue), t, self._options, chosen, params,
                               self._n_similar(t), bool(self.undo))
         f = t.finding
@@ -484,6 +484,16 @@ class FixWizard(QObject):
                 return n
         return None
 
+    def _start_params(self, t: Target, opt: FixOption | None) -> dict[str, float]:
+        """The numbers a card opens with: the last ones used for this kind of fix (an Extra of 0.3 carries from
+        hole to hole), unless the option fits its numbers to each target, as a bridge's corners do to its walls
+        (Paul's filter housing, 10/12/2026: the 175 mm opening's 40 mm at 32° turned up on the next window)."""
+        if opt is None:
+            return {}
+        if opt.fitted:
+            return dict(opt.defaults())
+        return dict(self._params.get((t.kind, opt.id), opt.defaults()))
+
     def _opt(self, oid: str) -> FixOption | None:
         return next((o for o in self._options if o.id == oid), None)
 
@@ -553,7 +563,7 @@ class FixWizard(QObject):
             return
         self._choice[t.kind] = oid
         opt = self._opt(oid)
-        params = dict(self._params.get((t.kind, oid), opt.defaults() if opt else {}))
+        params = self._start_params(t, opt)
         self.card._set_option_text(opt, params)
         self._preview()
 
@@ -616,7 +626,10 @@ class FixWizard(QObject):
                 if not box.tick("Starting"):
                     cancelled = True
                     break
-                c = self._candidate(nxt, o, params, box=box)
+                # an option fitted to each target (a bridge's corners) takes that target's own numbers; the one on
+                # the card keeps what the card shows
+                mine = params if (not o.fitted or nxt.key == t.key) else o.defaults()
+                c = self._candidate(nxt, o, mine, box=box)
                 if c.error == "cancelled":
                     cancelled = True
                     break

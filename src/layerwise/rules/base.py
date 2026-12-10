@@ -26,11 +26,10 @@ class PrinterProfile:
     bed_x_mm: float = 250.0
     bed_y_mm: float = 250.0
     bed_z_mm: float = 250.0
-    # Bridging: a clean bridge up to bridge_ok_mm, rough up to bridge_limit_mm, fails beyond. Paul, 10/12/2026 (the
-    # filter housing's 57 to 175 mm bridges, half of them only amber): anything over 20 mm fails, so the two are
-    # equal and there is no amber band unless a profile opens one.
+    # Bridging: a clean bridge up to bridge_ok_mm, rough up to bridge_limit_mm, fails beyond. Paul, 10/12/2026, on
+    # the filter housing: aim for 20 mm (green), anything up to 40 mm is amber, 60 mm is red. It was 20 / 50.
     bridge_ok_mm: float = 20.0
-    bridge_limit_mm: float = 20.0
+    bridge_limit_mm: float = 40.0
     # Horizontal holes: below this diameter the crown sag is tolerable (amber), above it fails
     hole_ok_mm: float = 8.0
 

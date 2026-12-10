@@ -29,7 +29,10 @@ WIZARD = ("01", "02", "03", "05", "06", "07")
 EXPECT_CLEARS = {"teardrop": True, "diamond": True, "oversize": False, "steps": True, "countersink": True,
                  "chamfer": True, "fillet": False, "remove": True, "top": True, "bottom": True,
                  "square": True, "flat": True, "fill": True, "extend": True, "trim": True,
-                 "chamfer_under": True, "trim_lip": True, "corners": True, "peak": True}
+                 "chamfer_under": True, "trim_lip": True, "corners": True, "peak": True, "fill": True}
+# Where a part's geometry changes what an option can do: the low window's corners only bring the bridge to amber
+EXPECT_HERE = {"dfam_test_window_low.step": {"corners": False}}
+ONE_OPTION = {"off the plate"}                     # kinds with a single way to fix them
 MAY_REDDEN = {"remove": {"02"}, "fillet": {"02"}, "square": {"02"}, "flat": {"02"},    # options whose note admits a knock-on finding
               "trim": {"10"}}                                                           # a thin skin cut flat gets a feather edge inside
 # (kind, option) pairs the clearance check refuses on a part: a feature behind the fix (Paul, 08/12/2026, the tutorial
@@ -37,7 +40,7 @@ MAY_REDDEN = {"remove": {"02"}, "fillet": {"02"}, "square": {"02"}, "flat": {"02
 # A bridge's corners are refused the same way when the wall under it is too low for them (the low window).
 BLOCKED = {"dfam_test_tutorial.step": {("lip", "chamfer_under")},
            "dfam_test_shelf_hole.step": {("fillet under an overhang", "chamfer"), ("fillet under an overhang", "fillet")},
-           "dfam_test_window_low.step": {("bridge", "corners"), ("bridge", "peak")}}
+           "dfam_test_window_low.step": {("bridge", "peak")}}
 PARTS = {
     "dfam_test_holes.step": ["horizontal hole", "floating hole"],
     "dfam_test_fillet.step": ["fillet under an overhang"],
@@ -53,6 +56,8 @@ PARTS = {
     "dfam_test_shelf_hole.step": ["fillet under an overhang", "horizontal hole"],
     "dfam_test_window.step": ["bridge", "bridge"],
     "dfam_test_window_low.step": ["bridge"],
+    "dfam_test_window_round.step": ["bridge"],
+    "dfam_test_offplate.step": ["off the plate"],
 }
 
 
@@ -92,6 +97,7 @@ def clean(res, left: dict[str, int] | None = None) -> bool:
             and count_flagged(res["03"], "curved fillet") == 0
             and count_flagged(res["05"], "drafted wall") == 0 and count_flagged(res["02"], "lip") == left.get("lip", 0)
             and fixable(res["02"], "bridge") == left.get("bridge", 0)
+            and fixable(res["02"], "off the plate") == 0
             and res["07"].worst <= Severity.WARN)
 
 
@@ -111,7 +117,8 @@ def check_part(name: str, kinds: list[str], profile: PrinterProfile) -> None:
     blocked = BLOCKED.get(name, set())
     for t in targets:
         opts = options_for(t, profile)
-        expect(len(opts) >= 2 and sum(o.recommended for o in opts) == 1, f"{t.kind}: {len(opts)} options, one recommended")
+        expect(len(opts) >= (1 if t.kind in ONE_OPTION else 2) and sum(o.recommended for o in opts) == 1,
+               f"{t.kind}: {len(opts)} option(s), one recommended")
         for opt in opts:
             t0 = time.perf_counter()
             c = build_candidate(m, t, opt, opt.defaults(), RULES[t.rule_id], profile, results[t.rule_id])
@@ -120,7 +127,7 @@ def check_part(name: str, kinds: list[str], profile: PrinterProfile) -> None:
                 expect(not c.ok and "Left as it is" in c.error, f"{opt.label}: refused, left for support ({c.error})")
                 continue
             expect(c.ok, f"{opt.label}: built in {dt:.2f}s" + (f" ({c.error})" if c.error else ""))
-            expect(c.passes == EXPECT_CLEARS[opt.id], f"{opt.label}: {c.verdict}")
+            expect(c.passes == EXPECT_HERE.get(name, {}).get(opt.id, EXPECT_CLEARS[opt.id]), f"{opt.label}: {c.verdict}")
             others = {rid: RULES[rid].run(c.model, profile) for rid in ("01", "02", "10")}
             bad = [rid for rid, r in others.items() if worst_but_lips(r) == Severity.FAIL and rid not in red_before
                    and rid not in MAY_REDDEN.get(opt.id, set())]
@@ -141,7 +148,8 @@ def check_part(name: str, kinds: list[str], profile: PrinterProfile) -> None:
             skipped.add(t.key)                   # as the wizard's Apply to all does: left for support
             continue
         c = build_candidate(cur, t, opt, opt.defaults(), RULES[t.rule_id], profile, res[t.rule_id])
-        expect(c.ok and c.passes, f"{t.title}: {opt.describe(c.params)} -> {c.verdict}")
+        expect(c.ok and c.passes == EXPECT_HERE.get(name, {}).get(opt.id, True),
+               f"{t.title}: {opt.describe(c.params)} -> {c.verdict}")
         cur = c.model
         n += 1
     expect(n == len(targets) - len(skipped), f"{n} fixes applied, {len(skipped)} left for support")

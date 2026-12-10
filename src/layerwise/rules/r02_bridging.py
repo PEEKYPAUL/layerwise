@@ -21,6 +21,9 @@ from layerwise.model import LoadedModel
 from layerwise.rules.base import Finding, PrinterProfile, Rule, RuleResult, Severity, worst_of
 from layerwise.rules.geometry import ceilings
 
+SPAN_SLACK_MM = 0.05
+SLIVER_MM = 0.3     # a flat underside narrower than this is less than a printed line: not listed
+OFF_PLATE_MM = 1.0  # a flat underside this close above the plate is the part's bottom not being flat, not a bridge
 LIP_MM = 2.0        # a cantilever hanging out less than this is a lip that droops, not a shelf that falls
 LIP_FRACTION = 0.25 # a strip narrower than this fraction of its length is a lip (hangs off the edge along it),
                     # not a bridge between its ends and not a shelf
@@ -36,15 +39,37 @@ class BridgingRule(Rule):
     def run(self, model: LoadedModel, profile: PrinterProfile) -> RuleResult:
         cats = np.full(len(model.mesh.faces), int(Severity.NEUTRAL), dtype=np.int8)
         findings: list[Finding] = []
-        n_bridge = n_fail = 0
+        n_bridge = n_fail = n_off = 0
+        z_plate = float(model.mesh.bounds[0][2])
         for c in ceilings(model):
+            if _sliver(model, c):
+                continue
             lines = c.anchored if len(c.anchored) else None
             extra: dict = {}
             # a strip hanging off one straight wall (closed at its ends or not) is a lip: judged by its width
-            narrow = (c.kind == "cantilever" or (c.kind == "bridge" and not c.corner and c.span
-                                                 and c.reach < LIP_FRACTION * c.span))
+            gap = float(c.z - z_plate)
+            off = gap <= OFF_PLATE_MM
+            narrow = not off and (c.kind == "cantilever" or (c.kind == "bridge" and not c.corner and c.span
+                                                             and c.reach < LIP_FRACTION * c.span))
             fix = lip_geometry(model, c) if narrow and c.reach >= LIP_MM else None
-            if fix is not None:
+            if off:
+                # a flat underside a layer or two above the plate: not a bridge to judge by its span, the part's
+                # bottom is simply not flat there (Paul's filter housing, 10/12/2026: one module of the model sits
+                # 0.2 to 0.5 mm higher than the rest, 2,200 mm² of wall bottoms)
+                n_off += 1
+                sev = Severity.FAIL
+                title = f"Underside {gap:.1f} mm above the plate"
+                detail = (f"{c.area:.0f} mm² of the part's bottom sits {gap:.1f} mm above the plate with nothing under "
+                          "it: the bottom is not flat here, and its first layers would print in the air. Extend it "
+                          "down to the plate (Scan and Fix), or sink the part into the plate in the slicer.")
+                kind, value = "off the plate", gap
+                group = "{n} undersides {lo:.1f} to {hi:.1f} mm above the plate"
+                advice = ("{area:.0f} mm² of the part's bottom in {n} places sits just above the plate: the bottom is "
+                          "not flat. Extend them down to the plate (Scan and Fix), or sink the part in the slicer.")
+                if model.face_ids is not None:
+                    extra["fix"] = {"center": np.asarray(c.centroid, dtype=float), "z": float(c.z), "floor": z_plate,
+                                    "faces": [int(i) for i in np.unique(model.face_ids[c.tris])]}
+            elif fix is not None:
                 sev = Severity.FAIL
                 extra["fix"] = fix
                 reach = fix["width"]
@@ -78,16 +103,20 @@ class BridgingRule(Rule):
             elif c.kind == "bridge":
                 n_bridge += 1
                 span = c.span or 0.0
-                if span <= profile.bridge_ok_mm:
+                # (a twentieth of a millimetre of slack: a flat cut to exactly 20 mm measures 20.00001 off the mesh)
+                if span <= profile.bridge_ok_mm + SPAN_SLACK_MM:
                     sev = Severity.OK
                     verdict = "Bridges cleanly."
-                elif span <= profile.bridge_limit_mm:
+                elif span <= profile.bridge_limit_mm + SPAN_SLACK_MM:
                     sev = Severity.WARN
                     verdict = "Long for a bridge: expect sag. Shorten it, add a rib, or turn it the short way."
+                    # not a wizard target, but a corner fix that leaves this much flat must be told it is still amber
+                    extra["where"] = {"center": np.asarray(c.centroid, dtype=float)}
                 else:
                     sev = Severity.FAIL
                     verdict = (f"Too long to bridge (over {profile.bridge_limit_mm:.0f} mm): it will sag or fall. Put a "
-                               "45° corner under each end (Scan and Fix), add a rib, support it, or re-orient.")
+                               "corner under each end, 45° where there is room (Scan and Fix), add a rib, support "
+                               "it, or re-orient.")
                     geo = bridge_geometry(model, c)
                     if geo is not None:
                         extra["fix"] = geo
@@ -139,6 +168,7 @@ class BridgingRule(Rule):
             n_lip = sum(1 for f in findings if f.kind == "short lip")
             n_lips = sum(1 for f in findings if f.kind == "lip")
             summary = (f"{n_bridge} bridge(s), {n_fail} unanchored ceiling(s)"
+                       + (f", {n_off} underside(s) just above the plate" if n_off else "")
                        + (f", {n_lips} lip(s)" if n_lips else "")
                        + (f", {n_lip} short lip(s)" if n_lip else "")
                        + (f". Clean to {profile.bridge_ok_mm:.0f} mm, rough to {profile.bridge_limit_mm:.0f} mm."
@@ -148,15 +178,16 @@ class BridgingRule(Rule):
 
 
 def bridge_geometry(model: LoadedModel, c) -> dict | None:
-    """What Scan and Fix needs to put a 45° corner under each end of a bridge, or None when the ceiling is not a
-    plain rectangle between two upright walls.
+    """What Scan and Fix needs to put a corner under each end of a bridge, or None when the ceiling is not a plain
+    rectangle between two upright walls.
 
-    Paul, 10/12/2026, on the filter housing (window openings 57 to 175 mm wide through its walls): a bridge that is
-    too long should be offered 45° corners, a gusset under each end, so only a short flat is left to bridge. The
-    gusset is a straight prism across the bridge's width, so the ceiling must be a rectangle: both ends anchored on
-    one straight edge square to the span and running most of the width, and the area the span times the width. The
-    wall under each end must be vertical; how far it runs down is read off its own B-rep face, so the fix knows how
-    big a corner it can stand on it.
+    Paul, 10/12/2026, on the filter housing (window openings 40 to 175 mm wide through its 2.5 mm walls): a bridge
+    that is too long should be offered 45° corners, a gusset under each end, so only a short flat is left to bridge.
+    The gusset is a straight prism across the bridge's width, so the ceiling must be a rectangle: both ends
+    anchored on one straight edge square to the span and running most of the width, and the area the span times
+    the width. Each end is either an upright wall, or a corner fillet that runs down into one (a window with
+    rounded corners: the wall's face is then the fillet's radius back from the end of the flat). How far the wall
+    runs down is read off its own B-rep face, so the fix knows how big a corner it can stand on it.
     """
     if c.axis is None or c.corner or not c.span or c.anchored_nbr is None or len(c.anchored) == 0:
         return None
@@ -177,27 +208,66 @@ def bridge_geometry(model: LoadedModel, c) -> dict | None:
     keep = n > 1e-6
     square = np.zeros(len(d), dtype=bool)
     square[keep] = np.abs(d[keep] @ across) / n[keep] > ALONG_COS       # runs across the bridge, square to the span
-    mid_t = (c.anchored.mean(axis=1)[:, :2] - ctr) @ axis
+    mid = c.anchored.mean(axis=1)[:, :2] - ctr
+    mid_t, mid_w = mid @ axis, mid @ across
+    axis3 = np.array([axis[0], axis[1], 0.0])
+    across3 = np.array([across[0], across[1], 0.0])
     ends = {}
     for name, sel in (("lo", square & (mid_t < t_min + 0.2 * ext)), ("hi", square & (mid_t > t_max - 0.2 * ext))):
         if not sel.any():
             return None
         at = float(np.average(mid_t[sel], weights=n[sel]))
-        if np.abs(mid_t[sel] - at).max() > 0.1 or n[sel].sum() < 0.8 * width:
+        if np.abs(mid_t[sel] - at).max() > 0.1 or n[sel].sum() < 0.7 * width:
             return None                                   # a stepped or partly open end: not one straight wall
-        nbr = c.anchored_nbr[sel]
-        if np.abs(mesh.face_normals[nbr][:, 2]).max() > 0.1:
-            return None                                   # the wall under this end leans
-        wall = _whole_faces(model, nbr)
-        ends[name] = (at, float(c.z - V[F[wall]][:, :, 2].min()))
-    (t_lo, drop_lo), (t_hi, drop_hi) = ends["lo"], ends["hi"]
-    span = t_hi - t_lo
-    if span <= 0.0 or abs(c.area - span * width) > 0.1 * span * width:
+        below = _bridge_end(model, c.anchored_nbr[sel], axis3, across3, float(c.z))
+        if below is None:
+            return None
+        radius, drop = below
+        half = n[sel] / 2.0
+        ends[name] = (at, radius, drop, float((mid_w[sel] - half).min()), float((mid_w[sel] + half).max()))
+    (f_lo, r_lo, drop_lo, a0, a1), (f_hi, r_hi, drop_hi, b0, b1) = ends["lo"], ends["hi"]
+    flat = f_hi - f_lo
+    if flat <= 0.0 or abs(c.area - flat * width) > 0.1 * flat * width:
         return None                                       # an L, a T or a notched ceiling: one prism will not fit it
+    t_lo, t_hi = f_lo - r_lo, f_hi + r_hi                 # the walls' faces: behind the fillets where there are any
     return {"center": np.asarray(c.centroid, dtype=float), "origin": np.array([ctr[0], ctr[1], 0.0]),
-            "axis": np.array([axis[0], axis[1], 0.0]), "across": np.array([across[0], across[1], 0.0]),
-            "t_lo": t_lo, "t_hi": t_hi, "w_lo": w_lo, "w_hi": w_hi, "z": float(c.z), "span": float(span),
-            "width": float(width), "drop_lo": drop_lo, "drop_hi": drop_hi}
+            "axis": axis3, "across": across3, "t_lo": t_lo, "t_hi": t_hi, "f_lo": f_lo, "f_hi": f_hi,
+            "r_lo": r_lo, "r_hi": r_hi, "w_lo": w_lo, "w_hi": w_hi, "wall_lo": (a0, a1), "wall_hi": (b0, b1),
+            "z": float(c.z), "floor": float(mesh.bounds[0][2]), "span": float(t_hi - t_lo), "width": float(width),
+            "drop_lo": drop_lo, "drop_hi": drop_hi}
+
+
+def _bridge_end(model: LoadedModel, nbr: np.ndarray, axis: np.ndarray, across: np.ndarray, z: float):
+    """What stands under one end of a bridge: (fillet radius or 0, how far the wall runs down from the ceiling), or
+    None when it is neither an upright wall nor a corner fillet that runs down into one."""
+    mesh = model.mesh
+    V, F = mesh.vertices, mesh.faces
+    nz = mesh.face_normals[nbr][:, 2]
+    if np.abs(nz).max() <= 0.1:
+        wall = _whole_faces(model, nbr)
+        return 0.0, float(z - V[F[wall]][:, :, 2].min())
+    if model.face_ids is None:
+        return None
+    fids = np.unique(model.face_ids[nbr])
+    info = model.faces.get(int(fids[0])) if len(fids) == 1 else None
+    if info is None or info.surface != "cylinder" or info.radius is None or info.axis is None:
+        return None
+    ax = np.asarray(info.axis, dtype=float)
+    ax = ax / max(float(np.linalg.norm(ax)), 1e-12)
+    if abs(float(ax[2])) > 0.1 or abs(float(ax @ across)) < 0.98:
+        return None                                       # not a corner fillet lying across the bridge
+    # the wall the fillet runs down into: an upright face beside it, facing along the span
+    inset = model.face_ids == fids[0]
+    adj = mesh.face_adjacency
+    a_in, b_in = inset[adj[:, 0]], inset[adj[:, 1]]
+    rows = a_in ^ b_in
+    other = np.where(a_in[rows], adj[rows, 1], adj[rows, 0])
+    normals = mesh.face_normals[other]
+    jamb = other[(np.abs(normals[:, 2]) <= 0.1) & (np.abs(normals @ axis) > 0.9)]
+    if len(jamb) == 0:
+        return None
+    wall = _whole_faces(model, jamb)
+    return float(info.radius), float(z - V[F[wall]][:, :, 2].min())
 
 
 def lip_geometry(model: LoadedModel, c) -> dict | None:
@@ -270,6 +340,17 @@ def lip_geometry(model: LoadedModel, c) -> dict | None:
             "s_in": s_in, "s_out": s_out, "t_lo": t_lo, "t_hi": t_hi,
             "lo_anchored": lo_anchored, "hi_anchored": hi_anchored,
             "z": float(c.z), "z_top": z_top, "width": float(width), "wall_drop": float(c.z - wall_zmin)}
+
+
+def _sliver(model: LoadedModel, c) -> bool:
+    """A flat underside narrower than a printed line is not a ceiling anyone prints: two walls of a model that
+    overlap a tenth of a millimetre out of step leave strips like it (the filter housing, 10/12/2026: six "bridges"
+    60 and 76 mm long and 0.1 mm wide)."""
+    pts = model.mesh.vertices[np.unique(model.mesh.faces[c.tris])][:, :2]
+    ctr = pts.mean(axis=0)
+    _, _, vt = np.linalg.svd(pts - ctr, full_matrices=False)
+    e = (pts - ctr) @ vt.T
+    return float((e.max(axis=0) - e.min(axis=0)).min()) < SLIVER_MM
 
 
 def _whole_faces(model: LoadedModel, tris: np.ndarray) -> np.ndarray:
