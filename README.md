@@ -391,10 +391,10 @@ docs/ROADMAP.md     where the app goes next: the Scan and fix wizard, phased
 
 ## Status and next steps
 
-As of 10/12/2026 (0.6.10, installer built 10/12): all ten checks, the orientation tools, reports, themes,
+As of 11/12/2026 (0.6.11, installer built 11/12): all ten checks, the orientation tools, reports, themes,
 view cube, the hover tips with the cheat-sheet pictures, View > UI size, licensing, the Licence Maker, the G-code
 preview (with the slicing engine inside the installer) and now Scan and fix for holes are built and verified on the
-ten generated test parts; everything up to 0.5.15 on real parts too, and 0.6.9 is what Paul has installed (0.6.10 owed).
+ten generated test parts; everything up to 0.5.15 on real parts too, and 0.6.9 is what Paul has installed (0.6.11 owed).
 Read down for each release. Where the app goes next is in [docs/ROADMAP.md](docs/ROADMAP.md): phase 0 (the B-rep
 solid kept on the loaded model, rebuilt after an edit, written back to STEP) and phase 1 (the wizard with the hole
 fixes) both landed on 23/10/2026, phase 2 (the fillet fixes, 0.5.1) and phase 3 (draft straightening, 0.5.2) on
@@ -482,6 +482,25 @@ the corner is trimmed back to that wall's face (it stood 0.3 mm proud beside a h
 10 called thin). On the housing 175 of the 184 flagged bridges are targets (it was 64); the other nine are eight
 T stems, which become targets once their arm has its corners, and one 2.4 mm lip along a wall. New generated parts:
 `dfam_test_window_mid.step` (a post under a window top) and `dfam_test_window_tee.step` (a T beam on three posts).
+The first run of all 185 fixes in a row left a valid solid whose mesh had 22 open edges: a leftover flat was not
+matched to its bridge (it sits centred between the walls, a millimetre off the old centre when one end had a
+fillet) so the same corner was fused onto itself, and a corner built in a frame averaged off the ceiling's edges
+stood a hair off its wall after a neighbouring fix. `same_place` now asks whether a bridge finding lies on the same
+strip between the same walls, a corner that adds nothing is refused, each strip's frame is read off the wall's own
+B-rep planes, and check_fix requires the mesh of every fixed part to be watertight; 0.6.11 (11/12) is three asks
+from Paul for a demo to his team. (1) **Demo mode**, temporary: Help > Demo: restart as a first-time user starts a
+fresh copy with `--demo`, which opens in the light style with no model and shows what a new PC sees, the licence
+box with the trial offer, then the style choice and the welcome card, without reading out or touching the real
+licence; the saved style is put back when the demo closes. (2) **Apply to all asks first**: the first press
+outlines every finding it would touch on the model (a bridge's corners in amber), pulls the camera back to take
+them all in, and the card asks "Apply to all N?" with Cancel beside it; the model can be turned before answering.
+(3) **Speed** ("it felt like the software was running a bit slow"): trimesh re-hashes the vertex and face arrays
+on every read of a cached property, 1.5 ms a read on the housing's 89,000 triangles, and the checks read them
+thousands of times. A loaded model's mesh is now frozen (the cache's own lock held; `transform` thaws and
+re-freezes), the bridge spans are worked out once per model, and face lookups go through a table. On the housing
+the ten checks take 2.1 s from cold where they took 23 s, and one fix about 5 s where it took 12 to 17; check_fix
+over all 17 parts runs in 48 s. The tutorial walks are no longer run on every build, only when something they
+drive changes (Paul's call).
 
 First real part (20/10/2026, a 35k-triangle STL): the installed 0.1.0 sat at "operation 10" for ever. The frozen
 build was missing the `embreex` package metadata that its import reads, so trimesh fell back without a word to its

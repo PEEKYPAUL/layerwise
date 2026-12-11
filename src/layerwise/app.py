@@ -68,7 +68,11 @@ def main(argv: list[str] | None = None) -> int:
     app.setOrganizationName("CDG 3D TECH")
     app.setStyle("Fusion")
     from PySide6.QtCore import QSettings
-    brand.set_theme(str(QSettings("CDG 3D TECH", APP_NAME).value("theme", "light")))
+    # DEMO MODE (temporary, Paul 10/12/2026): --demo starts the way a new PC does. The saved style is put aside
+    # (a first start is light) and put back when the demo closes, whatever was picked on the welcome card.
+    demo = "--demo" in argv
+    saved_theme = str(QSettings("CDG 3D TECH", APP_NAME).value("theme", "light"))
+    brand.set_theme("light" if demo else saved_theme)
     app.setStyleSheet(brand.STYLESHEET)
     if ICON_PATH.exists():
         app.setWindowIcon(QIcon(str(ICON_PATH)))
@@ -82,7 +86,18 @@ def main(argv: list[str] | None = None) -> int:
 
     # Licence: first run offers the trial, an ended trial asks for a key. "--no-licence-check" skips it for tests
     # from source only: the frozen exe ignores the switch (the source is readable, the switch must not be a bypass).
-    if "--no-licence-check" not in argv or getattr(sys, "frozen", False):
+    if demo:
+        from layerwise import licence
+        if licence.status().allowed:                    # a demo needs a PC that may run the app at all
+            from PySide6.QtCore import QTimer
+
+            def _first_run() -> None:
+                win.show_licence(first_run=True, demo=True)
+                win.offer_tutorial(demo=True)
+            QTimer.singleShot(300, _first_run)
+        else:
+            win.show_licence(first_run=licence.status().state == "none")
+    elif "--no-licence-check" not in argv or getattr(sys, "frozen", False):
         from layerwise import licence
         st = licence.status()
         if st.state != "licensed":
@@ -131,4 +146,6 @@ def main(argv: list[str] | None = None) -> int:
 
     rc = app.exec()
     win.shutdown_fix_engine()
+    if demo:
+        QSettings("CDG 3D TECH", APP_NAME).setValue("theme", saved_theme)
     return rc

@@ -260,6 +260,12 @@ class MainWindow(QMainWindow):
         a = QAction("&Licence...", self)
         a.triggered.connect(lambda: self.show_licence())
         h.addAction(a)
+        # DEMO MODE (temporary, Paul 10/12/2026, for showing the software to the team): see restart_demo
+        a = QAction("&Demo: restart as a first-time user", self)
+        a.setToolTip("Closes LayerWise and starts it again the way a new PC sees it: the licence box with the trial "
+                     "offer, the style choice and the welcome card. Your licence and settings are not changed.")
+        a.triggered.connect(self.restart_demo)
+        h.addAction(a)
         a = QAction("&About LayerWise", self)
         a.triggered.connect(self._about)
         h.addAction(a)
@@ -596,13 +602,15 @@ class MainWindow(QMainWindow):
             self.act_wire.blockSignals(False)
 
     # ---- tutorial --------------------------------------------------------------------------------
-    def offer_tutorial(self) -> None:
-        """The welcome card, once per PC (ui/tutorial.py): after the licence box on a first start."""
+    def offer_tutorial(self, demo: bool = False) -> None:
+        """The welcome card, once per PC (ui/tutorial.py): after the licence box on a first start. In a demo it is
+        shown whatever this PC has seen before, and nothing is recorded."""
         from layerwise.ui import tutorial
         s = tutorial.settings()
-        if s.value(tutorial.OFFERED_KEY, ""):
-            return
-        s.setValue(tutorial.OFFERED_KEY, "1")
+        if not demo:
+            if s.value(tutorial.OFFERED_KEY, ""):
+                return
+            s.setValue(tutorial.OFFERED_KEY, "1")
         dlg = tutorial.WelcomeDialog(self)
         if dlg.exec() == QDialog.DialogCode.Accepted:
             self.start_tutorial("window")
@@ -650,8 +658,8 @@ class MainWindow(QMainWindow):
         self._licence_banner(st)
         return st.allowed
 
-    def show_licence(self, first_run: bool = False) -> None:
-        dlg = LicenceDialog(self, first_run=first_run)
+    def show_licence(self, first_run: bool = False, demo: bool = False) -> None:
+        dlg = LicenceDialog(self, first_run=first_run, demo=demo)
         dlg.exec()
         self._licence_banner(licence.status())
 
@@ -1075,12 +1083,28 @@ class MainWindow(QMainWindow):
         self.settings.sync()
         self._restart()
 
-    def _restart(self) -> None:
+    def restart_demo(self) -> None:
+        """DEMO MODE (temporary, Paul 10/12/2026: "relaunches the software like it was installed the first time, so
+        it gives all the prompts for a first time user... to show the software to my team"). Starts a fresh copy
+        with --demo and closes this one. The new copy opens in the light style with no model, shows the licence
+        box as a new PC sees it (the trial offer), then the style choice and the welcome card. Nothing saved on
+        this PC is changed: the licence stays, and the style goes back to the saved one when the demo closes."""
+        ask = QMessageBox.question(
+            self, "Demo mode",
+            "LayerWise will close and start again the way a first-time user sees it: the licence box with the trial "
+            "offer, the style choice, then the welcome card and the tutorial.\n\nYour licence and your settings are "
+            "not changed. The model in the view is closed.\n\nRestart in demo mode?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes)
+        if ask == QMessageBox.StandardButton.Yes:
+            self._restart(extra=["--demo"], keep_model=False)
+
+    def _restart(self, extra: list[str] | None = None, keep_model: bool = True) -> None:
         """Start a fresh copy of the app with the same model and flags, then close this one."""
         import sys
         from PySide6.QtCore import QProcess
-        args = [a for a in sys.argv[1:] if a.startswith("-") and a not in ("--screenshot", "--preview")]
-        if self.model is not None and getattr(self.model, "path", None):
+        args = [a for a in sys.argv[1:] if a.startswith("-") and a not in ("--screenshot", "--preview", "--demo")]
+        args += list(extra or [])
+        if keep_model and self.model is not None and getattr(self.model, "path", None):
             args.append(str(self.model.path))
         if getattr(sys, "frozen", False):
             program, argv = sys.executable, args

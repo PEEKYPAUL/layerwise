@@ -35,7 +35,9 @@ class FixCard(QFrame):
     optionChosen = Signal(str)
     paramsChanged = Signal()
     applyRequested = Signal()
-    applyAllRequested = Signal()
+    applyAllRequested = Signal()                 # first press: show them all and ask
+    applyAllConfirmed = Signal()                 # the answer on the card
+    applyAllCancelled = Signal()
     skipRequested = Signal()
     undoRequested = Signal()
     finishRequested = Signal()
@@ -111,6 +113,26 @@ class FixCard(QFrame):
         row1.addWidget(self.btn_all, 0)
         lay.addLayout(row1)
 
+        # Apply to all asks first (Paul, 10/12/2026: "before you press that the user might be unsure which the apply
+        # all applies to, so it would be good to show them all on the model"): the first press outlines every one
+        # of them on the model and this row takes the place of the three buttons above. It is on the card, not in a
+        # box over the view, so the model can be turned and looked at before answering.
+        row_ask = QHBoxLayout()
+        row_ask.setSpacing(6)
+        self.btn_all_yes = QPushButton("Apply to all")
+        self.btn_all_yes.setToolTip("Apply this fix to every finding outlined on the model.")
+        self.btn_all_yes.clicked.connect(self.applyAllConfirmed.emit)
+        self.btn_all_no = QPushButton("Cancel")
+        self.btn_all_no.setObjectName("Secondary")
+        self.btn_all_no.setToolTip("Go back to this one finding. Nothing is changed.")
+        self.btn_all_no.clicked.connect(self.applyAllCancelled.emit)
+        row_ask.addWidget(self.btn_all_yes, 1)
+        row_ask.addWidget(self.btn_all_no, 0)
+        lay.addLayout(row_ask)
+        self.btn_all_yes.hide()
+        self.btn_all_no.hide()
+        self.asking = False
+
         row2 = QHBoxLayout()
         row2.setSpacing(6)
         self.btn_undo = QPushButton("Undo")
@@ -140,6 +162,7 @@ class FixCard(QFrame):
 
     def show_target(self, index: int, total: int, target: Target, options: list[FixOption], chosen: str,
                     params: dict[str, float], n_similar: int, can_undo: bool) -> None:
+        self.end_ask()
         self.lbl_head.setText(f"SCAN AND FIX   ·   {index + 1} of {total}")
         self.lbl_title.setText(f"Check {target.rule_id}: {target.title}")
         self._set_options(options, chosen)
@@ -154,7 +177,34 @@ class FixCard(QFrame):
         self.show_verdict(None, busy=True)
         self._fit()
 
+    def ask_all(self, n: int, what: str, how: str) -> None:
+        """The second step of Apply to all: every one of the n is outlined on the model; say so and ask."""
+        self.asking = True
+        self.lbl_verdict.setText(f"All {n} are outlined on the model: turn it and look. Apply {what} to all {n}? {how}")
+        self.lbl_verdict.setStyleSheet(f"color: {brand.BLUE}; font-weight: 600;")
+        for b in (self.btn_skip, self.btn_apply, self.btn_all):
+            b.hide()
+        self.btn_all_yes.setText(f"Apply to all {n}")
+        self.btn_all_yes.show()
+        self.btn_all_no.show()
+        for w in (*self._opt_buttons, *self._spins.values()):
+            w.setEnabled(False)
+        self._fit()
+
+    def end_ask(self) -> None:
+        if not self.asking:
+            return
+        self.asking = False
+        self.btn_all_yes.hide()
+        self.btn_all_no.hide()
+        for b in (self.btn_skip, self.btn_apply):
+            b.show()
+        self.btn_all.show()
+        for w in (*self._opt_buttons, *self._spins.values()):
+            w.setEnabled(True)
+
     def show_done(self, n_applied: int, can_undo: bool) -> None:
+        self.end_ask()
         self.lbl_head.setText("SCAN AND FIX   ·   done")
         self.lbl_title.setText("Nothing left to fix on checks 01, 02, 03, 05, 06 and 07.")
         self._set_options([], "")
@@ -317,7 +367,9 @@ class FixWizard(QObject):
         c.optionChosen.connect(self._on_option)
         c.paramsChanged.connect(self._on_params)
         c.applyRequested.connect(self.apply)
-        c.applyAllRequested.connect(self.apply_all)
+        c.applyAllRequested.connect(self.preview_all)
+        c.applyAllConfirmed.connect(self.apply_all)
+        c.applyAllCancelled.connect(self._show_current)
         c.skipRequested.connect(self.skip)
         c.undoRequested.connect(self.undo_last)
         c.finishRequested.connect(self.finish)
@@ -599,6 +651,45 @@ class FixWizard(QObject):
         if self._apply_candidate(c):
             self.win.statusBar().showMessage(f"Applied: {self.log[-1]}")
         self._show_current()
+
+    def preview_all(self) -> None:
+        """The first press of Apply to all: outline every finding it would touch, pull the camera back until they
+        are all in view, and ask on the card. Nothing is changed until the answer; the model can be turned
+        meanwhile. (apply_all itself, called directly, still applies straight away: the tutorial's "Do it for me"
+        and the tests use it.)"""
+        t = self._current()
+        opt = self._opt(self._choice.get(t.kind, "")) if t else None
+        if t is None or opt is None:
+            return
+        similar = [x for x in self.queue if x.kind == t.kind]
+        params = self.card.params() or opt.defaults()
+        tris = [np.asarray(x.finding.triangles, dtype=np.int64) for x in similar
+                if x.finding.triangles is not None and len(x.finding.triangles)]
+        lines = [np.asarray(x.finding.lines, dtype=float).reshape(-1, 2, 3) for x in similar
+                 if x.finding.lines is not None and len(x.finding.lines)]
+        accent = []
+        if t.kind == "bridge":
+            from layerwise.fix import bridges
+            for x in similar:
+                o = next((y for y in options_for(x, self.profile) if y.id == opt.id), None)
+                if o is not None:
+                    accent.append(bridges.outline(x, o.id, params if x.key == t.key else o.defaults()))
+        centres = np.array([np.asarray(x.data["center"], dtype=float) for x in similar])
+        middle = centres.mean(axis=0)
+        radius = float(np.linalg.norm(centres - middle, axis=1).max()) + 15.0
+        all_tris = np.unique(np.concatenate(tris)) if tris else None
+        all_lines = np.vstack(lines) if lines else None
+        severity = max(x.finding.severity for x in similar)
+        self.viewport.clear_candidate()
+        self.viewport.focus_on(all_tris, middle, all_lines, direction=None, radius=radius, severity=severity)
+        self.viewport.highlight(all_tris, None, all_lines, severity=severity,
+                                accent=np.vstack(accent) if accent else None)
+        how = ("Each takes the numbers fitted to its own opening." if opt.fitted else
+               "Each gets the numbers shown above." if opt.params else "")
+        self.card.ask_all(len(similar), opt.label, how)
+        self.win.statusBar().showMessage(
+            f"{len(similar)} findings outlined on the model. Turn it to look, then Apply to all {len(similar)} or Cancel "
+            "on the card.")
 
     def apply_all(self) -> None:
         t = self._current()

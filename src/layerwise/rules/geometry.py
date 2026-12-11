@@ -52,6 +52,36 @@ def on_plate(model: LoadedModel) -> np.ndarray:
     return cached(model, "on_plate", f)
 
 
+class FaceTables:
+    """Which triangles belong to each B-rep face, and which triangles of other faces touch it, looked up in
+    constant time. (Asking the whole mesh `face_ids == f` for every corner of every bridge was a third of check
+    02 on a 90,000 triangle part.)"""
+
+    def __init__(self, model: LoadedModel) -> None:
+        fid = np.asarray(model.face_ids)
+        n = int(fid.max()) + 2 if len(fid) else 1
+        self._order = np.argsort(fid, kind="stable")
+        self._start = np.searchsorted(fid[self._order], np.arange(n))
+        adj = np.asarray(model.mesh.face_adjacency)
+        cross = fid[adj[:, 0]] != fid[adj[:, 1]]
+        own = np.concatenate([fid[adj[cross, 0]], fid[adj[cross, 1]]])
+        other = np.concatenate([adj[cross, 1], adj[cross, 0]])
+        o = np.argsort(own, kind="stable")
+        self._nbr = other[o]
+        self._nbr_start = np.searchsorted(own[o], np.arange(n))
+
+    def tris(self, f: int) -> np.ndarray:
+        return self._order[self._start[f]:self._start[f + 1]]
+
+    def touching(self, f: int) -> np.ndarray:
+        """Triangles of other faces that share an edge with face f."""
+        return self._nbr[self._nbr_start[f]:self._nbr_start[f + 1]]
+
+
+def face_tables(model: LoadedModel) -> FaceTables:
+    return cached(model, "face_tables", lambda: FaceTables(model))
+
+
 def downward(model: LoadedModel) -> np.ndarray:
     """Faces that are not clearly facing up (vertical walls included)."""
     return model.mesh.face_normals[:, 2] < 1e-4

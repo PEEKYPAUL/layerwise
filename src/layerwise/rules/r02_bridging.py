@@ -19,7 +19,7 @@ import numpy as np
 
 from layerwise.model import LoadedModel
 from layerwise.rules.base import Finding, PrinterProfile, Rule, RuleResult, Severity, worst_of
-from layerwise.rules.geometry import ceilings
+from layerwise.rules.geometry import ceilings, face_tables
 
 SPAN_SLACK_MM = 0.05
 SLIVER_MM = 0.3     # a flat underside narrower than this is less than a printed line: not listed
@@ -101,7 +101,7 @@ class BridgingRule(Rule):
                 group = "{n} short lips, {lo:.1f} to {hi:.1f} mm"
                 advice = "{area:.0f} mm² in {n} places hangs a line or two out. The edges droop a little, nothing falls."
             elif c.kind == "bridge":
-                strip = None if c.corner else bridge_spans(model, c)
+                strip = None if c.corner else _spans_of(model, c)
                 if strip:
                     # a straight strip: one finding for each free span between its supports, and every one that is
                     # flagged (amber or red) with something to stand a corner on is a target for Scan and Fix
@@ -196,6 +196,17 @@ def _band(span: float, profile: PrinterProfile) -> tuple[Severity, str]:
     return Severity.FAIL, (f"Too long to bridge (over {profile.bridge_limit_mm:.0f} mm): it will sag or fall. Put a "
                            "corner under each end, 45° where there is room (Scan and Fix), add a rib, support it, or "
                            "re-orient.")
+
+
+def _spans_of(model: LoadedModel, c) -> list[dict] | None:
+    """bridge_spans, worked out once per model and ceiling: check 08 runs this rule too, and the wizard runs it
+    again after every fix it tries."""
+    from layerwise.rules.geometry import cached
+    store = cached(model, "bridge_spans", dict)
+    key = id(c)
+    if key not in store:
+        store[key] = bridge_spans(model, c)
+    return store[key]
 
 
 def bridge_spans(model: LoadedModel, c) -> list[dict] | None:
@@ -412,7 +423,7 @@ def _side_plane(model: LoadedModel, nbr: np.ndarray, lengths: np.ndarray):
         return None
     n2 = normal[:2] / np.linalg.norm(normal[:2])
     V, F = model.mesh.vertices, model.mesh.faces
-    P = V[np.unique(F[np.flatnonzero(model.face_ids == best)])][:, :2]
+    P = V[np.unique(F[face_tables(model).tris(int(best))])][:, :2]
     return n2, float(np.median(P @ n2))
 
 
@@ -476,8 +487,8 @@ def _corner(model: LoadedModel, f: int, axis: np.ndarray, across: np.ndarray, z:
     good as level), so the distance is measured from `at`, not taken as the corner's own width."""
     mesh = model.mesh
     V, F = mesh.vertices, mesh.faces
-    inset = model.face_ids == f
-    tris = np.flatnonzero(inset)
+    tables = face_tables(model)
+    tris = tables.tris(f)
     P = V[np.unique(F[tris])]
     if abs(float(P[:, 2].max()) - z) > 0.05:
         return None
@@ -488,10 +499,7 @@ def _corner(model: LoadedModel, f: int, axis: np.ndarray, across: np.ndarray, z:
     normals = mesh.face_normals[tris]
     if normals[:, 2].max() > 0.05 or np.abs(normals @ across).max() > 0.1:
         return None                                       # it turns upward, or it is not straight across the wall
-    adj = mesh.face_adjacency
-    a_in, b_in = inset[adj[:, 0]], inset[adj[:, 1]]
-    rows = a_in ^ b_in
-    other = np.where(a_in[rows], adj[rows, 1], adj[rows, 0])
+    other = tables.touching(f)
     nb = mesh.face_normals[other]
     jamb = other[(np.abs(nb[:, 2]) <= 0.1) & (np.abs(nb @ axis) > 0.9)]
     if len(jamb) == 0:
@@ -587,5 +595,5 @@ def _whole_faces(model: LoadedModel, tris: np.ndarray) -> np.ndarray:
     """Every triangle of the B-rep faces these triangles belong to (the triangles themselves on a mesh)."""
     if model.face_ids is None:
         return np.asarray(tris)
-    fids = np.unique(model.face_ids[tris])
-    return np.flatnonzero(np.isin(model.face_ids, fids))
+    tables = face_tables(model)
+    return np.concatenate([tables.tris(int(f)) for f in np.unique(model.face_ids[tris])])

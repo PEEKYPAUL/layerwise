@@ -46,6 +46,22 @@ class LoadedModel:
                                                              # kept in the same frame as the mesh
     _brep_faces: list | None = field(default=None, repr=False)
 
+    def __post_init__(self) -> None:
+        self._freeze()
+
+    def _freeze(self) -> None:
+        """Tell the mesh its data will not change, so it stops checking.
+
+        trimesh keeps normals, adjacency, areas and the rest in a cache and, on EVERY read of one, re-hashes the
+        vertex and face arrays to see whether they changed: 1.5 ms a read on a 90,000 triangle part, and any
+        arithmetic on an array it handed out marks it for another hash. The checks read those properties
+        thousands of times: on Paul's filter housing (10/12/2026, "the software was running a bit slow") the
+        hashing alone was 5 to 6 s of each of checks 01, 02 and 08, every time they ran, and they run again
+        after every fix. A loaded model's mesh is never edited in place except by `transform`, which thaws it,
+        moves it and freezes it again; every other change builds a new model. Holding the cache's own lock is
+        how trimesh itself skips the check inside its `with mesh._cache:` blocks."""
+        self.mesh._cache._lock = max(int(getattr(self.mesh._cache, "_lock", 0)), 1)
+
     # ---- convenience -------------------------------------------------------------
     @property
     def name(self) -> str:
@@ -66,11 +82,14 @@ class LoadedModel:
     def transform(self, matrix: np.ndarray) -> None:
         """Rotate/move the model (4x4), re-seat it on the plate, and keep the B-rep face data in step."""
         m = np.asarray(matrix, dtype=float)
+        self.mesh._cache._lock = 0                   # thaw: the mesh is about to move (see _freeze)
         self.mesh.apply_transform(m)
         zmin = float(self.mesh.bounds[0][2])
         shift = np.array([0.0, 0.0, -zmin])
         if abs(zmin) > 1e-9:
             self.mesh.apply_translation(shift)
+        self.mesh._cache.verify()                    # drop whatever was cached for the old position
+        self._freeze()
         R = m[:3, :3]
         for info in self.faces.values():
             if info.normal is not None:

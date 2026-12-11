@@ -14,13 +14,18 @@ from layerwise import APP_NAME, licence
 class LicenceDialog(QDialog):
     """Returns Accepted when the app may run (trial started or still running, or a key activated)."""
 
-    def __init__(self, parent: QWidget | None = None, first_run: bool = False) -> None:
+    def __init__(self, parent: QWidget | None = None, first_run: bool = False, demo: bool = False) -> None:
         super().__init__(parent)
         self.setWindowTitle(f"{APP_NAME} licence")
         self.setModal(True)
         self.setMinimumWidth(560)
         self.mid = licence.machine_id()
         self.status = licence.status()
+        # DEMO MODE (temporary, Paul 10/12/2026): the box as a brand-new PC sees it, the trial offer and all,
+        # while the real licence on this PC is neither read out nor touched
+        self.demo = demo
+        if demo:
+            self.status = licence.Status("none")
 
         lay = QVBoxLayout(self)
         lay.setSpacing(10)
@@ -122,6 +127,9 @@ class LicenceDialog(QDialog):
         self.lbl_status.setTextFormat(Qt.TextFormat.RichText)
 
     def _start_trial(self) -> None:
+        if self.demo:
+            self.accept()                      # nothing is recorded in a demo
+            return
         self.status = licence.start_trial()
         self.accept()
 
