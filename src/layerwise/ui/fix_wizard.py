@@ -670,6 +670,11 @@ class FixWizard(QObject):
             return
         self.card.show_verdict(None, busy=True)
         QApplication.processEvents()
+        # Fit the card again now its new tabs and number boxes have been laid out: sized before that, it came out
+        # two or three lines short and the description was cut off until the verdict arrived, which is twenty
+        # seconds on a quarter-million-triangle part (the built app's own picture of the wedge card, 11/12/2026)
+        self.card._fit()
+        QApplication.processEvents()
         params = self.card.params() or opt.defaults()
         self._params[(t.kind, opt.id)] = params
         c = self._candidate(t, opt, params)
