@@ -41,7 +41,7 @@ Proprietary software, all rights reserved: see [LICENSE](LICENSE).
 
 The repair wizard, 0.5.0 (phase 1 of [docs/ROADMAP.md](docs/ROADMAP.md)). STEP files only: the fixes edit the
 solid's faces, and a mesh has none to edit, so the button only appears for a STEP model. Press **Scan and fix**
-(or Ctrl+F) and the wizard queues every flagged finding of checks 03, 05, 06 and 07, the round bosses and flared lips of check 01, and the lips of check 02,
+(or Ctrl+F) and the wizard queues every flagged finding of checks 03, 05, 06 and 07, the round bosses and flared lips of check 01, and the lips, bridges and cantilevers of check 02,
 flies the camera to each one, marks it (its faces tinted in the finding's colour and outlined, drawn on an overlay
 layer so the mark reads through the model and the preview from any angle, 0.5.14), and shows a card at the bottom-right of the view with the ways to fix it as tabs. A fix that adds
 material (a chamfer under a lip, a chamfer or fillet in a recovered corner) is first checked for clearance (0.6.1,
@@ -52,7 +52,8 @@ slicer's support; Apply to all skips it and carries on. The chosen option is cut
 a copy of the solid straight away and drawn, in blue, over the faint original; the card says whether the check
 would clear. The numbers an option takes (an oversize amount, a step thickness) sit under the tabs. **Apply** cuts
 it into the model and re-runs every check; **Skip** leaves it; **Apply to all N similar** repeats the choice over the
-rest of that kind; **Undo** puts the previous solid back; **Finish** asks whether to export the STEP now or go back to
+rest of that kind and **Skip all N similar** leaves them all; **Back** returns to what was skipped last and **Forward**
+skips it again (0.6.12); **Undo** puts the previous solid back; **Finish** asks whether to export the STEP now or go back to
 the view with the fixes in place; **Export STEP** (bottom right of the viewport, Ctrl+S, also in the File menu) writes
 `name_fixed.step` next to the original at any time
 and lists what changed, ready to copy into your CAD (the exported file is a plain solid with no feature tree, so
@@ -71,6 +72,7 @@ The options, every one a boolean cut by OpenCascade (`src/layerwise/fix/holes.py
 | 02 Lip (0.5.13) | A flat strip hanging out sideways from a plane wall, held along its whole inner edge (the wall under it) and free along its outer edge, closed at its ends or not: the overhanging top of a perimeter wall, a flange along a rim, the proud part of a wall thicker above than below. Read off the ceiling's boundary (`rules/r02_bridging.py`, `lip_geometry`): the inner and outer edges must both be straight, the wall under the inner edge vertical, and the strip narrower than a quarter of its length (`src/layerwise/fix/lips.py`). **Chamfer underneath** (one fuse of a triangular prism the lip's full length: a flat face from the lip's outer bottom edge down to the wall at the chosen angle, 45° by default and up to what the wall's height allows, so the overhang prints as a chamfer; the lip's top, its outer face and the wall below the chamfer are untouched; recommended), **Trim the lip flush** (one cut; the outer face moves in by the lip's width). The prism runs 0.3 mm past the wall, into the lip and into a buttress at a closed end, the cowl's lesson, so the fuse never silently does nothing. |
 | 02 Bridge (0.6.8 to 0.6.10) | A flat ceiling anchored at both ends and longer than the profile's 20 mm clean span (amber to 40 mm, red beyond): the top of a window or slot through a wall, the roof of a pocket open at the front. A target is one free span of a straight strip (`rules/r02_bridging.py`, `bridge_spans`): a stretch with a free edge down each side, from one support to the next, where a support is a wall standing under the strip or a stretch held along a long edge. Under each end there must be an upright wall, or a rounded corner that runs down into one (any surface that starts level with the ceiling, faces down or sideways all the way and runs straight across the wall; the housing's slots end in a spline corner the translator wrote as a general surface). The arm of a T that runs into the other arm hangs from it and is listed with no fix until that arm has its corners. **Corners** (one fuse of a prism across the full width: a gusset under each end, with two numbers, the flat left in the middle and the corner's angle from the ceiling; recommended), **Peak** (the two slopes meet in the middle, nothing left to bridge). The numbers a card opens with are fitted to that opening: 20 mm of flat at 45° where the wall under the bridge is tall enough, else 45° with as little flat as fits up to 40 mm (the bridge goes amber), else 40 mm with the steepest angle that still stands on the wall (the slopes are then an overhang check 01 marks, and the card says at what angle). A corner taller than its wall is refused with the angle that would fit, and is drawn cut off at the wall's bottom, never below the plate. At a rounded corner the prism runs through the fillet to the wall behind. Refused too where it would cover a hole or slot in the wall (`src/layerwise/fix/bridges.py`). |
 | 02 Off the plate (0.6.9) | A flat underside within 1 mm of the plate with nothing under it: the part's bottom is not flat there (copies of a module placed a fraction of a millimetre out of level). **Extend to the plate** (each B-rep face of it is extruded straight down to the plate and fused on, starting 0.3 mm inside the wall; `src/layerwise/fix/plate.py`). |
+| 02 Cantilever (0.6.12) | A flat face hanging out from a wall on one straight edge with nothing under the rest: a tab, the flat under a boss, a shelf. It must be a single plane of the solid. **Wedge underneath** (a 45° slope from the face's outer edge down and back to the wall, its sides the face's own outline carried straight down; the wall is measured with rays level by level, so it can be any surface and lean away, and the wedge's back is buried in it). Refused, and left for support, where the wall under the shelf has an opening, where the shelf has a window through it, where the wall leans away faster than the slope, or where it is too thin or too curved to fuse into. The slope can be set from 45° to 70°. |
 | 03 Fillet under an overhang (0.5.1) | All three start by removing the fillet's faces with the kernel's defeaturing, which extends the faces either side until they meet on a sharp edge (`src/layerwise/fix/fillets.py`). **Chamfer** (a 45° chamfer on that edge, the fillet's size by default; recommended), **Smaller fillet** (a new radius; the check still flags it and the flat left behind can read as a cantilever on 02), **Remove** (the sharp corner). Curved (torus) fillets take the same options; where the kernel's defeaturing will not remove a ring (it hands the solid back untouched, which the code now detects), **Chamfer** falls back to fusing a revolved triangle into the corner instead, which holds the whole cove, so no removal is needed (0.5.10). |
 | 05 Drafted wall (0.5.2, fillets and chamfers 0.5.4) | The kernel's draft-angle operation turns the wall vertical about a horizontal pivot line and re-trims the faces either side (`src/layerwise/fix/drafts.py`). **From the bottom edge** (the bottom edge stays put, the top moves, the footprint on the plate is unchanged; recommended), **From the top edge** (the top edge stays put, the bottom moves, the top face keeps its size). The card says how far the moving edge goes and what the wall meets along its edges. A wall that meets fillets or chamfers (corner fillets, a filleted or chamfered top, a fillet at its base, a filleted pocket floor) has them lifted off first with the kernel's defeaturing, together with every blend they run into, is straightened, and gets them back; the pivot is the wall's true bottom or top edge once the fillets are gone. A fillet or chamfer on the wall's own bottom or top keeps its line on the flat face it sits on, so it comes back bigger or smaller to meet the moved edge (0.5.5; the card says the new radius); corner fillets between two walls keep their radius. |
 
@@ -381,6 +383,7 @@ src/layerwise/
 assets/             layerwise.ico + branding/ (SVG + PNG logo and icon) + ui/ (arrow icons)
 installer/          layerwise.iss (Inno Setup); layerwise.spec + build.cmd at the root
 tools/              make_branding.py, make_engine.py (the slicing engine bundle), make_cheatsheet.py (hover-tip pictures),
+                    train_part.py (training mode: one customer STEP through Scan and fix, every option tried),
                     make_licence.py, licence_maker.py
 assets/cheatsheet/  rule_01.png .. rule_10.png, the cheat-sheet panels the hover tip shows
 engine/             the bundled slicing engine (git-ignored; made by tools/make_engine.py)
@@ -391,7 +394,7 @@ docs/ROADMAP.md     where the app goes next: the Scan and fix wizard, phased
 
 ## Status and next steps
 
-As of 11/12/2026 (0.6.11, installer built 11/12): all ten checks, the orientation tools, reports, themes,
+As of 11/12/2026 (0.6.12 in source; 0.6.11 is the installer Paul has): all ten checks, the orientation tools, reports, themes,
 view cube, the hover tips with the cheat-sheet pictures, View > UI size, licensing, the Licence Maker, the G-code
 preview (with the slicing engine inside the installer) and now Scan and fix for holes are built and verified on the
 ten generated test parts; everything up to 0.5.15 on real parts too, and 0.6.11 is what Paul has installed (11/12).
@@ -501,6 +504,37 @@ re-freezes), the bridge spans are worked out once per model, and face lookups go
 the ten checks take 2.1 s from cold where they took 23 s, and one fix about 5 s where it took 12 to 17; check_fix
 over all 17 parts runs in 48 s. The tutorial walks are no longer run on every build, only when something they
 drive changes (Paul's call).
+
+0.6.12 (11/12/2026) is the first round of **training mode** (Paul: "I will pass you a model to improve the Scan
+and Fix features"): a moulded trim printed on its long edge, 250,000 triangles, a freeform skin with clip frames,
+tabs and screw bosses standing out of the inside of it. The wizard offered eight things on it, six R0.2 to R0.6
+fillets and two drafted walls, and the kernel refused every option on all eight; the seventeen cantilevers that
+are the part's real trouble were not offered at all. `tools/train_part.py <part.step>` is the scan behind that
+sentence: every option on every target, built through the fix engine as the window builds them, with the
+refusals listed (`--apply` then applies the recommended option to each in turn). Four changes came out of it.
+(1) **Check 03 passes a fillet smaller than a printed line.** The band of a fillet past the overhang limit
+steps out r x cos(limit) sideways, 0.1 mm for R0.2 at 0.2 mm layers; under one line width nothing hangs and it
+prints as a square corner either way, so it is listed as fine ("too small to matter") and is no longer a target.
+(2) **A wedge under a cantilever** (`src/layerwise/fix/shelves.py`): a flat face hanging from one straight edge
+(check 02's "cantilever", when it is a single plane of the solid) gets "Wedge underneath", a 45° slope from its
+outer edge down and back to the wall, its sides the face's own outline carried straight down. The wall is
+measured with rays, level by level, not assumed: the trim's walls are freeform and lean 20 to 55 degrees away
+under the tabs, so the wedge follows the wall down until its slope has run into it, with its back buried in the
+wall behind. It is refused, and the shelf left for support, where the wall has an opening under the shelf, where
+the shelf itself has a window through it, where the wall leans away faster than the slope, or where the wall is
+too thin or too curved to fuse into; a face held along more than one edge (the flat under a round boss) is tried
+from each. On the trim five tabs and boss flats take their wedges, one after another, and the two clip frames
+with windows are refused. New test parts `dfam_test_shelf.step` (a plain tab, one with cut corners, one off a
+leaning wall) and `dfam_test_shelf_window.step` (refused); the bracket and the shelf-over-hole part refuse theirs
+(holes in the wall under the shelf), and on the tutorial bracket the wedge under the shelf takes the R6 fillet
+with it. (3) **A drafted wall on a freeform skin says so**: the kernel cannot re-trim a styled surface against a
+turned wall, and the card now reads "grows out of a freeform surface ... Left as it is" where it read "the
+kernel could not build this option here". (4) Paul's two asks for the card: **Skip all N similar**, beside Apply
+to all, leaves every remaining finding of that kind in one press, and **Back** / **Forward** walk the skips: Back
+returns to the finding skipped last (the first of a group after Skip all, or after an Apply to all that refused
+some), Forward skips it again, and a new Skip or Apply ends the Forward history as a browser's does. Found on the
+way and not fixed: this part written to STEP and read back, with no fix applied, comes back a valid solid whose
+mesh has 245 open edges on one freeform face (2 as loaded).
 
 First real part (20/10/2026, a 35k-triangle STL): the installed 0.1.0 sat at "operation 10" for ever. The frozen
 build was missing the `embreex` package metadata that its import reads, so trimesh fell back without a word to its

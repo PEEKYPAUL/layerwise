@@ -4,8 +4,16 @@ A concave fillet that sits under an overhang runs from vertical to horizontal, s
 always past the overhang limit: it needs support and gets scarred when the support comes off. A
 45 degree chamfer in the same place prints clean. Internal fillets where walls meet, and fillets
 that face upwards, are fine and spread load, so they are reported as OK.
+
+A fillet smaller than the printer can draw is reported as OK too (the first training part, 11/12/2026: a moulded trim
+with an R0.2 edge break on every corner, six of them listed as failing and offered a chamfer the kernel could not
+build). The part of a fillet that runs past the overhang limit steps out r x cos(limit) sideways: 0.1 mm for R0.2
+at 0.2 mm layers, where a printed line is 0.45 mm wide. Under one line width nothing hangs; the slicer prints the
+corner square whatever the model says, and a chamfer in its place would print the same.
 """
 from __future__ import annotations
+
+import math
 
 import numpy as np
 
@@ -15,6 +23,16 @@ from layerwise.rules.geometry import boundary_dihedral, cylinders, overhang_angl
 from layerwise.rules.r01_overhang import thresholds
 
 FILLET_MAX_EDGE_DEG = 30.0   # a blend meets its neighbours tangent; past this it is the wall of a hole, slot or pocket
+
+
+def fillet_reach(radius: float, limit_deg: float) -> float:
+    """How far sideways the part of a quarter-round fillet past the overhang limit steps out, in mm."""
+    return float(radius) * math.cos(math.radians(limit_deg))
+
+
+def small_fillet(radius: float, limit_deg: float, profile: PrinterProfile) -> bool:
+    """A fillet whose failing band is narrower than one printed line: nothing hangs, nothing to fix."""
+    return fillet_reach(radius, limit_deg) < profile.line_width_mm
 
 
 class ChamferVsFilletRule(Rule):
@@ -45,7 +63,16 @@ class ChamferVsFilletRule(Rule):
             else:
                 worst_angle = float(angle[c.tris][down].max())
                 kind, group = "fillet under an overhang", "{n} fillets under overhangs, R{lo:.1f} to R{hi:.1f}"
-                if worst_angle > limit_deg:
+                if worst_angle > safe_deg and small_fillet(c.radius, limit_deg, profile):
+                    sev = Severity.OK
+                    title = f"R{c.radius:.1f} fillet under an overhang, too small to matter"
+                    detail = (f"{c.length:.0f} mm long. It steps out {fillet_reach(c.radius, limit_deg):.2f} mm past the "
+                              f"limit, less than one {profile.line_width_mm:g} mm printed line: it prints as a square "
+                              "corner either way. Nothing to change.")
+                    kind, group = "small fillet", "{n} small fillets under overhangs, R{lo:.1f} to R{hi:.1f}"
+                    advice = ("{area:.0f} mm² in all, each smaller than one printed line. They print as square corners "
+                              "either way. Nothing to change.")
+                elif worst_angle > limit_deg:
                     sev = Severity.FAIL
                     n_bad += 1
                     title = f"R{c.radius:.1f} fillet under an overhang, runs to {worst_angle:.0f}°"
@@ -108,6 +135,8 @@ class ChamferVsFilletRule(Rule):
                     continue                                                    # convex: a round-over
                 worst_angle = float(angle[tris][down].max())
                 sev = Severity.FAIL if worst_angle > limit_deg else Severity.WARN if worst_angle > safe_deg else Severity.OK
+                if sev != Severity.OK and small_fillet(info.radius or 0.0, limit_deg, profile):
+                    sev = Severity.OK                                           # under a line width: nothing hangs
                 if sev != Severity.OK:
                     n_bad += sev == Severity.FAIL
                     cats[tris] = int(sev)

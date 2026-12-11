@@ -29,39 +29,48 @@ WIZARD = ("01", "02", "03", "05", "06", "07")
 EXPECT_CLEARS = {"teardrop": True, "diamond": True, "oversize": False, "steps": True, "countersink": True,
                  "chamfer": True, "fillet": False, "remove": True, "top": True, "bottom": True,
                  "square": True, "flat": True, "fill": True, "extend": True, "trim": True,
-                 "chamfer_under": True, "trim_lip": True, "corners": True, "peak": True, "fill": True}
+                 "chamfer_under": True, "trim_lip": True, "corners": True, "peak": True, "fill": True,
+                 "wedge": True}
 # Where a part's geometry changes what an option can do: the low window's corners only bring the bridge to amber
 EXPECT_HERE = {"dfam_test_window_low.step": {"corners": False}}
-ONE_OPTION = {"off the plate"}                     # kinds with a single way to fix them
-# Targets that only appear once another is fixed: the stem of the T hangs from the arm until the arm has its corners
-LATER = {"dfam_test_window_tee.step": 1}
+ONE_OPTION = {"off the plate", "cantilever"}       # kinds with a single way to fix them
+# Targets that only appear once another is fixed: the stem of the T hangs from the arm until the arm has its corners.
+# And one that goes when another is fixed: the wedge under the tutorial bracket's shelf buries the fillet under it.
+LATER = {"dfam_test_window_tee.step": 1, "dfam_test_tutorial.step": -1}
 MAY_REDDEN = {"remove": {"02"}, "fillet": {"02"}, "square": {"02"}, "flat": {"02"},    # options whose note admits a knock-on finding
               "trim": {"10"}}                                                           # a thin skin cut flat gets a feather edge inside
 # (kind, option) pairs the clearance check refuses on a part: a feature behind the fix (Paul, 08/12/2026, the tutorial
 # bracket's lip runs over the wall's hole, slot and boss bore). The option must come back not built, naming it.
 # A bridge's corners are refused the same way when the wall under it is too low for them (the low window).
+# A wedge under a shelf is refused the same way when the wall under it has a hole in it (the bracket's two holes).
 BLOCKED = {"dfam_test_tutorial.step": {("lip", "chamfer_under")},
-           "dfam_test_shelf_hole.step": {("fillet under an overhang", "chamfer"), ("fillet under an overhang", "fillet")},
+           "dfam_test_bracket.step": {("cantilever", "wedge")},
+           "dfam_test_shelf_hole.step": {("fillet under an overhang", "chamfer"), ("fillet under an overhang", "fillet"),
+                                         ("cantilever", "wedge")},
+           "dfam_test_shelf_window.step": {("cantilever", "wedge")},     # a window through the shelf itself
            "dfam_test_window_low.step": {("bridge", "peak")}}
 PARTS = {
     "dfam_test_holes.step": ["horizontal hole", "floating hole"],
     "dfam_test_fillet.step": ["fillet under an overhang"],
     "dfam_test_draft.step": ["drafted wall"] * 4,
-    "dfam_test_bracket.step": ["horizontal hole"] * 4 + ["floating hole"] * 2,
+    "dfam_test_bracket.step": ["cantilever"] + ["horizontal hole"] * 4 + ["floating hole"] * 2,
     "dfam_test_draft_complex.step": ["drafted wall"] * 14,
     "dfam_test_boss.step": ["round boss on its side", "horizontal hole"],
     "dfam_test_bellmouth.step": ["flared lip"],
     "dfam_test_slot.step": ["horizontal slot", "horizontal slot", "curved fillet"],
     "dfam_test_lip.step": ["lip", "lip"],
     "dfam_test_tutorial.step": ["drafted wall"] * 4 + ["floating hole", "horizontal hole", "horizontal hole",
-                                "round boss on its side", "horizontal slot", "lip", "fillet under an overhang"],
-    "dfam_test_shelf_hole.step": ["fillet under an overhang", "horizontal hole"],
+                                "round boss on its side", "horizontal slot", "lip", "fillet under an overhang",
+                                "cantilever"],
+    "dfam_test_shelf_hole.step": ["fillet under an overhang", "horizontal hole", "cantilever"],
     "dfam_test_window.step": ["bridge", "bridge", "bridge"],
     "dfam_test_window_low.step": ["bridge"],
     "dfam_test_window_round.step": ["bridge"],
     "dfam_test_window_mid.step": ["bridge", "bridge"],
     "dfam_test_window_tee.step": ["bridge"],
     "dfam_test_offplate.step": ["off the plate"],
+    "dfam_test_shelf.step": ["cantilever"] * 3,
+    "dfam_test_shelf_window.step": ["cantilever"],
 }
 
 
@@ -102,6 +111,7 @@ def clean(res, left: dict[str, int] | None = None) -> bool:
             and count_flagged(res["05"], "drafted wall") == 0 and count_flagged(res["02"], "lip") == left.get("lip", 0)
             and fixable(res["02"], "bridge") == left.get("bridge", 0)
             and fixable(res["02"], "off the plate") == 0
+            and fixable(res["02"], "cantilever") == left.get("cantilever", 0)
             and res["07"].worst <= Severity.WARN)
 
 

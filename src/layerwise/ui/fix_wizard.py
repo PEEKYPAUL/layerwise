@@ -10,6 +10,11 @@ For each: fly to it, show the options, preview the chosen one as a solid over th
 the check would clear. Apply swaps the model and re-runs every check; Skip leaves it; Apply to all similar repeats
 the choice over the rest of that kind; Undo pops the last applied solid; Finish writes name_fixed.step next to the
 original and lists what changed.
+
+Skip all similar leaves every remaining finding of that kind in one press, and Back / Forward walk the skips (Paul,
+11/12/2026: "if you press skip by mistake you can go back to the previous scan and fix pane"): Back returns to the
+finding skipped last, or to the first of a group that Skip all (or an Apply to all that refused some) left; Forward
+skips it again. Like a browser's, the Forward history ends when something new is skipped or applied.
 """
 from __future__ import annotations
 
@@ -39,6 +44,9 @@ class FixCard(QFrame):
     applyAllConfirmed = Signal()                 # the answer on the card
     applyAllCancelled = Signal()
     skipRequested = Signal()
+    skipAllRequested = Signal()
+    backRequested = Signal()
+    forwardRequested = Signal()
     undoRequested = Signal()
     finishRequested = Signal()
     closeRequested = Signal()
@@ -108,10 +116,20 @@ class FixCard(QFrame):
         self.btn_all.setObjectName("Secondary")
         self.btn_all.setToolTip("Apply this option, with these numbers, to every remaining finding of the same kind.")
         self.btn_all.clicked.connect(self.applyAllRequested.emit)
+        self.btn_skip_all = QPushButton("Skip all similar")
+        self.btn_skip_all.setObjectName("Secondary")
+        self.btn_skip_all.setToolTip("Leave every remaining finding of this kind as it is. Back brings them back.")
+        self.btn_skip_all.clicked.connect(self.skipAllRequested.emit)
         row1.addWidget(self.btn_skip, 0)
         row1.addWidget(self.btn_apply, 1)
-        row1.addWidget(self.btn_all, 0)
         lay.addLayout(row1)
+        # the two "all similar" buttons side by side under the single ones (Paul, 11/12/2026: a Skip all to go with
+        # Apply to all); the row is only there when the queue holds more than one finding of this kind
+        row_sim = QHBoxLayout()
+        row_sim.setSpacing(6)
+        row_sim.addWidget(self.btn_skip_all, 1)
+        row_sim.addWidget(self.btn_all, 1)
+        lay.addLayout(row_sim)
 
         # Apply to all asks first (Paul, 10/12/2026: "before you press that the user might be unsure which the apply
         # all applies to, so it would be good to show them all on the model"): the first press outlines every one
@@ -139,10 +157,20 @@ class FixCard(QFrame):
         self.btn_undo.setObjectName("Secondary")
         self.btn_undo.setToolTip("Put back the solid as it was before the last Apply.")
         self.btn_undo.clicked.connect(self.undoRequested.emit)
+        self.btn_back = QPushButton("Back")
+        self.btn_back.setObjectName("Secondary")
+        self.btn_back.setToolTip("Go back to the finding you skipped last (after Skip all: to the first of them).")
+        self.btn_back.clicked.connect(self.backRequested.emit)
+        self.btn_fwd = QPushButton("Forward")
+        self.btn_fwd.setObjectName("Secondary")
+        self.btn_fwd.setToolTip("Skip it again and return to where you were before Back.")
+        self.btn_fwd.clicked.connect(self.forwardRequested.emit)
         self.btn_finish = QPushButton("Finish...")
         self.btn_finish.setObjectName("Secondary")
         self.btn_finish.setToolTip("Write the fixed model to a STEP file next to the original and list what changed.")
         self.btn_finish.clicked.connect(self.finishRequested.emit)
+        row2.addWidget(self.btn_back, 0)
+        row2.addWidget(self.btn_fwd, 0)
         row2.addWidget(self.btn_undo, 0)
         row2.addStretch(1)
         row2.addWidget(self.btn_finish, 0)
@@ -161,7 +189,8 @@ class FixCard(QFrame):
             f"QFrame#FixCard QPushButton:checked {{ background: {brand.NAVY}; color: white; }}")
 
     def show_target(self, index: int, total: int, target: Target, options: list[FixOption], chosen: str,
-                    params: dict[str, float], n_similar: int, can_undo: bool) -> None:
+                    params: dict[str, float], n_similar: int, can_undo: bool, can_back: bool = False,
+                    can_fwd: bool = False) -> None:
         self.end_ask()
         self.lbl_head.setText(f"SCAN AND FIX   ·   {index + 1} of {total}")
         self.lbl_title.setText(f"Check {target.rule_id}: {target.title}")
@@ -172,8 +201,12 @@ class FixCard(QFrame):
         self.btn_all.setVisible(n_similar > 1)
         self.btn_all.setText(f"Apply to all {n_similar} similar")
         self.btn_all.setEnabled(False)
+        self.btn_skip_all.setVisible(n_similar > 1)
+        self.btn_skip_all.setText(f"Skip all {n_similar} similar")
         self.btn_skip.setEnabled(True)
         self.btn_undo.setEnabled(can_undo)
+        self.btn_back.setEnabled(can_back)
+        self.btn_fwd.setEnabled(can_fwd)
         self.show_verdict(None, busy=True)
         self._fit()
 
@@ -182,7 +215,7 @@ class FixCard(QFrame):
         self.asking = True
         self.lbl_verdict.setText(f"All {n} are outlined on the model: turn it and look. Apply {what} to all {n}? {how}")
         self.lbl_verdict.setStyleSheet(f"color: {brand.BLUE}; font-weight: 600;")
-        for b in (self.btn_skip, self.btn_apply, self.btn_all):
+        for b in (self.btn_skip, self.btn_apply, self.btn_all, self.btn_skip_all):
             b.hide()
         self.btn_all_yes.setText(f"Apply to all {n}")
         self.btn_all_yes.show()
@@ -200,10 +233,11 @@ class FixCard(QFrame):
         for b in (self.btn_skip, self.btn_apply):
             b.show()
         self.btn_all.show()
+        self.btn_skip_all.show()
         for w in (*self._opt_buttons, *self._spins.values()):
             w.setEnabled(True)
 
-    def show_done(self, n_applied: int, can_undo: bool) -> None:
+    def show_done(self, n_applied: int, can_undo: bool, can_back: bool = False, can_fwd: bool = False) -> None:
         self.end_ask()
         self.lbl_head.setText("SCAN AND FIX   ·   done")
         self.lbl_title.setText("Nothing left to fix on checks 01, 02, 03, 05, 06 and 07.")
@@ -217,8 +251,11 @@ class FixCard(QFrame):
         self.lbl_verdict.setText("")
         self.btn_apply.setEnabled(False)
         self.btn_all.setVisible(False)
+        self.btn_skip_all.setVisible(False)
         self.btn_skip.setEnabled(False)
         self.btn_undo.setEnabled(can_undo)
+        self.btn_back.setEnabled(can_back)
+        self.btn_fwd.setEnabled(can_fwd)
         self._fit()
 
     def show_verdict(self, cand: Candidate | None, busy: bool = False) -> None:
@@ -356,6 +393,11 @@ class FixWizard(QObject):
         # fix can move it: squaring the boss shifted the centre of the hole through it 1.8 mm along its axis, and
         # Oversize moved it back, so the oversized hole came round again (the tutorial walk, 09/12/2026).
         self._dealt: list[Target] = []
+        # What Back and Forward walk: each entry is the findings one press left as they are (one for Skip, the lot
+        # for Skip all, the refused ones of an Apply to all). Back takes the newest group out of the dealt-with
+        # set again and shows its first finding; Forward puts it back.
+        self._back: list[list[Target]] = []
+        self._fwd: list[list[Target]] = []
         self.undo: list[tuple[LoadedModel, str, Target | None]] = []   # (model before, log line, target marked dealt with)
         self.log: list[str] = []
         self._choice: dict[str, str] = {}                     # kind -> option id last chosen
@@ -371,6 +413,9 @@ class FixWizard(QObject):
         c.applyAllConfirmed.connect(self.apply_all)
         c.applyAllCancelled.connect(self._show_current)
         c.skipRequested.connect(self.skip)
+        c.skipAllRequested.connect(self.skip_all)
+        c.backRequested.connect(self.back)
+        c.forwardRequested.connect(self.forward)
         c.undoRequested.connect(self.undo_last)
         c.finishRequested.connect(self.finish)
         c.closeRequested.connect(self.stop)
@@ -411,8 +456,13 @@ class FixWizard(QObject):
         model = self.win.model
         profile = self.profile
         self._results = {rid: rule.run(model, profile) for rid, rule in self._rules.items()}
-        self.queue = [t for t in targets_from(self._results) if not self._is_dealt(t)]
+        self._refilter()
         self._cache.clear()
+
+    def _refilter(self) -> None:
+        """The queue from the checks as they stand: what is flagged and not dealt with. (Skipping and going back
+        change only the dealt-with set, so the checks are not run again and the built previews are kept.)"""
+        self.queue = [t for t in targets_from(self._results) if not self._is_dealt(t)]
 
     def _is_dealt(self, t: Target) -> bool:
         if t.key in self.skipped:
@@ -430,6 +480,24 @@ class FixWizard(QObject):
         self.skipped.add(t.key)
         self._dealt.append(t)
 
+    def _undeal(self, t: Target) -> None:
+        self.skipped.discard(t.key)
+        self._dealt = [s for s in self._dealt if s is not t]
+
+    def _index_of(self, t: Target) -> int | None:
+        """Where a finding sits in the queue now: by its key, else by its place (a fix elsewhere can move a centre)."""
+        for i, x in enumerate(self.queue):
+            if x.key == t.key:
+                return i
+        for i, x in enumerate(self.queue):
+            if x.rule_id == t.rule_id and x.kind == t.kind:
+                try:
+                    if same_place(t, x.data):
+                        return i
+                except Exception:
+                    pass
+        return None
+
     def _current(self) -> Target | None:
         if not self.queue:
             return None
@@ -444,7 +512,7 @@ class FixWizard(QObject):
         if t is None:
             self.viewport.clear_candidate()
             self.viewport.clear_highlight()
-            self.card.show_done(len(self.log), bool(self.undo))
+            self.card.show_done(len(self.log), bool(self.undo), bool(self._back), bool(self._fwd))
             return
         self._options = options_for(t, self.profile)
         chosen = self._choice.get(t.kind)
@@ -454,7 +522,7 @@ class FixWizard(QObject):
         opt = self._opt(chosen)
         params = self._start_params(t, opt)
         self.card.show_target(self.index, len(self.queue), t, self._options, chosen, params,
-                              self._n_similar(t), bool(self.undo))
+                              self._n_similar(t), bool(self.undo), bool(self._back), bool(self._fwd))
         f = t.finding
         if t.kind == "bridge":
             direction, radius = self._bridge_view(t)
@@ -637,6 +705,7 @@ class FixWizard(QObject):
         self.log.append(self.undo[-1][1])
         if handled is not None:
             self._deal(handled)
+        self._fwd.clear()                              # something new happened: the Forward history ends here
         self.win.replace_model(c.model, rerun=rerun)
         self._rebuild_queue()
         self.applied.emit()
@@ -703,6 +772,7 @@ class FixWizard(QObject):
         box = PleaseWait(self.win, f"{opt.label} on {total} finding{'s' if total != 1 else ''}")
         n = 0
         left: list[str] = []                       # refused (a feature behind, or the kernel): skipped, the run goes on
+        left_targets: list[Target] = []            # the same findings, for Back to return to
         cancelled = False
         self.viewport.clear_candidate()
         try:
@@ -727,6 +797,7 @@ class FixWizard(QObject):
                 box.tick("Re-checking the part")
                 if not self._apply_candidate(c, rerun=False):
                     left.append(f"{nxt.title} at {nxt.where}: {c.verdict}")
+                    left_targets.append(nxt)
                     self._deal(nxt)
                     self._rebuild_queue()
                     continue
@@ -736,11 +807,15 @@ class FixWizard(QObject):
             self.win.rerun_checks()
         finally:
             box.done_ok()
+        if left_targets:
+            self._back.append(left_targets)
+            self._fwd.clear()
         msg = f"Applied {opt.label} to {n} of {total} finding{'s' if total != 1 else ''}."
         if cancelled:
             msg = f"Cancelled after {n} of {total}; the fixes already applied stay (Undo takes them back one at a time)."
         elif left:
-            msg += f" Left as {'they are' if len(left) > 1 else 'it is'} ({len(left)}): " + " | ".join(left)
+            msg += (f" Left as {'they are' if len(left) > 1 else 'it is'} ({len(left)}, Back returns to "
+                    f"{'them' if len(left) > 1 else 'it'}): " + " | ".join(left))
         self.win.statusBar().showMessage(msg)
         self.index = 0
         self._show_current()
@@ -750,7 +825,59 @@ class FixWizard(QObject):
         if t is None:
             return
         self._deal(t)
-        self.queue = [x for x in self.queue if x.key != t.key]
+        self._back.append([t])
+        self._fwd.clear()
+        self._refilter()
+        self._show_current()
+
+    def skip_all(self) -> None:
+        """Skip every remaining finding of the current kind in one press. Nothing is changed on the model, so there
+        is no question first, as Apply to all has: Back brings the whole group back."""
+        t = self._current()
+        if t is None:
+            return
+        group = [x for x in self.queue if x.kind == t.kind]
+        group.sort(key=lambda x: x is not t)           # the one on the card first: Back returns to it
+        for x in group:
+            self._deal(x)
+        self._back.append(group)
+        self._fwd.clear()
+        self._refilter()
+        n = len(group)
+        self.win.statusBar().showMessage(
+            f"Skipped {n} finding{'s' if n != 1 else ''} ({t.kind}); left as {'they are' if n != 1 else 'it is'}. "
+            f"Back brings {'them' if n != 1 else 'it'} back.")
+        self.index = 0
+        self._show_current()
+
+    def back(self) -> None:
+        """Return to what was skipped last: one finding, or the group a Skip all (or an Apply to all that refused
+        some) left. They go back in the queue where they belong and the card shows the first of them."""
+        if not self._back:
+            return
+        group = self._back.pop()
+        for x in group:
+            self._undeal(x)
+        self._fwd.append(group)
+        self._refilter()
+        at = self._index_of(group[0])
+        if at is not None:
+            self.index = at
+        n = len(group)
+        self.win.statusBar().showMessage(
+            f"Back: {group[0].title} at {group[0].where}" + (f" and {n - 1} more of its kind" if n > 1 else "")
+            + ". Forward skips " + ("them" if n > 1 else "it") + " again.")
+        self._show_current()
+
+    def forward(self) -> None:
+        """Undo the last Back: skip that finding (or group) again."""
+        if not self._fwd:
+            return
+        group = self._fwd.pop()
+        for x in group:
+            self._deal(x)
+        self._back.append(group)
+        self._refilter()
         self._show_current()
 
     def undo_last(self) -> None:

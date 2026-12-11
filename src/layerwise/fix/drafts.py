@@ -25,6 +25,12 @@ result by geometry (same surface type, same normal, nearest centre), not through
 
 Data from the rule: faces (B-rep face indices), center, normal, z_lo, z_hi, deg, leans_in, and `edges`, what
 the wall meets along its boundary (for the card's text; the fix finds the features again on the solid itself).
+
+A wall that grows out of a freeform skin (the moulded trim, 11/12/2026, a training part: a rib end on its styled
+surface) is beyond the draft operation: the skin would have to be re-trimmed against the turned wall, and the
+kernel gives up, at the draft or when the fillets go back. When the kernel fails and the wall has such a
+neighbour the option is refused in plain words and left as it is (clearance.Blocked, as a chamfer over a hole
+is), instead of "the kernel could not build this option".
 """
 from __future__ import annotations
 
@@ -249,7 +255,36 @@ def _resized(value: float, convex: bool, z_face: float, z_pivot: float, deg: flo
         return ", ".join(bits) or "feature"
 
 
+ANALYTIC = ("plane", "cylinder", "cone", "torus", "sphere")
+
+
+def _freeform_neighbour(model: LoadedModel, target: Target) -> bool:
+    """Does the wall share a real length of edge with a freeform face (a styled skin, not a small corner blend)?"""
+    for e in target.data.get("edges") or []:
+        info = model.faces.get(int(e["face"]))
+        if info is None or info.surface in ANALYTIC:
+            continue
+        if info.surface not in FILLET_SURFACES or info.area > BLEND_MAX_AREA:
+            return True
+    return False
+
+
 def _straighten(model: LoadedModel, target: Target, from_top: bool) -> object:
+    from layerwise.fix.clearance import Blocked
+    try:
+        return _straighten_kernel(model, target, from_top)
+    except Blocked:
+        raise
+    except Exception as exc:
+        if _freeform_neighbour(model, target):
+            deg = float(target.data["deg"])
+            raise Blocked(f"This wall grows out of a freeform surface, which the kernel cannot re-trim against a "
+                          f"turned wall, so it cannot be straightened here. A {deg:.0f}° lean prints without "
+                          "trouble. Left as it is.") from exc
+        raise
+
+
+def _straighten_kernel(model: LoadedModel, target: Target, from_top: bool) -> object:
     from OCP.BRepOffsetAPI import BRepOffsetAPI_DraftAngle
     from OCP.gp import gp_Dir, gp_Pln, gp_Pnt
     o = _o()

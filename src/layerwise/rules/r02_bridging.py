@@ -10,6 +10,10 @@ A strip anchored along its whole inner edge AND at both ends (a lip off the top 
 used to read as a bridge of its full length (Paul's 800 x 600 panel, 07/12/2026: sixteen 8 mm lips listed as 75
 to 184 mm bridges). Its lines hang from the wall, not between the ends, so it is judged by its reach like a
 cantilever, listed as a lip, and when it is straight it carries the geometry Scan and fix needs to chamfer under it.
+
+A cantilever that is one flat face hanging from one straight edge (a tab, a clip frame, the flat under a boss:
+the first training part, 11/12/2026, a moulded trim with seventeen of them and nothing the wizard could do) carries the
+geometry for a wedge under it as well: shelf_geometry.
 """
 from __future__ import annotations
 
@@ -153,6 +157,11 @@ class BridgingRule(Rule):
                 title = f"Cantilever {reach:.0f} mm, anchored one side only"
                 detail = (f"{c.area:.0f} mm² hangs {reach:.0f} mm out with nothing under the far end. It will fall. "
                           f"Anchor the far end, chamfer it to 45°, or support it.")
+                shelf = shelf_geometry(model, c) if c.reach >= LIP_MM else None
+                if shelf is not None:
+                    extra["fix"] = shelf
+                    detail = (f"{c.area:.0f} mm² hangs {reach:.0f} mm out with nothing under the far end. It will fall. "
+                              f"Put a 45° wedge under it (Scan and Fix), anchor the far end, or support it.")
                 kind, value = "cantilever", reach
                 group = "{n} cantilevers, {lo:.0f} to {hi:.0f} mm, anchored one side only"
                 advice = ("{area:.0f} mm² in {n} places hangs out with nothing under the far end. They will fall. "
@@ -578,6 +587,77 @@ def lip_geometry(model: LoadedModel, c) -> dict | None:
             "s_in": s_in, "s_out": s_out, "t_lo": t_lo, "t_hi": t_hi,
             "lo_anchored": lo_anchored, "hi_anchored": hi_anchored,
             "z": float(c.z), "z_top": z_top, "width": float(width), "wall_drop": float(c.z - wall_zmin)}
+
+
+def shelf_geometry(model: LoadedModel, c) -> dict | None:
+    """What Scan and Fix needs to put a wedge under a cantilever, or None when it is not one flat face hanging from
+    one straight edge.
+
+    The face must be a single plane of the solid (so its true outline, holes and rounded corners included, can be
+    carried down by the kernel). The edge it hangs from is the longest run of anchored boundary on one straight
+    line; short anchors elsewhere (a rib end under the face) are ignored. Everything is in the edge's own frame:
+    origin (a point on that line, on the plate), axis (unit, along it), out (unit, from the wall outward), width
+    (how far the face reaches out from the line), t_lo / t_hi (the ends of the anchored run), f_lo / f_hi (the
+    face's own extent along the axis, wider than the run when the face flares), z (the underside), face (its
+    B-rep index), alts (the same frame for up to two more anchored runs, for the fix to fall back on: the flat
+    under a round boss is held along the boss and along the wall). What stands under the edge, how far down and how steeply, is not read here: the wall can be any
+    surface (the trim's are freeform skins leaning 20 to 55 degrees), and the fix measures it with rays."""
+    if model.face_ids is None or c.anchored_nbr is None or len(c.anchored) == 0:
+        return None
+    fids = np.unique(model.face_ids[c.tris])
+    if len(fids) != 1:
+        return None
+    info = model.faces.get(int(fids[0]))
+    if info is None or info.surface != "plane":
+        return None
+    mesh = model.mesh
+    pts = mesh.vertices[np.unique(mesh.faces[c.tris])][:, :2]
+    ctr = pts.mean(axis=0)
+    d = c.anchored[:, 1, :2] - c.anchored[:, 0, :2]
+    n = np.linalg.norm(d, axis=1)
+    keep = n > 1e-6
+    if not keep.any():
+        return None
+    d, n, segs = d[keep] / n[keep, None], n[keep], c.anchored[keep]
+    lines: dict[tuple, tuple] = {}                          # every straight run of anchored edge, by its members
+    for seed in d[np.argsort(-n)][:6]:                       # the longest few anchored edges as candidate directions
+        par = np.abs(d @ seed) > ALONG_COS
+        true = (d[par] * np.sign(d[par] @ seed)[:, None] * n[par, None]).sum(axis=0)
+        axis = true / np.linalg.norm(true)
+        across = np.array([-axis[1], axis[0]])
+        w = (segs[par].mean(axis=1)[:, :2] - ctr) @ across
+        order = np.argsort(w)
+        group: list[int] = []
+        for i in list(order) + [None]:                       # the parallel edges, gathered into lines by where they sit
+            if i is not None and (not group or w[i] - w[group[-1]] <= 0.15):
+                group.append(int(i))
+                continue
+            total = float(n[par][group].sum()) if group else 0.0
+            if total >= 2.0:
+                idx = np.flatnonzero(par)[group]
+                lines.setdefault(tuple(idx.tolist()),
+                                 (total, axis, across, float(np.average(w[group], weights=n[par][group])), idx))
+            group = [] if i is None else [int(i)]
+    frames = []
+    for total, axis, across, w_line, idx in sorted(lines.values(), key=lambda ln: -ln[0])[:3]:
+        s = (pts - ctr) @ across - w_line
+        if s.mean() < 0:
+            across, s, w_line = -across, -s, -w_line
+            axis = -axis
+        width = float(s.max())
+        if width < LIP_MM or float(s.min()) < -0.5:
+            continue                                          # the face runs on behind this edge: it does not hang from it
+        origin2 = ctr + across * w_line
+        t_root = (segs[idx][:, :, :2] - origin2) @ axis
+        t_face = (pts - origin2) @ axis
+        frames.append({"origin": np.array([origin2[0], origin2[1], 0.0]),
+                       "axis": np.array([axis[0], axis[1], 0.0]), "out": np.array([across[0], across[1], 0.0]),
+                       "width": width, "t_lo": float(t_root.min()), "t_hi": float(t_root.max()),
+                       "f_lo": float(t_face.min()), "f_hi": float(t_face.max())})
+    if not frames:
+        return None                                           # nothing straight to hang a wedge from
+    return {"center": np.asarray(c.centroid, dtype=float), **frames[0], "z": float(c.z), "face": int(fids[0]),
+            "alts": frames[1:]}
 
 
 def _sliver(model: LoadedModel, c) -> bool:

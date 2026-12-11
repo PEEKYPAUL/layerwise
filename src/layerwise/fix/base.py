@@ -142,6 +142,9 @@ def options_for(target: Target, profile: PrinterProfile) -> list[FixOption]:
     if target.kind == "off the plate":
         from layerwise.fix import plate
         return plate.plate_options(target, profile)
+    if target.kind == "cantilever":
+        from layerwise.fix import shelves
+        return shelves.shelf_options(target, profile)
     return []
 
 

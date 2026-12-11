@@ -923,6 +923,75 @@ def shelf_hole_step(path: Path) -> None:
     writer.Write(str(path))
 
 
+def shelf_step(path: Path) -> None:
+    """Three flat faces hanging from a wall on one edge, as a moulded trim has them by the dozen (the first
+    training part, 11/12/2026): check 02 lists each as a cantilever and Scan and Fix puts a wedge under it.
+
+      plain tab      12 wide, 6 out, off an upright wall: the wedge lands 6 mm down
+      cut corners    16 wide, 8.5 out, its two outer corners cut off at 45: the wedge keeps that outline
+      leaning wall   a tab 12 wide off a wall that leans 15 degrees away under it: the wedge follows the wall
+                     down until its slope catches it up, half as far again as the tab is wide
+    """
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakePolygon
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakePrism
+    from OCP.gp import gp_Pnt, gp_Vec
+    from OCP.Interface import Interface_Static
+    from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
+
+    def box(x0, y0, z0, x1, y1, z1):
+        return BRepPrimAPI_MakeBox(gp_Pnt(x0, y0, z0), gp_Pnt(x1, y1, z1)).Shape()
+
+    def fuse(a, b):
+        op = BRepAlgoAPI_Fuse(a, b)
+        assert op.IsDone(), "fuse failed"
+        return op.Shape()
+
+    shape = box(0, 0, 0, 60, 62, 6)                                              # the plate
+    shape = fuse(shape, box(0, 30, 6, 60, 34, 40))                               # the upright wall, front face y = 30
+    shape = fuse(shape, box(8, 24, 24, 20, 30.5, 27))                            # the plain tab
+    poly = BRepBuilderAPI_MakePolygon()
+    for x, y in ((30, 30.5), (46, 30.5), (46, 25), (43, 22), (33, 22), (30, 25)):
+        poly.Add(gp_Pnt(x, y, 28))
+    poly.Close()
+    tab = BRepPrimAPI_MakePrism(BRepBuilderAPI_MakeFace(poly.Wire(), True).Face(), gp_Vec(0, 0, 3)).Shape()
+    shape = fuse(shape, tab)                                                     # the tab with cut corners
+    poly = BRepBuilderAPI_MakePolygon()
+    for y, z in ((52, 6), (56, 6), (48, 36), (44, 36)):                          # leans toward -y as it rises
+        poly.Add(gp_Pnt(0, y, z))
+    poly.Close()
+    lean = BRepPrimAPI_MakePrism(BRepBuilderAPI_MakeFace(poly.Wire(), True).Face(), gp_Vec(28, 0, 0)).Shape()
+    shape = fuse(shape, lean)
+    shape = fuse(shape, box(8, 40, 26, 20, 47.5, 29))                            # the tab off the leaning wall
+    writer = STEPControl_Writer()
+    Interface_Static.SetCVal_s("write.step.schema", "AP214")
+    writer.Transfer(shape, STEPControl_AsIs)
+    writer.Write(str(path))
+
+
+def shelf_window_step(path: Path) -> None:
+    """A clip frame: a shelf 16 wide and 8 out of an upright wall with an 8 x 3 window through it. Check 02 lists
+    it as a cantilever; the wedge under it must be REFUSED (it would be built under the window) and the frame left
+    for support."""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+    from OCP.gp import gp_Pnt
+    from OCP.Interface import Interface_Static
+    from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
+
+    def box(x0, y0, z0, x1, y1, z1):
+        return BRepPrimAPI_MakeBox(gp_Pnt(x0, y0, z0), gp_Pnt(x1, y1, z1)).Shape()
+
+    shape = BRepAlgoAPI_Fuse(box(0, 0, 0, 40, 40, 6), box(0, 30, 6, 40, 34, 40)).Shape()
+    frame = BRepAlgoAPI_Cut(box(12, 22, 28, 28, 30.5, 31), box(16, 24, 27, 24, 27, 32))
+    assert frame.IsDone(), "window cut failed"
+    shape = BRepAlgoAPI_Fuse(shape, frame.Shape()).Shape()
+    writer = STEPControl_Writer()
+    Interface_Static.SetCVal_s("write.step.schema", "AP214")
+    writer.Transfer(shape, STEPControl_AsIs)
+    writer.Write(str(path))
+
+
 def main(only: set[str] | None = None) -> None:
     """Write every model, or only the named ones (python make_test_models.py draft_complex)."""
     for name, fn in (("bracket", bracket), ("bridge", bridge), ("fillet", fillet), ("draft", draft),
@@ -938,7 +1007,8 @@ def main(only: set[str] | None = None) -> None:
                      ("slot", slot_step), ("lip", lip_step), ("tutorial", tutorial_bracket_step),
                      ("shelf_hole", shelf_hole_step), ("window", window_step), ("window_low", window_low_step),
                      ("window_round", window_round_step), ("window_mid", window_mid_step),
-                     ("window_tee", window_tee_step), ("offplate", offplate_step)):
+                     ("window_tee", window_tee_step), ("offplate", offplate_step), ("shelf", shelf_step),
+                     ("shelf_window", shelf_window_step)):
         if only and name not in only:
             continue
         step = HERE / f"dfam_test_{name}.step"
