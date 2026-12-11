@@ -287,11 +287,10 @@ def shelf_options(target: Target, profile: PrinterProfile) -> list[FixOption]:
     angle = FixParam("angle", "Slope", 45.0, 45.0, 70.0, 5.0, suffix="°", decimals=2)
     return [
         FixOption("wedge", "Wedge underneath",
-                  f"A wedge fills in under this face: a flat slope from its outer edge down and back to the wall it "
-                  f"hangs from, at the chosen angle (45° is the steepest overhang that prints clean; the face is "
-                  f"{sh.width:.1f} mm out, so the slope lands at least that far down the wall, further where the "
-                  "wall leans away). The overhang then prints as a chamfer with no support. The top of the shelf "
-                  "and its outline stay exactly as they are.",
+                  f"A wedge fills in under this face: a flat slope from its outer edge down and back to the wall. "
+                  f"The face is {sh.width:.1f} mm out, so the slope lands at least that far down the wall, further "
+                  "where the wall leans away. It then prints as a chamfer with no support; the top of the shelf "
+                  "and its outline stay as they are.",
                   build_wedge, params=[angle], recommended=True,
                   note="If something clips under this face or slides against it, skip it and let the slicer "
                        "support it instead."),

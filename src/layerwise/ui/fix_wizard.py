@@ -582,6 +582,9 @@ class FixWizard(QObject):
         push the camera far away, so frame the bore instead."""
         if t.kind == "floating hole" and t.data.get("bore_r"):
             return max(3.0 * float(t.data["bore_r"]), 12.0)
+        if t.kind == "cantilever":
+            # the face and the wall under it, as far down as the wedge will reach
+            return 2.0 * float(t.data["width"]) + (float(t.data["f_hi"]) - float(t.data["f_lo"])) / 2.0
         return None
 
     def _view_dir(self, t: Target):
@@ -593,6 +596,11 @@ class FixWizard(QObject):
             return d
         if t.kind == "floating hole":
             return np.array([0.6, -0.6, -0.9])
+        if t.kind == "cantilever":
+            # from in front of the shelf, to one side and below: the underside, the wall under it and the wedge's
+            # slope between them all show (straight up at the face, the wedge is one flat colour)
+            return (0.8 * np.asarray(t.data["out"], dtype=float) + 0.5 * np.asarray(t.data["axis"], dtype=float)
+                    + np.array([0.0, 0.0, -0.7]))
         tris = t.finding.triangles
         if tris is not None and len(tris) and self.win.model is not None:
             n = self.win.model.mesh.face_normals[np.asarray(tris, dtype=np.int64)].mean(axis=0)
