@@ -198,8 +198,7 @@ class FixCard(QFrame):
         opt = next((o for o in options if o.id == chosen), options[0] if options else None)
         self._set_option_text(opt, params)
         self.btn_apply.setEnabled(False)
-        self.btn_all.setVisible(n_similar > 1)
-        self.btn_all.setText(f"Apply to all {n_similar} similar")
+        self.set_apply_all(n_similar)
         self.btn_all.setEnabled(False)
         self.btn_skip_all.setVisible(n_similar > 1)
         self.btn_skip_all.setText(f"Skip all {n_similar} similar")
@@ -209,6 +208,12 @@ class FixCard(QFrame):
         self.btn_fwd.setEnabled(can_fwd)
         self.show_verdict(None, busy=True)
         self._fit()
+
+    def set_apply_all(self, n: int) -> None:
+        """How many findings Apply to all would take the chosen option to (fewer than Skip all's count when the
+        option is not there for every one of them: a join needs something under the face)."""
+        self.btn_all.setVisible(n > 1)
+        self.btn_all.setText(f"Apply to all {n} similar")
 
     def ask_all(self, n: int, what: str, how: str) -> None:
         """The second step of Apply to all: every one of the n is outlined on the model; say so and ask."""
@@ -447,8 +452,8 @@ class FixWizard(QObject):
         self.viewport.refresh_overlays()
         self.card.deleteLater()
         self.win.statusBar().showMessage(
-            f"Scan and Fix closed: {len(self.log)} fix{'es' if len(self.log) != 1 else ''} applied." if self.log
-            else "Scan and Fix closed.")
+            f"Scan and Fix closed: {len(self.log)} fix{'es' if len(self.log) != 1 else ''} applied. Compare (C) "
+            "shows what changed against the original." if self.log else "Scan and Fix closed.")
         self.closed.emit()
 
     # ---- the queue -------------------------------------------------------------------------------
@@ -507,6 +512,15 @@ class FixWizard(QObject):
     def _n_similar(self, target: Target) -> int:
         return sum(1 for t in self.queue if t.kind == target.kind)
 
+    def _with_option(self, target: Target, oid: str) -> list[Target]:
+        """The queued findings of this kind that offer this option. Every kind but one offers the same options on
+        all its findings; a cantilever offers the wedge where it has an edge to stand on and the join where
+        something stands under it."""
+        same = [t for t in self.queue if t.kind == target.kind]
+        if target.kind != "cantilever":
+            return same
+        return [t for t in same if any(o.id == oid for o in options_for(t, self.profile))]
+
     def _show_current(self) -> None:
         t = self._current()
         if t is None:
@@ -523,6 +537,7 @@ class FixWizard(QObject):
         params = self._start_params(t, opt)
         self.card.show_target(self.index, len(self.queue), t, self._options, chosen, params,
                               self._n_similar(t), bool(self.undo), bool(self._back), bool(self._fwd))
+        self.card.set_apply_all(len(self._with_option(t, chosen)))
         f = t.finding
         if t.kind == "bridge":
             direction, radius = self._bridge_view(t)
@@ -583,8 +598,11 @@ class FixWizard(QObject):
         if t.kind == "floating hole" and t.data.get("bore_r"):
             return max(3.0 * float(t.data["bore_r"]), 12.0)
         if t.kind == "cantilever":
-            # the face and the wall under it, as far down as the wedge will reach
-            return 2.0 * float(t.data["width"]) + (float(t.data["f_hi"]) - float(t.data["f_lo"])) / 2.0
+            # the face and the wall under it, as far down as the wedge will reach, or as the feature a join
+            # would land on when that is further
+            r = 2.0 * float(t.data["width"]) + (float(t.data["f_hi"]) - float(t.data["f_lo"])) / 2.0
+            below = t.data.get("below")
+            return max(r, 0.75 * float(below["gap"]) + float(t.data["width"])) if below else r
         return None
 
     def _view_dir(self, t: Target):
@@ -698,6 +716,9 @@ class FixWizard(QObject):
         opt = self._opt(oid)
         params = self._start_params(t, opt)
         self.card._set_option_text(opt, params)
+        t = self._current()
+        if t is not None:
+            self.card.set_apply_all(len(self._with_option(t, oid)))
         self._preview()
 
     def _on_params(self) -> None:
@@ -743,7 +764,7 @@ class FixWizard(QObject):
         opt = self._opt(self._choice.get(t.kind, "")) if t else None
         if t is None or opt is None:
             return
-        similar = [x for x in self.queue if x.kind == t.kind]
+        similar = self._with_option(t, opt.id)
         params = self.card.params() or opt.defaults()
         tris = [np.asarray(x.finding.triangles, dtype=np.int64) for x in similar
                 if x.finding.triangles is not None and len(x.finding.triangles)]
@@ -780,7 +801,7 @@ class FixWizard(QObject):
             return
         kind, oid = t.kind, opt.id
         params = self.card.params() or opt.defaults()
-        total = self._n_similar(t)
+        total = len(self._with_option(t, oid))
         from layerwise.ui.please_wait import PleaseWait
         box = PleaseWait(self.win, f"{opt.label} on {total} finding{'s' if total != 1 else ''}")
         n = 0
@@ -790,11 +811,17 @@ class FixWizard(QObject):
         self.viewport.clear_candidate()
         try:
             for _ in range(200):
-                nxt = next((x for x in self.queue if x.kind == kind), None)
+                # the next finding of this kind that HAS this option (a join is only there where something stands
+                # under the face: the ones without it stay in the queue for their own card)
+                nxt = o = None
+                for x in self.queue:
+                    if x.kind != kind:
+                        continue
+                    o = next((y for y in options_for(x, self.profile) if y.id == oid), None)
+                    if o is not None:
+                        nxt = x
+                        break
                 if nxt is None:
-                    break
-                o = next((x for x in options_for(nxt, self.profile) if x.id == oid), None)
-                if o is None:
                     break
                 box.set_count(n, total)
                 if not box.tick("Starting"):

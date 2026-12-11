@@ -19,6 +19,17 @@ first whose wall will carry it.
           with no support. Its sides follow the face's own outline (a trapezoid, cut or rounded corners), carried
           straight down by the kernel.
 
+  join    the face carried straight down onto what stands under it, and fused to both (0.6.13). Paul, 11/12/2026,
+          looking at the first wedges on the trim: "the part has a lot of symmetry ... you added a chamfer but it
+          could have been joined together instead", with the flat under one boss drawn down onto the top of its
+          twin 14 mm below. The trim is mirrored top to bottom, so nearly every tab hanging from its skin has its
+          twin standing under it. The rule measures that (`below`); the option is only there when the whole
+          face has a top under it. The column keeps the face's own outline, window and all, so a clip frame, which
+          a wedge is refused under, can be joined to the frame below it with the window left open down the middle.
+          It is buried in the feature below as the wedge is in the wall, never deeper than that feature is thick,
+          and where the wall behind leans away the gap is filled back to the wall's measured line, so no slot is
+          left between the column and the wall.
+
 A face with an opening through it (the trim's clip frames: a window for the mating clip) is refused. The kernel
 will carry the window down through the wedge, and the first build did, but what is left under the bar in front of
 the window is a wedge that ends on a knife edge in mid-air over the window's shaft, which check 10 rightly calls
@@ -62,6 +73,7 @@ ALONG = 1.5           # mm between the places along the edge the wall is measure
                       # close enough that a hole in the wall cannot sit between two of them)
 RECESS = 0.8          # mm a ray may find the wall further back than most do before that is a pocket, not the wall
 SHORT = 0.05          # mm the part of the wedge behind the edge stops short of each end of the edge
+JOIN_SHORT = (SHORT, -0.3, 0.4)   # the same for a join's fill, one for each way of building it (see build_join)
 LEFT = "Left as it is: let the slicer support this one."
 
 
@@ -249,6 +261,8 @@ def build_wedge(model: LoadedModel, target: Target, params: dict) -> object:
     # the edge the rule took first, then the face's other anchored edges: the first whose wall will carry a wedge
     sh = poly = refusal = None
     for d in [target.data, *target.data.get("alts", [])]:
+        if not d.get("wedge", True):
+            continue                                       # an edge too short to stand a wedge on (join only)
         sh = _Shelf({**target.data, **d})
         try:
             poly = section(model, sh, float(params["angle"]))
@@ -256,7 +270,7 @@ def build_wedge(model: LoadedModel, target: Target, params: dict) -> object:
         except Blocked as exc:
             refusal = refusal or exc
     if poly is None:
-        raise refusal
+        raise refusal or ValueError("this face has no edge a wedge could stand on")
     z_lo = min(q[1] for q in poly)
     # In front of the edge the wedge keeps the face's own outline: the face, lifted PROUD into the shelf, is
     # carried straight down past the section's foot, and the section cuts the slope and the top out of it.
@@ -282,16 +296,137 @@ def build_wedge(model: LoadedModel, target: Target, params: dict) -> object:
     return _fuse_sure(model.shape, tool)
 
 
+def landing(model: LoadedModel, face_id: int, z: float) -> tuple[float, float, float]:
+    """What the face would be joined to: (the nearest of it below the face, the furthest, how far down the column
+    may run). Raises Blocked when part of the face has nothing under it, lands on a slope, or the feature below is
+    too thin or too uneven to bury the column's foot in."""
+    from layerwise.rules.geometry import face_tables
+    mesh = model.mesh
+    P = mesh.vertices[mesh.faces[face_tables(model).tris(face_id)]]
+    C = P.mean(axis=1)
+    pts = np.vstack([C] + [C + f * (P[:, k] - C) for f in (0.5, 0.95) for k in range(3)])
+    pts[:, 2] -= 0.02                    # each from its own height: a moulded tab's underside is a degree off level
+    down = np.tile([0.0, 0.0, -1.0], (len(pts), 1))
+    loc, ray, tri = mesh.ray.intersects_location(pts, down, multiple_hits=True)
+    dist = pts[ray][:, 2] - loc[:, 2] + 0.02 if len(loc) else np.zeros(0)
+    first = np.full(len(pts), np.inf)
+    second = np.full(len(pts), np.inf)
+    slope = np.zeros(len(pts), dtype=bool)
+    for r in range(len(pts)):
+        sel = np.flatnonzero(ray == r)
+        if len(sel) == 0:
+            continue
+        order = sel[np.argsort(dist[sel])]
+        d = dist[order]
+        first[r] = d[0]
+        slope[r] = mesh.face_normals[tri[order[0]]][2] < 0.5
+        deeper = d[d > d[0] + 1e-3]
+        if len(deeper):
+            second[r] = deeper[0]
+    if np.isinf(first).any():
+        raise Blocked(f"Part of this face has nothing below it to join to. {LEFT}")
+    if slope.mean() > 0.03:
+        raise Blocked(f"What lies below this face is a slope or the side of a wall, not a top to stand on. {LEFT}")
+    gap_lo, gap_hi = float(first.min()), float(first.max())
+    room = float(second.min()) - 0.1
+    if room < gap_hi + 0.05:
+        raise Blocked("What lies below this face is too thin or too uneven to join onto: the join would come out "
+                      f"of its underside. {LEFT}")
+    return gap_lo, gap_hi, min(gap_hi + BURY, room)
+
+
+def _back_fill(model: LoadedModel, sh: _Shelf, gap: float, depth: float) -> list[tuple[float, float]] | None:
+    """The (s, z) section that fills between the column and the wall it stands against, from the face down to the
+    column's foot: None when the wall cannot be read here (too thin or curved along the edge: the column goes on
+    alone). Raises Blocked when the wall behind has an opening the column would stand in front of."""
+    hs, back, state = wall_profile(model, sh, max(gap - 0.05, STEP), 3.0 * sh.width + 6.0)
+    if (state == 1).any():
+        raise Blocked("A join here would stand in front of an opening in the wall behind it (a hole, a slot, a "
+                      f"pocket or the end of the wall). {LEFT}")
+    if (state == 2).any() or len(hs) == 0:
+        return None
+    pts = [(0.2, sh.z + PROUD), (0.2, sh.z - depth), (float(min(back[-1], 0.1)), sh.z - depth)]
+    pts += [(float(min(back[i], 0.1)), sh.z - float(hs[i])) for i in range(len(hs) - 1, -1, -1)]
+    pts.append((float(min(back[0], -0.05)), sh.z + PROUD))
+    return pts
+
+
+def build_join(model: LoadedModel, target: Target, params: dict) -> object:
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
+    from OCP.gp import gp_Trsf
+    o = _o()
+    face = model.brep_face(int(target.data["face"]))
+    if face is None:
+        raise ValueError("the model has changed under this finding; run the checks again")
+    z = float(target.data["z"])
+    gap_lo, gap_hi, depth = landing(model, int(target.data["face"]), z)
+    lift = gp_Trsf()
+    lift.SetTranslation(o["gp_Vec"](0.0, 0.0, PROUD))
+    raised = BRepBuilderAPI_Transform(face, lift, True).Shape()
+    tool = o["BRepPrimAPI_MakePrism"](raised, o["gp_Vec"](0.0, 0.0, -(PROUD + depth))).Shape()
+    # behind the edge the face hangs from: the first of its edges whose wall can be read. A wall that leans away
+    # under the face would leave a slot between it and a column that comes straight down.
+    # The flat under a round boss is held along the boss as well as along the wall, and under the boss's edge
+    # there is nothing (the boss curves away): that reads as an opening, as it does for the wedge, and the next
+    # edge is tried. The join is refused for an opening only when every edge it hangs from reads as one.
+    opening, settled = None, False
+    for d in [target.data, *target.data.get("alts", [])]:
+        sh = _Shelf({**target.data, **d})
+        if sh.t_hi - sh.t_lo <= 0.3:
+            continue
+        try:
+            fill = _back_fill(model, sh, gap_lo, depth)
+        except Blocked as exc:
+            opening = opening or exc
+            continue
+        settled = True
+        if fill is None:
+            continue
+        behind = _clip(fill, min(q[0] for q in fill) - 1.0, 0.2)
+        if behind:
+            # how far the fill stops short of the edge's ends: the wedge's own SHORT first. On the trim that left
+            # one join of eight with a crack in its mesh, on the bowed wall beside it (0.15 short was worse, 0.4
+            # no better); 0.3 mm WIDER than the edge came back clean. So that is the second way of building
+            # it, and build_candidate takes the first way that adds no open edge to the mesh.
+            short = JOIN_SHORT[min(int(params.get("_try", 0)), len(JOIN_SHORT) - 1)]
+            tool = _fuse(o, tool, _prism(o, sh, behind, sh.t_lo + short, sh.t_hi - short))
+        break
+    if opening is not None and not settled:
+        raise opening
+    return _fuse_sure(model.shape, tool)
+
+
 def shelf_options(target: Target, profile: PrinterProfile) -> list[FixOption]:
     sh = _Shelf(target.data)
-    angle = FixParam("angle", "Slope", 45.0, 45.0, 70.0, 5.0, suffix="°", decimals=2)
-    return [
-        FixOption("wedge", "Wedge underneath",
-                  f"A wedge fills in under this face: a flat slope from its outer edge down and back to the wall. "
-                  f"The face is {sh.width:.1f} mm out, so the slope lands at least that far down the wall, further "
-                  "where the wall leans away. It then prints as a chamfer with no support; the top of the shelf "
-                  "and its outline stay as they are.",
-                  build_wedge, params=[angle], recommended=True,
-                  note="If something clips under this face or slides against it, skip it and let the slicer "
-                       "support it instead."),
-    ]
+    below = target.data.get("below")
+    # no wedge where there is no edge long enough to stand one on, nor under a face with a window through it
+    # when it can be joined instead (with nothing to join it to, the wedge stays on the card to say why not)
+    can_wedge = bool(target.data.get("wedge", True)) and not (target.data.get("window") and below)
+    # the join is the first choice where the face's twin stands under it (Paul's symmetry, 11/12/2026), where the
+    # wedge would run into the feature below anyway, and where a wedge cannot be built
+    join_first = bool(below) and (not can_wedge or below.get("twin") or below["gap"] <= sh.width)
+    out: list[FixOption] = []
+    if can_wedge:
+        angle = FixParam("angle", "Slope", 45.0, 45.0, 70.0, 5.0, suffix="°", decimals=2)
+        out.append(FixOption(
+            "wedge", "Wedge underneath",
+            f"A wedge fills in under this face: a flat slope from its outer edge down and back to the wall. "
+            f"The face is {sh.width:.1f} mm out, so the slope lands at least that far down the wall, further "
+            "where the wall leans away. It then prints as a chamfer with no support; the top of the shelf "
+            "and its outline stay as they are.",
+            build_wedge, params=[angle], recommended=not join_first,
+            note="If something clips under this face or slides against it, skip it and let the slicer "
+                 "support it instead."))
+    if below:
+        out.append(FixOption(
+            "join", "Join to the feature below",
+            (f"This face's twin stands {below['gap']:.1f} mm straight below it (the part is symmetrical here). "
+             if below.get("twin") else f"There is a feature {below['gap']:.1f} mm straight below this face. ")
+            + "The face is carried straight down "
+            "onto it and the two become one solid, so nothing hangs: it prints as a plain wall with no support. "
+            "The face's outline is kept all the way down, with any opening through it left open.",
+            build_join, recommended=join_first, tries=len(JOIN_SHORT),
+            note="This fills the gap between the two features. If something has to pass or clip between them, "
+                 "use the wedge or skip it."))
+    out.sort(key=lambda opt: not opt.recommended)
+    return out

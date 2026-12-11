@@ -16,6 +16,7 @@ Run:  python tools/train_part.py <part.step> [--kind "drafted wall"] [--only N] 
       --trace   print the traceback of a refusal   --apply    then apply the recommended option to every target in
       --inline  build in this process                         turn, as Apply to all would, and re-check the result
       --out     with --apply: write the result to this STEP file
+      --prefer  with --apply: take this option (its id, "join" say) wherever it is offered, else the recommended one
 """
 from __future__ import annotations
 
@@ -125,7 +126,9 @@ def main() -> None:
             if not todo:
                 break
             t = todo[0]
-            opt = next((o for o in options_for(t, profile) if o.recommended), None)
+            opts = options_for(t, profile)
+            opt = (next((o for o in opts if o.id == arg("--prefer")), None)
+                   or next((o for o in opts if o.recommended), None))
             if opt is None:
                 dealt.append(t)
                 continue

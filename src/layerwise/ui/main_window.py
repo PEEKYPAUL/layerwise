@@ -88,6 +88,12 @@ class MainWindow(QMainWindow):
         self.wizard: FixWizard | None = None
         self.tour = None                             # the running tutorial tour (ui/tutorial.py)
         self._fix_engine = None                      # the worker process behind Scan and Fix, started on first use
+        self._original = None                        # the mesh as opened, kept from the first fix on (Compare)
+        self._diff = None                            # compare.Diff of it against the model as it stands
+        self._compare_mode = "fixed"
+        self.viewport.compareRequested.connect(lambda: self.compare(True))
+        self.viewport.compareModeChanged.connect(lambda mode: self.compare(True, mode))
+        self.viewport.compareClosed.connect(lambda: self.compare(False))
         self.viewport.legend.closeRequested.connect(self.exit_preview)
         QShortcut(QKeySequence(Qt.Key.Key_Escape), self, activated=self._escape)
         self._preview_cache: dict[str, engine.SliceResult] = {}
@@ -153,7 +159,8 @@ class MainWindow(QMainWindow):
         a.triggered.connect(lambda: self.export_dialog())
         m.addAction(a)
         a = QAction("DfAM Overview Document (&HTML)...", self)
-        a.setToolTip("Write a self-contained HTML report with the findings and two views of the model.")
+        a.setToolTip("Write a self-contained HTML report with the findings, two views of the model and a 3D view "
+                     "to turn in the browser.")
         a.triggered.connect(lambda: self.export_report())
         m.addAction(a)
         a = QAction("DfAM Overview Document (&PDF)...", self)
@@ -189,6 +196,20 @@ class MainWindow(QMainWindow):
             a.setShortcut(QKeySequence(sc))
             a.triggered.connect(lambda _c, k=key: self.viewport.view_from(k))
             v.addAction(a)
+        v.addSeparator()
+        self.act_compare = QAction("&Compare with the original", self)
+        self.act_compare.setCheckable(True)
+        self.act_compare.setShortcut(QKeySequence("C"))
+        self.act_compare.setToolTip("See what the fixes changed: the original against the model as it stands. "
+                                    "O flips between the two while it is on.")
+        self.act_compare.setEnabled(False)
+        self.act_compare.triggered.connect(lambda on: self.compare(on))
+        v.addAction(self.act_compare)
+        a = QAction("Compare: flip &Original / Fixed", self)
+        a.setShortcut(QKeySequence("O"))
+        a.triggered.connect(lambda: self.compare(True, "fixed" if self._compare_mode == "original" else "original")
+                            if self.viewport.comparing else None)
+        v.addAction(a)
         v.addSeparator()
         a = QAction("Reset camera", self)
         a.setShortcut(QKeySequence("Home"))
@@ -297,6 +318,7 @@ class MainWindow(QMainWindow):
             return
         self._stop_wizard()
         self.model = model
+        self._forget_original()
         self.cum_rotation = np.eye(3)
         self.panel.set_mode("")
         self._sync_transform_panel()
@@ -357,6 +379,7 @@ class MainWindow(QMainWindow):
             return
         if self.viewport.previewing:
             self.exit_preview()
+        self.compare(False)
         if self.checks_held:
             self.run_simulation()                    # the wizard queues the findings, so it needs them
         self.panel.set_mode("")
@@ -392,14 +415,85 @@ class MainWindow(QMainWindow):
     def replace_model(self, model: LoadedModel, rerun: bool = True) -> None:
         """Swap in an edited solid (Scan and Fix Apply / Undo): same file, same camera, every check re-run
         (`rerun` False during a run of fixes: the caller re-runs them once at the end with `rerun_checks`)."""
+        if self._original is None and self.model is not None and model is not self.model:
+            # the first change to the part as it was opened: keep its mesh, for Compare and the report
+            import trimesh
+            self._original = trimesh.Trimesh(np.array(self.model.mesh.vertices, dtype=np.float64),
+                                             np.array(self.model.mesh.faces, dtype=np.int64), process=False)
+        self._diff = None
+        self.viewport.clear_compare(render=False)
         self.model = model
         self.viewport.clear_toolpaths()
         self._preview_result = None
         self._preview_cache.clear()
         self.panel.set_model_text(model.describe() + ("\n" + "\n".join(model.load_notes) if model.load_notes else ""))
         self.viewport.set_model(model, self.panel.profile(), keep_camera=True)
+        self._sync_compare()
         if rerun:
             self._run_rules()
+
+    # ---- Compare: the original against the model as it stands ----------------------------------------
+    def _forget_original(self) -> None:
+        self._original = None
+        self._diff = None
+        self._compare_mode = "fixed"
+        self.viewport.clear_compare(render=False)
+        self._sync_compare()
+
+    def model_changed(self) -> bool:
+        """Has a fix changed the model since it was opened? (Undo all the way back makes it the original again.)"""
+        o = self._original
+        if o is None or self.model is None:
+            return False
+        now = self.model.mesh
+        return len(o.faces) != len(now.faces) or len(o.vertices) != len(now.vertices) \
+            or not np.array_equal(o.vertices, now.vertices)
+
+    def _sync_compare(self) -> None:
+        on = self.model_changed()
+        self.act_compare.setEnabled(on)
+        self.act_compare.setChecked(self.viewport.comparing)
+        self.viewport.set_comparable(on)
+
+    def model_diff(self):
+        """What the fixes changed (compare.Diff), worked out once per model; None when nothing has."""
+        if not self.model_changed():
+            return None
+        if self._diff is None:
+            from layerwise import compare
+            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+            try:
+                self._diff = compare.diff(self._original, self.model.mesh)
+            finally:
+                QApplication.restoreOverrideCursor()
+        return self._diff
+
+    def compare(self, on: bool, mode: str | None = None) -> None:
+        """Show the original against the fixed model (View > Compare, the Compare button, C), or go back to the
+        checks. `mode` "original" or "fixed"; O flips between them."""
+        if not on:
+            if self.viewport.comparing:
+                self.viewport.clear_compare()
+                self.statusBar().showMessage("Back to the checks.")
+            self._sync_compare()
+            return
+        d = self.model_diff()
+        if d is None:
+            self._sync_compare()
+            return
+        if self.wizard is not None and self.wizard.active:
+            self._sync_compare()
+            return
+        if self.viewport.previewing:
+            self.exit_preview()
+        self.panel.set_mode("")
+        self._compare_mode = mode or self._compare_mode
+        self.viewport.show_compare(self._compare_mode, self._original, self.model.mesh, d, d.summary())
+        self._sync_compare()
+        self.statusBar().showMessage(
+            "Compare: the part as it was opened, with what the fixes add shown faintly (O for the fixed model, Esc "
+            "to leave)." if self._compare_mode == "original" else
+            "Compare: the model as it stands, new faces in blue (O for the original, Esc to leave).")
 
     def rerun_checks(self) -> None:
         self._run_rules()
@@ -468,6 +562,9 @@ class MainWindow(QMainWindow):
         if self.viewport.previewing:
             self.viewport.clear_toolpaths()
             self._preview_result = None
+        if self.viewport.comparing:
+            self.viewport.clear_compare(render=False)
+            self._sync_compare()
         self.viewport.clear_highlight()
         r = self._result_for(rid)
         if r is not None and r.categories is None:
@@ -486,8 +583,17 @@ class MainWindow(QMainWindow):
         matrix = np.asarray(matrix, dtype=float)
         self._stop_wizard()
         self.viewport.clear_toolpaths()
+        self.viewport.clear_compare(render=False)
         self._preview_result = None
+        v0 = np.array(self.model.mesh.vertices[0], dtype=float)
         self.model.transform(matrix)
+        if self._original is not None:
+            # the original goes wherever the model went: the same turn, and the same re-seating on the plate
+            # (the model's own, not one worked out from the original, which may sit a fix lower or higher)
+            full = np.array(matrix, dtype=float)
+            full[:3, 3] += np.asarray(self.model.mesh.vertices[0], dtype=float) - (matrix[:3, :3] @ v0 + matrix[:3, 3])
+            self._original.apply_transform(full)
+            self._diff = None
         self.cum_rotation = matrix[:3, :3] @ self.cum_rotation
         if keep_camera:
             self.viewport.refresh_model(self.model)
@@ -717,6 +823,7 @@ class MainWindow(QMainWindow):
             return
         if self._preview_worker is not None:
             return
+        self.compare(False)
         exe = engine.find_engine()
         if exe is None:
             QMessageBox.warning(self, APP_NAME, "The slicing engine is missing from this copy of LayerWise.\n\n"
@@ -801,6 +908,8 @@ class MainWindow(QMainWindow):
             return
         if self.wizard is not None and self.wizard.active:
             self.wizard.stop()
+        elif self.viewport.comparing:
+            self.compare(False)
         elif self.viewport.previewing:
             self.exit_preview()
         elif self.viewport.mode():
@@ -851,7 +960,12 @@ class MainWindow(QMainWindow):
         preview = self._preview_capture()
         with self._capturing(coloured_by) as capture:
             shots = capture(coloured_by, report.VIEWS_HTML)
-        doc = report.build_report(self.model, self.panel.profile(), self.results, ALL_RULES, shots, coloured_by, preview)
+        from layerwise import report3d
+        changed = self.model_diff()
+        view3d = report3d.View3D(self.model.mesh, self.combined.categories if self.combined is not None else None,
+                                 self._original if changed is not None else None, changed)
+        doc = report.build_report(self.model, self.panel.profile(), self.results, ALL_RULES, shots, coloured_by, preview,
+                                  view3d)
         try:
             report.write_report(path, doc)
         except OSError as exc:
@@ -1020,6 +1134,7 @@ class MainWindow(QMainWindow):
             plotter = self.viewport.plotter
             camera_before = plotter.camera_position
             active = self.panel.active_rule()
+            self.compare(False)
             self.viewport.clear_highlight()
             self.viewport.gizmos_visible(False)
             self.viewport.toolpaths_visible(False)

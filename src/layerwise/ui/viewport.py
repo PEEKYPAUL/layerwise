@@ -58,6 +58,9 @@ class Viewport(QWidget):
     modelRotated = Signal(object)     # 4x4 numpy matrix: the user turned the part with a gizmo
     rotationPreview = Signal(object)  # 4x4 numpy matrix: live while a ring is being dragged
     exportStepRequested = Signal()    # the Export STEP button, bottom right
+    compareRequested = Signal()       # the Compare button beside it
+    compareModeChanged = Signal(str)  # "original" or "fixed", from the Compare panel
+    compareClosed = Signal()          # Back to checks on the Compare panel
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -136,6 +139,20 @@ class Viewport(QWidget):
         self.btn_export.clicked.connect(self.exportStepRequested.emit)
         self.btn_export.hide()
         self._exportable = False
+        # Compare (Paul, 11/12/2026): the original against the fixed model. The button sits left of Export STEP
+        # once a fix has changed the model; the panel bottom-left flips between the two while it is on.
+        self.btn_compare = QPushButton("Compare", self)
+        self.btn_compare.setObjectName("Secondary")
+        self.btn_compare.setToolTip("See what the fixes changed: the original against the model as it stands (C).")
+        self.btn_compare.clicked.connect(self.compareRequested.emit)
+        self.btn_compare.hide()
+        self._comparable = False
+        self._cmp_actors: list = []
+        from layerwise.ui.compare_bar import CompareBar
+        self.compare_bar = CompareBar(self)
+        self.compare_bar.hide()
+        self.compare_bar.modeChanged.connect(self.compareModeChanged.emit)
+        self.compare_bar.closeRequested.connect(self.compareClosed.emit)
         # Scan and fix: the candidate solid drawn over the ghosted model, the card bottom-right, the camera flight
         self._cand_actor = None
         self.fix_card = None
@@ -153,6 +170,7 @@ class Viewport(QWidget):
         self.clear_highlight()
         self.clear_candidate()
         self.clear_toolpaths()
+        self.clear_compare(render=False)
         if self._model_actor is not None:
             self.plotter.remove_actor(self._model_actor, render=False)
             self._model_actor = None
@@ -239,7 +257,7 @@ class Viewport(QWidget):
             self._hide_tip()
 
     def _tip_move(self, *_args) -> None:
-        if self._tip_suspended or self._model_actor is None or not self._results:
+        if self._tip_suspended or self._model_actor is None or not self._results or self._cmp_actors:
             return
         x, y = self.plotter.iren.interactor.GetEventPosition()
         now = time.perf_counter()
@@ -507,6 +525,76 @@ class Viewport(QWidget):
                 self._ghost(False)
             self.plotter.render()
 
+    # ---- Compare: the original against the model as it stands ---------------------------------
+    @property
+    def comparing(self) -> bool:
+        return bool(self._cmp_actors)
+
+    def set_comparable(self, on: bool) -> None:
+        """Show the Compare button (a fix has changed the model)."""
+        self._comparable = on
+        self._place_overlays()
+
+    def show_compare(self, mode: str, original, now, diff, summary: str) -> None:
+        """Draw one side of the comparison in place of the checked model. "fixed": the model as it stands, its new
+        faces in blue, and what the fixes cut off the original faintly in red. "original": the part as it was
+        opened, with what the fixes add faintly in blue over it.
+
+        The faint part is drawn pushed a hair back in depth: where it lies on the solid one (a wall that was only
+        re-meshed) or inside it (the wall a wedge now covers) the solid one hides it, so only what really stands
+        clear of the other model shows."""
+        self.clear_compare(render=False)
+        if self._model_actor is None:
+            return
+        self.clear_highlight()
+        self._hide_tip()
+        solid, ghost, tint, ghost_rgb = ((now, original, diff.added, brand.FAIL) if mode == "fixed"
+                                         else (original, now, np.zeros(0, dtype=np.int64), brand.SKY))
+        ghost_tris = diff.removed if mode == "fixed" else diff.added
+
+        def poly_of(mesh, tris=None):
+            f = np.asarray(mesh.faces if tris is None else mesh.faces[np.asarray(tris, dtype=np.int64)])
+            cells = np.hstack([np.full((len(f), 1), 3), f]).astype(np.int64)
+            return pv.PolyData(np.asarray(mesh.vertices, dtype=np.float64), cells)
+
+        base = poly_of(solid)
+        rgb = np.tile(np.asarray(brand.hex_to_rgb01(brand.NEUTRAL), dtype=np.float32), (len(solid.faces), 1))
+        if len(tint):
+            rgb[np.asarray(tint, dtype=np.int64)] = brand.hex_to_rgb01(brand.SKY)
+        base.cell_data["rgb"] = rgb
+        a = self.plotter.add_mesh(base, scalars="rgb", rgb=True, smooth_shading=False, specular=0.2,
+                                  specular_power=20, ambient=0.3, diffuse=0.8, name="compare_solid", render=False)
+        a.SetPickable(False)
+        self._cmp_actors.append(a)
+        if len(ghost_tris):
+            # (not render=False here: a translucent actor added that way was never drawn in this window)
+            g = self.plotter.add_mesh(poly_of(ghost, ghost_tris), color=ghost_rgb, opacity=0.45, smooth_shading=False,
+                                      ambient=0.5, diffuse=0.6, name="compare_ghost")
+            g.SetPickable(False)
+            mapper = g.GetMapper()
+            mapper.SetResolveCoincidentTopologyToPolygonOffset()
+            mapper.SetRelativeCoincidentTopologyPolygonOffsetParameters(0.0, 8.0)
+            self._cmp_actors.append(g)
+        self._model_actor.SetVisibility(False)
+        self.compare_bar.set_state(mode, summary)
+        self.compare_bar.show()
+        self.compare_bar.raise_()
+        self._place_overlays()
+        self.plotter.render()
+
+    def clear_compare(self, render: bool = True) -> None:
+        if not self._cmp_actors:
+            return
+        for a in self._cmp_actors:
+            self.plotter.remove_actor(a, render=False)
+        self._cmp_actors = []
+        self.compare_bar.hide()
+        if self._model_actor is not None:
+            self._model_actor.SetVisibility(True)
+        self._place_overlays()
+        if render:
+            self.plotter.render()
+
     def _frame(self) -> None:
         """Fit the camera to the model (with a margin), or to everything when no model is loaded."""
         if self._bounds is None:
@@ -580,6 +668,7 @@ class Viewport(QWidget):
         self.transform_panel.setStyleSheet(brand.STYLESHEET)
         self.layer_slider.setStyleSheet(brand.STYLESHEET)
         self.legend.setStyleSheet(brand.STYLESHEET)
+        self.compare_bar.apply_theme()
         self.viewcube.apply_theme()
         if self._tp is not None:
             self._ghost(True)
@@ -619,6 +708,17 @@ class Viewport(QWidget):
             btn.setVisible(self._exportable and self.fix_card is None)
             btn.move(max(12, w - btn.width() - 12), max(12, h - btn.height() - 12))
             btn.raise_()
+        cmp_btn = getattr(self, "btn_compare", None)
+        if cmp_btn is not None:
+            cmp_btn.adjustSize()
+            cmp_btn.setVisible(self._comparable and self.fix_card is None and not self._cmp_actors
+                               and self._tp_actor is None)
+            x = (btn.x() if btn is not None and btn.isVisible() else w) - cmp_btn.width() - 12
+            cmp_btn.move(max(12, x), max(12, h - cmp_btn.height() - 12))
+            cmp_btn.raise_()
+            bar = self.compare_bar
+            bar.adjustSize()
+            bar.move(12, max(12, h - bar.height() - 12))
 
     def set_exportable(self, on: bool) -> None:
         """Show the Export STEP button (a STEP model is loaded)."""

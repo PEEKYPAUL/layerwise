@@ -60,6 +60,18 @@ and lists what changed, ready to copy into your CAD (the exported file is a plai
 your CAD model stays the master). Esc or the cross closes the wizard; applied fixes stay in the model until you
 reload the file.
 
+**Compare** (0.6.13: View > Compare with the original, the Compare button beside Export STEP, or C) shows what the
+fixes changed once the wizard is closed. **Fixed** is the model as it stands with every new face in blue and
+anything cut off the original faintly in red; **Original** is the part as it was opened with what the fixes add
+faintly in blue over it; O flips between the two, and the panel bottom-left gives the change in volume and the
+new surface. Esc, or picking a check, goes back to the checks. The original is kept from the first fix on and
+turns with the model, so the comparison holds after a rotation (`src/layerwise/compare.py`: triangles the two
+meshes share corner for corner are unchanged, and the few hundred left round each fix are tested against the
+other surface). The HTML report carries the same thing in its **3D view** (`src/layerwise/report3d.py`): the
+model itself, to turn, zoom and move in the browser, coloured by the checks, with Fixed and Original beside it
+when Scan and Fix has changed the part. It is inside the one report file (the mesh packed and deflated, a small
+WebGL viewer written for it, nothing fetched from anywhere) and is left off the printed page.
+
 The options, every one a boolean cut by OpenCascade (`src/layerwise/fix/holes.py`):
 
 | Finding | Options |
@@ -72,7 +84,7 @@ The options, every one a boolean cut by OpenCascade (`src/layerwise/fix/holes.py
 | 02 Lip (0.5.13) | A flat strip hanging out sideways from a plane wall, held along its whole inner edge (the wall under it) and free along its outer edge, closed at its ends or not: the overhanging top of a perimeter wall, a flange along a rim, the proud part of a wall thicker above than below. Read off the ceiling's boundary (`rules/r02_bridging.py`, `lip_geometry`): the inner and outer edges must both be straight, the wall under the inner edge vertical, and the strip narrower than a quarter of its length (`src/layerwise/fix/lips.py`). **Chamfer underneath** (one fuse of a triangular prism the lip's full length: a flat face from the lip's outer bottom edge down to the wall at the chosen angle, 45° by default and up to what the wall's height allows, so the overhang prints as a chamfer; the lip's top, its outer face and the wall below the chamfer are untouched; recommended), **Trim the lip flush** (one cut; the outer face moves in by the lip's width). The prism runs 0.3 mm past the wall, into the lip and into a buttress at a closed end, the cowl's lesson, so the fuse never silently does nothing. |
 | 02 Bridge (0.6.8 to 0.6.10) | A flat ceiling anchored at both ends and longer than the profile's 20 mm clean span (amber to 40 mm, red beyond): the top of a window or slot through a wall, the roof of a pocket open at the front. A target is one free span of a straight strip (`rules/r02_bridging.py`, `bridge_spans`): a stretch with a free edge down each side, from one support to the next, where a support is a wall standing under the strip or a stretch held along a long edge. Under each end there must be an upright wall, or a rounded corner that runs down into one (any surface that starts level with the ceiling, faces down or sideways all the way and runs straight across the wall; the housing's slots end in a spline corner the translator wrote as a general surface). The arm of a T that runs into the other arm hangs from it and is listed with no fix until that arm has its corners. **Corners** (one fuse of a prism across the full width: a gusset under each end, with two numbers, the flat left in the middle and the corner's angle from the ceiling; recommended), **Peak** (the two slopes meet in the middle, nothing left to bridge). The numbers a card opens with are fitted to that opening: 20 mm of flat at 45° where the wall under the bridge is tall enough, else 45° with as little flat as fits up to 40 mm (the bridge goes amber), else 40 mm with the steepest angle that still stands on the wall (the slopes are then an overhang check 01 marks, and the card says at what angle). A corner taller than its wall is refused with the angle that would fit, and is drawn cut off at the wall's bottom, never below the plate. At a rounded corner the prism runs through the fillet to the wall behind. Refused too where it would cover a hole or slot in the wall (`src/layerwise/fix/bridges.py`). |
 | 02 Off the plate (0.6.9) | A flat underside within 1 mm of the plate with nothing under it: the part's bottom is not flat there (copies of a module placed a fraction of a millimetre out of level). **Extend to the plate** (each B-rep face of it is extruded straight down to the plate and fused on, starting 0.3 mm inside the wall; `src/layerwise/fix/plate.py`). |
-| 02 Cantilever (0.6.12) | A flat face hanging out from a wall on one straight edge with nothing under the rest: a tab, the flat under a boss, a shelf. It must be a single plane of the solid. **Wedge underneath** (a 45° slope from the face's outer edge down and back to the wall, its sides the face's own outline carried straight down; the wall is measured with rays level by level, so it can be any surface and lean away, and the wedge's back is buried in it). Refused, and left for support, where the wall under the shelf has an opening, where the shelf has a window through it, where the wall leans away faster than the slope, or where it is too thin or too curved to fuse into. The slope can be set from 45° to 70°. |
+| 02 Cantilever (0.6.12) | A flat face hanging out from a wall on one straight edge with nothing under the rest: a tab, the flat under a boss, a shelf. It must be a single plane of the solid. **Wedge underneath** (a 45° slope from the face's outer edge down and back to the wall, its sides the face's own outline carried straight down; the wall is measured with rays level by level, so it can be any surface and lean away, and the wedge's back is buried in it). Refused, and left for support, where the wall under the shelf has an opening, where the shelf has a window through it, where the wall leans away faster than the slope, or where it is too thin or too curved to fuse into. The slope can be set from 45° to 70°. **Join to the feature below** (0.6.13: offered when the whole face has a top standing straight under it, which a part with symmetry has under nearly every tab; the face is carried straight down onto it, outline, window and all, buried in it no deeper than it is thick, and where the wall behind leans away the gap is filled back to the wall's measured line). It is the first choice when what stands under the face is its twin (one level face within a quarter of its area), when the wedge would run into the feature anyway, and when no wedge can be built (a window through the face, or an edge too short to stand one on: a rib's end); otherwise the wedge is. Refused where part of the face has nothing under it, where it would land on a slope, where the feature below is too thin to bury it in, or where the wall behind has an opening. Since 0.6.13 the face need only be flat, however the translator wrote it. |
 | 03 Fillet under an overhang (0.5.1) | All three start by removing the fillet's faces with the kernel's defeaturing, which extends the faces either side until they meet on a sharp edge (`src/layerwise/fix/fillets.py`). **Chamfer** (a 45° chamfer on that edge, the fillet's size by default; recommended), **Smaller fillet** (a new radius; the check still flags it and the flat left behind can read as a cantilever on 02), **Remove** (the sharp corner). Curved (torus) fillets take the same options; where the kernel's defeaturing will not remove a ring (it hands the solid back untouched, which the code now detects), **Chamfer** falls back to fusing a revolved triangle into the corner instead, which holds the whole cove, so no removal is needed (0.5.10). |
 | 05 Drafted wall (0.5.2, fillets and chamfers 0.5.4) | The kernel's draft-angle operation turns the wall vertical about a horizontal pivot line and re-trims the faces either side (`src/layerwise/fix/drafts.py`). **From the bottom edge** (the bottom edge stays put, the top moves, the footprint on the plate is unchanged; recommended), **From the top edge** (the top edge stays put, the bottom moves, the top face keeps its size). The card says how far the moving edge goes and what the wall meets along its edges. A wall that meets fillets or chamfers (corner fillets, a filleted or chamfered top, a fillet at its base, a filleted pocket floor) has them lifted off first with the kernel's defeaturing, together with every blend they run into, is straightened, and gets them back; the pivot is the wall's true bottom or top edge once the fillets are gone. A fillet or chamfer on the wall's own bottom or top keeps its line on the flat face it sits on, so it comes back bigger or smaller to meet the moved edge (0.5.5; the card says the new radius); corner fillets between two walls keep their radius. |
 
@@ -366,6 +378,8 @@ shift a little between Orca releases.
 src/layerwise/
   app.py            entry point, Qt setup, --screenshot / --preview smoke flags
   report.py         HTML and PDF report export (inline CSS / QTextDocument, embedded PNG views)
+  report3d.py       the HTML report's 3D view: the mesh as packed data and a small WebGL viewer, all inline
+  compare.py        original against fixed: which triangles the fixes added and which they removed
   brand.py          CDG palette, light + dark themes, stylesheet builder
   model/            loader.py (all formats -> LoadedModel, transform(), rebuild_from_shape(), export_step()),
                     step_loader.py (OpenCascade: read, tessellate, transform, check and write the solid)
@@ -379,7 +393,8 @@ src/layerwise/
                     fix_wizard.py (Scan and fix: the card over the viewport and the controller behind it),
                     gizmos.py (rotate rings, lay on face),
                     transform_panel.py (the floating rotate panel), viewcube.py (Fusion-style view cube),
-                    preview_overlay.py (the layer slider and legend of the G-code preview)
+                    preview_overlay.py (the layer slider and legend of the G-code preview),
+                    compare_bar.py (the Original / Fixed panel of the Compare view)
 assets/             layerwise.ico + branding/ (SVG + PNG logo and icon) + ui/ (arrow icons)
 installer/          layerwise.iss (Inno Setup); layerwise.spec + build.cmd at the root
 tools/              make_branding.py, make_engine.py (the slicing engine bundle), make_cheatsheet.py (hover-tip pictures),
@@ -394,7 +409,7 @@ docs/ROADMAP.md     where the app goes next: the Scan and fix wizard, phased
 
 ## Status and next steps
 
-As of 11/12/2026 (0.6.12 in source; 0.6.11 is the installer Paul has): all ten checks, the orientation tools, reports, themes,
+As of 11/12/2026 (0.6.13 in source; 0.6.11 is the installer Paul has): all ten checks, the orientation tools, reports, themes,
 view cube, the hover tips with the cheat-sheet pictures, View > UI size, licensing, the Licence Maker, the G-code
 preview (with the slicing engine inside the installer) and now Scan and fix for holes are built and verified on the
 ten generated test parts; everything up to 0.5.15 on real parts too, and 0.6.11 is what Paul has installed (11/12).
@@ -535,6 +550,27 @@ returns to the finding skipped last (the first of a group after Skip all, or aft
 some), Forward skips it again, and a new Skip or Apply ends the Forward history as a browser's does. Found on the
 way and not fixed: this part written to STEP and read back, with no fix applied, comes back a valid solid whose
 mesh has 245 open edges on one freeform face (2 as loaded).
+
+0.6.13 (11/12/2026, the same afternoon) is the second round on that part, from Paul's look at the first wedges:
+"the part has a lot of symmetry ... you added a chamfer but it could have been joined together instead", with the
+flat under one boss drawn straight down onto the top of its twin; and two features, "compare the original model
+against the fixed one" and "a 3D view embedded in the report". (1) **Join to the feature below**, a second
+option for a cantilever (`fix/shelves.py`, `build_join`; the table above has what it does and when it is the first
+choice). Check 02 now measures what lies straight under each hanging face (`_below`) and whether it is the face's
+twin; it takes a face that is flat however it is written (the trim's end tabs are general surfaces), keeps an
+edge too short for a wedge when there is something to join the face to, and notes a window through the face,
+under which the join is then the only option on the card. Apply to all takes an option only to the findings that
+offer it and counts those. On the trim the wizard now has fourteen cards, twelve cantilevers and the two drafted walls: with the first choice taken on each, nine go on one after another through the fix engine (seven joins: the two clip frames, a rib's end, the two boss flats of Paul's drawing and two tabs; two wedges where nothing level stands under the face), three are refused in plain words (their landing is too thin, or the wall behind has an opening), the unanchored ceilings fall from 19 to 10 and the mesh has the same two open edges after as before. (2) **A fix must not crack the mesh.** One join on the trim came
+back a valid solid with five open edges in its mesh, on the bowed wall beside it, where the original has a gap
+of its own. An option can now be built more than one way (`FixOption.tries`), and `build_candidate` takes the
+first way that adds no open edge; the join's second way meets the wall 0.3 mm wider than the edge it hangs from.
+(3) **Compare** and (4) the report's **3D view**: see Scan and fix above. New test parts
+`dfam_test_shelf_twin.step` (twin tabs and twin rib ends) and `dfam_test_shelf_frames.step` (twin clip frames);
+the clip frame over the plate (`dfam_test_shelf_window.step`) is now joined to the plate where it was left for
+support. Left as they are on the trim, by design: the short lips (amber: they droop a little, nothing falls, and
+most stand a millimetre over a groove that a join would fill), the freeform top edge that curls past the
+overhang limit, and the bottom edge, which is the styled skin itself touching the plate along 41 mm² and rising
+3 mm from it: a raft, support, or a flat cut in the slicer, not a feature to fix.
 
 First real part (20/10/2026, a 35k-triangle STL): the installed 0.1.0 sat at "operation 10" for ever. The frozen
 build was missing the `embreex` package metadata that its import reads, so trimesh fell back without a word to its

@@ -41,6 +41,9 @@ class FixOption:
     note: str = ""                               # a caveat worth reading before applying
     fitted: bool = False                         # the defaults are worked out for this one target (a bridge's flat
                                                  # and angle from its own walls): never carried on to the next
+    tries: int = 1                               # how many ways the option can be built (params["_try"] = 0, 1, ...):
+                                                 # the next is tried when a result is a valid solid whose MESH has
+                                                 # gained open edges (see build_candidate)
 
     def defaults(self) -> dict[str, float]:
         return {p.key: p.value for p in self.params}
@@ -165,13 +168,31 @@ def build_candidate(model: LoadedModel, target: Target, option: FixOption, param
         return cand
     from layerwise.fix.clearance import Blocked
     try:
-        shape = option.build(model, target, params)
-        valid, n_solids = check_shape(shape)
-        if not valid:
-            raise ValueError("the kernel reports the edited solid as invalid")
-        if n_solids != 1:
-            raise ValueError(f"the edit left {n_solids} solids instead of one")
-        new = model.rebuild_from_shape(shape, f"{option.describe(params)} applied to {target.title}")
+        # A fuse can hand back a valid solid whose mesh has a crack in it: the tool's side cut a narrow face of
+        # the part into a sliver the mesher cannot close (the trim's fourth join, 11/12/2026: five open edges on
+        # the wall beside it). The solid is right and the STL is not. An option that can be built more than one
+        # way says so (`tries`), and the first way that adds no open edge is taken; failing that, the way that
+        # adds fewest.
+        best = None
+        for attempt in range(max(1, option.tries)):
+            try:
+                shape = option.build(model, target, {**params, "_try": attempt} if option.tries > 1 else params)
+                valid, n_solids = check_shape(shape)
+                if not valid:
+                    raise ValueError("the kernel reports the edited solid as invalid")
+                if n_solids != 1:
+                    raise ValueError(f"the edit left {n_solids} solids instead of one")
+                new = model.rebuild_from_shape(shape, f"{option.describe(params)} applied to {target.title}")
+            except Exception:
+                if best is None:
+                    raise
+                continue
+            cracks = open_edges(new.mesh) - open_edges(model.mesh) if option.tries > 1 else 0
+            if best is None or cracks < best[2]:
+                best = (shape, new, cracks)
+            if cracks <= 0:
+                break
+        shape, new, _ = best
     except Blocked as exc:
         cand.error = str(exc)
         cand.verdict = str(exc)                    # the fix would cover a feature behind it: left for support
@@ -201,6 +222,13 @@ def build_candidate(model: LoadedModel, target: Target, option: FixOption, param
         word = "red" if sev == Severity.FAIL else "amber"
         cand.verdict = f"Check {rule.id} still flags it ({word})."
     return cand
+
+
+def open_edges(mesh) -> int:
+    """Mesh edges with a triangle on one side only: none on a closed mesh. (A count, because a customer's file
+    can arrive with a gap of its own; what matters is that a fix adds none.)"""
+    _, counts = np.unique(mesh.edges_sorted, axis=0, return_counts=True)
+    return int((counts == 1).sum())
 
 
 def same_place(target: Target, data: dict) -> bool:

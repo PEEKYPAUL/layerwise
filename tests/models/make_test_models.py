@@ -969,10 +969,66 @@ def shelf_step(path: Path) -> None:
     writer.Write(str(path))
 
 
+def shelf_twin_step(path: Path) -> None:
+    """A part with symmetry, as the first training part has (Paul, 11/12/2026: "it could have been joined together
+    instead"): each feature hanging from the wall has its twin standing under it.
+
+      twin tabs      two tabs 12 wide and 6 out, one 11 mm above the other: the upper one's underside can take a
+                     wedge, or be joined to the top of its twin (the first choice: it IS its twin)
+      rib ends       two thin ribs 1.4 thick standing 10 out of the wall, one above the other: the upper one's
+                     underside hangs from an edge too short for a wedge, and the join is its only fix
+      the lower tab and rib hang over the plate, which is under everything and nobody's twin: wedge first there
+    """
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Fuse
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+    from OCP.gp import gp_Pnt
+    from OCP.Interface import Interface_Static
+    from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
+
+    def box(x0, y0, z0, x1, y1, z1):
+        return BRepPrimAPI_MakeBox(gp_Pnt(x0, y0, z0), gp_Pnt(x1, y1, z1)).Shape()
+
+    shape = box(0, 0, 0, 60, 40, 6)                                              # the plate
+    for part in (box(0, 30, 6, 60, 34, 44),                                      # the upright wall, front face y = 30
+                 box(8, 24, 30, 20, 30.5, 33), box(8, 24, 16, 20, 30.5, 19),     # the twin tabs
+                 box(40, 20, 30, 41.4, 30.5, 34), box(40, 20, 16, 41.4, 30.5, 20)):  # the twin ribs
+        op = BRepAlgoAPI_Fuse(shape, part)
+        assert op.IsDone(), "fuse failed"
+        shape = op.Shape()
+    writer = STEPControl_Writer()
+    Interface_Static.SetCVal_s("write.step.schema", "AP214")
+    writer.Transfer(shape, STEPControl_AsIs)
+    writer.Write(str(path))
+
+
+def shelf_frames_step(path: Path) -> None:
+    """Twin clip frames: two shelves 16 wide and 8 out, each with an 8 x 3 window through it, one 13 mm above the
+    other. A wedge is refused under both (it would be built under the window). The upper frame can be joined to
+    its twin, and the window stays open down the middle of the join."""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+    from OCP.gp import gp_Pnt
+    from OCP.Interface import Interface_Static
+    from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
+
+    def box(x0, y0, z0, x1, y1, z1):
+        return BRepPrimAPI_MakeBox(gp_Pnt(x0, y0, z0), gp_Pnt(x1, y1, z1)).Shape()
+
+    shape = BRepAlgoAPI_Fuse(box(0, 0, 0, 40, 40, 6), box(0, 30, 6, 40, 34, 44)).Shape()
+    for z in (31, 15):
+        frame = BRepAlgoAPI_Cut(box(12, 22, z, 28, 30.5, z + 3), box(16, 24, z - 1, 24, 27, z + 4))
+        assert frame.IsDone(), "window cut failed"
+        shape = BRepAlgoAPI_Fuse(shape, frame.Shape()).Shape()
+    writer = STEPControl_Writer()
+    Interface_Static.SetCVal_s("write.step.schema", "AP214")
+    writer.Transfer(shape, STEPControl_AsIs)
+    writer.Write(str(path))
+
+
 def shelf_window_step(path: Path) -> None:
     """A clip frame: a shelf 16 wide and 8 out of an upright wall with an 8 x 3 window through it. Check 02 lists
-    it as a cantilever; the wedge under it must be REFUSED (it would be built under the window) and the frame left
-    for support."""
+    it as a cantilever. A wedge under it is refused (it would be built under the window), so since 0.6.13 the one
+    option offered is the join: the frame carried straight down onto the plate under it, window and all."""
     from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
     from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
     from OCP.gp import gp_Pnt
@@ -1008,7 +1064,8 @@ def main(only: set[str] | None = None) -> None:
                      ("shelf_hole", shelf_hole_step), ("window", window_step), ("window_low", window_low_step),
                      ("window_round", window_round_step), ("window_mid", window_mid_step),
                      ("window_tee", window_tee_step), ("offplate", offplate_step), ("shelf", shelf_step),
-                     ("shelf_window", shelf_window_step)):
+                     ("shelf_window", shelf_window_step), ("shelf_twin", shelf_twin_step),
+                     ("shelf_frames", shelf_frames_step)):
         if only and name not in only:
             continue
         step = HERE / f"dfam_test_{name}.step"

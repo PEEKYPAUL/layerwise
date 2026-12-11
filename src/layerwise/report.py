@@ -273,8 +273,10 @@ def _verdict(results: dict[str, RuleResult]) -> tuple[str, str]:
 
 def build_report(model: LoadedModel, profile: PrinterProfile, results: dict[str, RuleResult],
                  rules: list[Rule], screenshots: list[Screenshot] | None = None,
-                 coloured_by: str = "", preview: PreviewInfo | None = None) -> str:
-    """Return the complete HTML document as a string."""
+                 coloured_by: str = "", preview: PreviewInfo | None = None, view3d=None) -> str:
+    """Return the complete HTML document as a string. `view3d` (report3d.View3D) embeds the model itself, to turn
+    in the browser, with the original beside it when Scan and Fix has changed the part."""
+    from layerwise import report3d
     screenshots = screenshots or []
     rule_by_id = {r.id: r for r in rules}
     x, y, z = (float(v) for v in model.size)
@@ -293,7 +295,7 @@ def build_report(model: LoadedModel, profile: PrinterProfile, results: dict[str,
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{_e(model.name)} - {_e(APP_NAME)} report</title>
-<style>{_css()}</style>
+<style>{_css()}{report3d.CSS if view3d is not None else ""}</style>
 </head>
 <body>
 <div class="page">
@@ -359,6 +361,10 @@ def build_report(model: LoadedModel, profile: PrinterProfile, results: dict[str,
   <div class="legend">{legend}</div>
 </div>
 """)
+
+    # ---- the model itself, to turn and zoom (and, after Scan and Fix, the original against the fixed model)
+    if view3d is not None:
+        parts.append(report3d.section(view3d))
 
     # ---- one section per rule, in rule order
     parts.append('<h2 style="margin:26px 0 0;font-size:13px;letter-spacing:1.5px;text-transform:uppercase">The ten checks</h2>')

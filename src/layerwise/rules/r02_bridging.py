@@ -29,6 +29,10 @@ SPAN_SLACK_MM = 0.05
 SLIVER_MM = 0.3     # a flat underside narrower than this is less than a printed line: not listed
 OFF_PLATE_MM = 1.0  # a flat underside this close above the plate is the part's bottom not being flat, not a bridge
 LIP_MM = 2.0        # a cantilever hanging out less than this is a lip that droops, not a shelf that falls
+ROOT_MM = 2.0       # the least length of straight anchored edge a wedge can stand on
+WEAK_ROOT_MM = 0.8  # shorter than ROOT_MM but still an edge the face hangs from: enough for the join, not a wedge
+TWIN_LEVEL_MM = 0.3 # what lies under a face is level with it when the gap varies by no more than this
+TWIN_AREA = 0.25    # and is its twin when its area is within this fraction of the face's own
 LIP_FRACTION = 0.25 # a strip narrower than this fraction of its length is a lip (hangs off the edge along it),
                     # not a bridge between its ends and not a shelf
 ALONG_COS = math.cos(math.radians(5.0))     # a boundary segment within 5° of the lip's axis runs along it
@@ -160,8 +164,13 @@ class BridgingRule(Rule):
                 shelf = shelf_geometry(model, c) if c.reach >= LIP_MM else None
                 if shelf is not None:
                     extra["fix"] = shelf
+                    wedge = shelf["wedge"] and not (shelf["window"] and shelf["below"])
+                    how = ("Put a 45° wedge under it" if wedge else "Join it to the feature below")
+                    if wedge and shelf["below"]:
+                        how += (f", or join it to {'its twin' if shelf['below']['twin'] else 'the feature'} "
+                                f"{shelf['below']['gap']:.1f} mm below")
                     detail = (f"{c.area:.0f} mm² hangs {reach:.0f} mm out with nothing under the far end. It will fall. "
-                              f"Put a 45° wedge under it (Scan and Fix), anchor the far end, or support it.")
+                              f"{how} (Scan and Fix), anchor the far end, or support it.")
                 kind, value = "cantilever", reach
                 group = "{n} cantilevers, {lo:.0f} to {hi:.0f} mm, anchored one side only"
                 advice = ("{area:.0f} mm² in {n} places hangs out with nothing under the far end. They will fall. "
@@ -601,15 +610,25 @@ def shelf_geometry(model: LoadedModel, c) -> dict | None:
     face's own extent along the axis, wider than the run when the face flares), z (the underside), face (its
     B-rep index), alts (the same frame for up to two more anchored runs, for the fix to fall back on: the flat
     under a round boss is held along the boss and along the wall). What stands under the edge, how far down and how steeply, is not read here: the wall can be any
-    surface (the trim's are freeform skins leaning 20 to 55 degrees), and the fix measures it with rays."""
+    surface (the trim's are freeform skins leaning 20 to 55 degrees), and the fix measures it with rays.
+
+    Since 0.6.13 (Paul, 11/12/2026, on the same trim: "it could have been joined together instead"): `below`,
+    what lies straight under the face (see _below), for the join; `wedge`, False when no anchored edge is long
+    enough to stand a wedge on and the frame is only there for the join and the camera (a rib's end, held across
+    its 1.4 mm thickness and hanging 19 mm); `window`, whether the face has an opening through it (a wedge is
+    refused under one, so where there is something to join it to the join is the only option offered); and the
+    face need not be written as a plane, only be flat: the trim's end tabs are flat faces the translator wrote as
+    general surfaces."""
     if model.face_ids is None or c.anchored_nbr is None or len(c.anchored) == 0:
         return None
     fids = np.unique(model.face_ids[c.tris])
     if len(fids) != 1:
         return None
     info = model.faces.get(int(fids[0]))
-    if info is None or info.surface != "plane":
+    if info is None:
         return None
+    if info.surface != "plane" and len(face_tables(model).tris(int(fids[0]))) != len(c.tris):
+        return None                                           # only part of a curved face is level: not one flat face
     mesh = model.mesh
     pts = mesh.vertices[np.unique(mesh.faces[c.tris])][:, :2]
     ctr = pts.mean(axis=0)
@@ -633,13 +652,13 @@ def shelf_geometry(model: LoadedModel, c) -> dict | None:
                 group.append(int(i))
                 continue
             total = float(n[par][group].sum()) if group else 0.0
-            if total >= 2.0:
+            if total >= WEAK_ROOT_MM:
                 idx = np.flatnonzero(par)[group]
                 lines.setdefault(tuple(idx.tolist()),
                                  (total, axis, across, float(np.average(w[group], weights=n[par][group])), idx))
             group = [] if i is None else [int(i)]
     frames = []
-    for total, axis, across, w_line, idx in sorted(lines.values(), key=lambda ln: -ln[0])[:3]:
+    for total, axis, across, w_line, idx in sorted(lines.values(), key=lambda ln: -ln[0])[:4]:
         s = (pts - ctr) @ across - w_line
         if s.mean() < 0:
             across, s, w_line = -across, -s, -w_line
@@ -647,17 +666,53 @@ def shelf_geometry(model: LoadedModel, c) -> dict | None:
         width = float(s.max())
         if width < LIP_MM or float(s.min()) < -0.5:
             continue                                          # the face runs on behind this edge: it does not hang from it
+        if len(frames) == 3:
+            break
         origin2 = ctr + across * w_line
         t_root = (segs[idx][:, :, :2] - origin2) @ axis
         t_face = (pts - origin2) @ axis
         frames.append({"origin": np.array([origin2[0], origin2[1], 0.0]),
                        "axis": np.array([axis[0], axis[1], 0.0]), "out": np.array([across[0], across[1], 0.0]),
                        "width": width, "t_lo": float(t_root.min()), "t_hi": float(t_root.max()),
-                       "f_lo": float(t_face.min()), "f_hi": float(t_face.max())})
-    if not frames:
-        return None                                           # nothing straight to hang a wedge from
+                       "f_lo": float(t_face.min()), "f_hi": float(t_face.max()), "wedge": total >= ROOT_MM})
+    frames.sort(key=lambda fr: not fr["wedge"])               # the edges a wedge can stand on first, longest first
+    below = _below(model, c)
+    if not frames or not (frames[0]["wedge"] or below):
+        return None                                           # nothing straight to hang a wedge from, nothing to join to
+    # an opening through the face (a clip frame's window): one hole fewer in V - E + F for each
+    tri = mesh.faces[c.tris]
+    edges = np.sort(np.vstack([tri[:, [0, 1]], tri[:, [1, 2]], tri[:, [2, 0]]]), axis=1)
+    window = len(np.unique(tri)) - len(np.unique(edges, axis=0)) + len(tri) < 1
     return {"center": np.asarray(c.centroid, dtype=float), **frames[0], "z": float(c.z), "face": int(fids[0]),
-            "alts": frames[1:]}
+            "alts": frames[1:], "below": below, "window": bool(window)}
+
+
+def _below(model: LoadedModel, c) -> dict | None:
+    """What lies straight under a flat face, for the join: {"gap": how far down the nearest of it is, "gap_max":
+    the furthest, "twin": whether it is the face's own mirror image}, or None when any of the face has nothing
+    under it or lands on something that is not a top (a slope, a wall's side). A part with symmetry has a lot of
+    these: the trim is mirrored top to bottom, so nearly every tab hanging from its skin has its twin standing 2
+    to 21 mm under it. A twin is one level face of the solid, parallel to this one and within a quarter of its
+    area: the top of the mirrored tab, and not the floor of the part, which is under everything."""
+    mesh = model.mesh
+    P = mesh.vertices[mesh.faces[c.tris]]
+    C = P.mean(axis=1)
+    pts = np.vstack([C] + [C + 0.9 * (P[:, k] - C) for k in range(3)])
+    pts[:, 2] -= 0.02                    # each from its own height: a moulded tab's underside is a degree off level
+    down = np.tile([0.0, 0.0, -1.0], (len(pts), 1))
+    loc, ray, tri = mesh.ray.intersects_location(pts, down, multiple_hits=False)
+    if len(np.unique(ray)) < len(pts):
+        return None
+    if float((mesh.face_normals[tri][:, 2] > 0.5).mean()) < 0.97:
+        return None
+    gap = pts[ray][:, 2] - loc[:, 2] + 0.02
+    twin = False
+    if float(gap.max() - gap.min()) <= TWIN_LEVEL_MM:
+        tables = face_tables(model)
+        landed = np.unique(model.face_ids[tri])
+        area = float(sum(mesh.area_faces[tables.tris(int(f))].sum() for f in landed))
+        twin = len(landed) <= 2 and abs(area - float(c.area)) <= TWIN_AREA * float(c.area)
+    return {"gap": float(gap.min()), "gap_max": float(gap.max()), "twin": bool(twin)}
 
 
 def _sliver(model: LoadedModel, c) -> bool:

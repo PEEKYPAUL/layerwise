@@ -30,7 +30,7 @@ EXPECT_CLEARS = {"teardrop": True, "diamond": True, "oversize": False, "steps": 
                  "chamfer": True, "fillet": False, "remove": True, "top": True, "bottom": True,
                  "square": True, "flat": True, "fill": True, "extend": True, "trim": True,
                  "chamfer_under": True, "trim_lip": True, "corners": True, "peak": True, "fill": True,
-                 "wedge": True}
+                 "wedge": True, "join": True}
 # Where a part's geometry changes what an option can do: the low window's corners only bring the bridge to amber
 EXPECT_HERE = {"dfam_test_window_low.step": {"corners": False}}
 ONE_OPTION = {"off the plate", "cantilever"}       # kinds with a single way to fix them
@@ -46,8 +46,7 @@ MAY_REDDEN = {"remove": {"02"}, "fillet": {"02"}, "square": {"02"}, "flat": {"02
 BLOCKED = {"dfam_test_tutorial.step": {("lip", "chamfer_under")},
            "dfam_test_bracket.step": {("cantilever", "wedge")},
            "dfam_test_shelf_hole.step": {("fillet under an overhang", "chamfer"), ("fillet under an overhang", "fillet"),
-                                         ("cantilever", "wedge")},
-           "dfam_test_shelf_window.step": {("cantilever", "wedge")},     # a window through the shelf itself
+                                         ("cantilever", "wedge"), ("cantilever", "join")},   # the hole is behind both
            "dfam_test_window_low.step": {("bridge", "peak")}}
 PARTS = {
     "dfam_test_holes.step": ["horizontal hole", "floating hole"],
@@ -71,6 +70,8 @@ PARTS = {
     "dfam_test_offplate.step": ["off the plate"],
     "dfam_test_shelf.step": ["cantilever"] * 3,
     "dfam_test_shelf_window.step": ["cantilever"],
+    "dfam_test_shelf_twin.step": ["cantilever"] * 4,
+    "dfam_test_shelf_frames.step": ["cantilever"] * 2,
 }
 
 
