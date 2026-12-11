@@ -61,6 +61,7 @@ STEP = 0.25           # mm between the levels the wall is measured at
 ALONG = 1.5           # mm between the places along the edge the wall is measured at (clearance.py's own spacing:
                       # close enough that a hole in the wall cannot sit between two of them)
 RECESS = 0.8          # mm a ray may find the wall further back than most do before that is a pocket, not the wall
+SHORT = 0.05          # mm the part of the wedge behind the edge stops short of each end of the edge
 LEFT = "Left as it is: let the slicer support this one."
 
 
@@ -268,11 +269,16 @@ def build_wedge(model: LoadedModel, target: Target, params: dict) -> object:
         raise ValueError("the wedge's section came out empty")
     tool = _common(o, _prism(o, sh, front, sh.f_lo - 1.0, sh.f_hi + 1.0), column)
     # Behind the edge (a wall that leans away, and the part buried in the wall) it runs the length of the edge,
-    # exactly: held 0.05 mm short at each end it left the front part's lowest corner standing as a knife edge in
-    # those two strips, which check 10 found (the test shelf off a leaning wall)
+    # held SHORT at each end. The sides of a moulded tab leave the edge a degree or two off square, so a back half
+    # cut to the edge's exact length has its ends almost in the planes of the front half's sides: on the trim one
+    # wedge built that way came back with five open edges in its mesh, as it did with the back half made from
+    # the face's own root edge carried back; a twentieth of a millimetre over-long, it stood proud of the shelf's
+    # sides above the underside and came back invalid. Held short, all seven of the trim's wedges fuse clean,
+    # one after another. What it costs is a step 0.05 mm wide down each side behind the edge, where the front
+    # half's lowest corner stands by itself: 0.01 mm² that check 10 once called a thin wall (its DUST_MM2).
     behind = _clip(poly, min(q[0] for q in poly) - 1.0, 0.2)
     if behind and sh.t_hi - sh.t_lo > 0.3:
-        tool = _fuse(o, tool, _prism(o, sh, behind, sh.t_lo, sh.t_hi))
+        tool = _fuse(o, tool, _prism(o, sh, behind, sh.t_lo + SHORT, sh.t_hi - SHORT))
     return _fuse_sure(model.shape, tool)
 
 

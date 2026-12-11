@@ -17,6 +17,7 @@ from layerwise.rules.base import Finding, PrinterProfile, Rule, RuleResult, Seve
 from layerwise.rules.geometry import cylinders, thickness_in_plane, thickness_vertical
 
 MIN_REGION_MM2 = 6.0
+DUST_MM2 = 0.05       # a thin region under this area is not listed or coloured at all
 
 
 def _merge_two_sided(findings: list[Finding]) -> list[Finding]:
@@ -61,6 +62,13 @@ class SettingsRule(Rule):
         wall_warn = wall_known & (tw >= 2 * lw - eps) & (tw < 3 * lw - eps)
         slab_fail = slab_known & (tl < 3 * lh - eps)
         slab_warn = slab_known & (tl >= 3 * lh - eps) & (tl < 5 * lh - eps)
+        # A thin "region" smaller than a twentieth of a square millimetre is dust: a 0.45 mm line laid for its own
+        # width covers four times that. Where a fused wedge stops 0.05 mm short of the end of its edge, the corner
+        # left standing reads as two thin spots of 0.01 mm² between them and turned the whole check red.
+        for mask in (wall_fail, slab_fail, wall_warn, slab_warn):
+            for tris in connected_regions(model, mask):
+                if float(mesh.area_faces[tris].sum()) < DUST_MM2:
+                    mask[tris] = False
         cats[wall_warn | slab_warn] = int(Severity.WARN)
         cats[wall_fail | slab_fail] = int(Severity.FAIL)
         thin_fail_all = wall_fail | slab_fail      # kept for the summary: the lip pass below carves faces out
