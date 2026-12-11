@@ -131,7 +131,9 @@ def main(argv: list[str] | None = None) -> int:
             for w in app.topLevelWidgets():
                 if w is not win and w.isVisible() and hasattr(w, "reject"):
                     w.reject()
-            app.quit()
+            # quit once the box's own event loop has unwound: quitting from inside it tore Qt down under a
+            # dialog still on the stack, and one run in four ended in an access violation at exit
+            QTimer.singleShot(200, app.quit)
 
         if "--preview" in argv:
             t0 = time.monotonic()
