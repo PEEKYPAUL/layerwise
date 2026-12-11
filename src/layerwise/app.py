@@ -83,6 +83,7 @@ def main(argv: list[str] | None = None) -> int:
 
     win = MainWindow()
     win.show()
+    closing: list[bool] = []                 # set by the --screenshot grab: no more boxes after it
 
     # Licence: first run offers the trial, an ended trial asks for a key. "--no-licence-check" skips it for tests
     # from source only: the frozen exe ignores the switch (the source is readable, the switch must not be a bypass).
@@ -93,7 +94,8 @@ def main(argv: list[str] | None = None) -> int:
 
             def _first_run() -> None:
                 win.show_licence(first_run=True, demo=True)
-                win.offer_tutorial(demo=True)
+                if not closing:
+                    win.offer_tutorial(demo=True)
             QTimer.singleShot(300, _first_run)
         else:
             win.show_licence(first_run=licence.status().state == "none")
@@ -106,9 +108,11 @@ def main(argv: list[str] | None = None) -> int:
             from PySide6.QtCore import QTimer
             QTimer.singleShot(300, win.offer_tutorial)      # the welcome card, once per PC (ui/tutorial.py)
 
-    # Optional: a model path on the command line
-    for arg in argv[1:]:
-        if not arg.startswith("-"):
+    # Optional: a model path on the command line (the path after --screenshot is where the grab goes, not a model:
+    # with no model before it, it used to be opened as one)
+    not_models = {argv.index("--screenshot") + 1} if "--screenshot" in argv else set()
+    for i, arg in enumerate(argv):
+        if i >= 1 and i not in not_models and not arg.startswith("-"):
             win.open_path(arg, checks="now")
             break
 
@@ -121,7 +125,12 @@ def main(argv: list[str] | None = None) -> int:
         out = argv[argv.index("--screenshot") + 1]
 
         def _grab() -> None:
-            win.grab().save(out)
+            # the window; in a demo, the first-run box that is up over it
+            ((app.activeModalWidget() if demo else None) or win).grab().save(out)
+            closing.append(True)
+            for w in app.topLevelWidgets():
+                if w is not win and w.isVisible() and hasattr(w, "reject"):
+                    w.reject()
             app.quit()
 
         if "--preview" in argv:
