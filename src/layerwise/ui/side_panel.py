@@ -619,6 +619,13 @@ class SidePanel(QWidget):
             status.setToolTip(r.summary)
         self._refresh_list()
 
+    def set_result(self, rid: str, r: RuleResult) -> None:
+        """One check's dot, as soon as that check has finished (the list and the rest follow with set_results)."""
+        status = self._rule_status.get(rid)
+        if status is not None and r is not None:
+            status.setPixmap(_dot(SEVERITY_COLOUR[r.worst]))
+            status.setToolTip(r.summary)
+
     def _refresh_list(self) -> None:
         self.lst.blockSignals(True)
         self.lst.clear()

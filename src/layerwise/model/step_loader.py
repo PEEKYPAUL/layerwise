@@ -249,7 +249,15 @@ def tessellate(shape) -> tuple[trimesh.Trimesh, np.ndarray, dict[int, FaceInfo]]
     Returns the mesh, one B-rep face index per triangle, and a FaceInfo per face. Face indices count
     every face the explorer visits (including any that failed to triangulate), so they line up with
     `brep_faces(shape)`.
+
+    A face's triangles are read out of the kernel once. Reading them is a Python loop over every node and every
+    triangle (2.5 s for the trim's quarter of a million), and a fix changes a handful of faces: the kernel hands
+    the rest back with the very triangulation they had, the mesher leaves those alone, and so their arrays and
+    their surface data are taken from the last shape that was tessellated in this process (`_FACE_CACHE`). What
+    says a face is unchanged is its triangulation being the same object, at the same place, the same way round.
     """
+    global _FACE_CACHE
+    from dataclasses import replace
     o = _ocp()
     o["BRepMesh_IncrementalMesh"](shape, LINEAR_DEFLECTION, False, ANGULAR_DEFLECTION, True)
 
@@ -268,6 +276,7 @@ def tessellate(shape) -> tuple[trimesh.Trimesh, np.ndarray, dict[int, FaceInfo]]
     all_faces: list[np.ndarray] = []
     all_face_ids: list[np.ndarray] = []
     faces: dict[int, FaceInfo] = {}
+    seen: dict[int, tuple] = {}
     offset = 0
 
     explorer = o["TopExp_Explorer"](shape, o["TopAbs_FACE"])
@@ -280,69 +289,86 @@ def tessellate(shape) -> tuple[trimesh.Trimesh, np.ndarray, dict[int, FaceInfo]]
         if tri is None:
             face_index += 1
             continue
+        reversed_face = face.Orientation() == o["TopAbs_REVERSED"]
+        plain = bool(loc.IsIdentity())
         trsf = loc.Transformation()
+        where = None if plain else tuple(round(trsf.Value(r, c), 12) for r in (1, 2, 3) for c in (1, 2, 3, 4))
         n_nodes = tri.NbNodes()
         n_tris = tri.NbTriangles()
-        verts = np.empty((n_nodes, 3), dtype=np.float64)
-        for i in range(1, n_nodes + 1):
-            p = tri.Node(i).Transformed(trsf)
-            verts[i - 1] = (p.X(), p.Y(), p.Z())
-        tris = np.empty((n_tris, 3), dtype=np.int64)
-        reversed_face = face.Orientation() == o["TopAbs_REVERSED"]
-        for i in range(1, n_tris + 1):
-            a, b, c = tri.Triangle(i).Get()
-            if reversed_face:
-                tris[i - 1] = (a - 1, c - 1, b - 1)
+        hit = _FACE_CACHE.get(id(tri))
+        if (hit is not None and hit[0] is tri and hit[1] == reversed_face and hit[2] == where
+                and (hit[6] is None or hit[6] == n_nodes) and len(hit[4]) == n_tris):
+            verts, tris, info = hit[3], hit[4], replace(hit[5], index=face_index)
+        else:
+            verts = np.empty((n_nodes, 3), dtype=np.float64)
+            node = tri.Node
+            if plain:
+                for i in range(1, n_nodes + 1):
+                    p = node(i)
+                    verts[i - 1] = (p.X(), p.Y(), p.Z())
             else:
-                tris[i - 1] = (a - 1, b - 1, c - 1)
+                for i in range(1, n_nodes + 1):
+                    p = node(i).Transformed(trsf)
+                    verts[i - 1] = (p.X(), p.Y(), p.Z())
+            tris = np.empty((n_tris, 3), dtype=np.int64)
+            triangle = tri.Triangle
+            for i in range(1, n_tris + 1):
+                tris[i - 1] = triangle(i).Get()
+            tris -= 1
+            if reversed_face:
+                tris = tris[:, [0, 2, 1]]
 
-        # Surface metadata
-        adaptor = o["BRepAdaptor_Surface"](face)
-        stype = type_names.get(adaptor.GetType(), "other")
-        info = FaceInfo(index=face_index, surface=stype)
-        try:
-            if stype == "plane":
-                pl = adaptor.Plane()
-                d = pl.Axis().Direction()
-                nrm = np.array([d.X(), d.Y(), d.Z()])
-                if reversed_face:
-                    nrm = -nrm
-                info.normal = nrm
-            elif stype in ("cylinder", "cone", "torus"):
-                geom = adaptor.Cylinder() if stype == "cylinder" else adaptor.Cone() if stype == "cone" else adaptor.Torus()
-                ax = geom.Axis()
-                d, lp = ax.Direction(), ax.Location()
-                info.axis = np.array([d.X(), d.Y(), d.Z()])
-                info.location = np.array([lp.X(), lp.Y(), lp.Z()])
-                if stype == "cylinder":
-                    info.radius = float(geom.Radius())
-                elif stype == "torus":
-                    info.radius = float(geom.MinorRadius())
-                    info.major = float(geom.MajorRadius())
-            elif stype == "revolution":
-                # A profile curve swept round an axis (CATIA writes blended shells this way): axis + a point on it
-                ax = adaptor.AxeOfRevolution()
-                d, lp = ax.Direction(), ax.Location()
-                info.axis = np.array([d.X(), d.Y(), d.Z()])
-                info.location = np.array([lp.X(), lp.Y(), lp.Z()])
-            elif stype == "sphere":
-                sp = adaptor.Sphere()
-                lp = sp.Location()
-                info.location = np.array([lp.X(), lp.Y(), lp.Z()])
-                info.radius = float(sp.Radius())
-        except Exception:
-            pass
-        props = o["GProp_GProps"]()
-        _static(o["BRepGProp"], "SurfaceProperties")(face, props)
-        info.area = float(props.Mass())
+            # Surface metadata
+            adaptor = o["BRepAdaptor_Surface"](face)
+            stype = type_names.get(adaptor.GetType(), "other")
+            info = FaceInfo(index=face_index, surface=stype)
+            try:
+                if stype == "plane":
+                    pl = adaptor.Plane()
+                    d = pl.Axis().Direction()
+                    nrm = np.array([d.X(), d.Y(), d.Z()])
+                    if reversed_face:
+                        nrm = -nrm
+                    info.normal = nrm
+                elif stype in ("cylinder", "cone", "torus"):
+                    geom = adaptor.Cylinder() if stype == "cylinder" else adaptor.Cone() if stype == "cone" else adaptor.Torus()
+                    ax = geom.Axis()
+                    d, lp = ax.Direction(), ax.Location()
+                    info.axis = np.array([d.X(), d.Y(), d.Z()])
+                    info.location = np.array([lp.X(), lp.Y(), lp.Z()])
+                    if stype == "cylinder":
+                        info.radius = float(geom.Radius())
+                    elif stype == "torus":
+                        info.radius = float(geom.MinorRadius())
+                        info.major = float(geom.MajorRadius())
+                elif stype == "revolution":
+                    # A profile curve swept round an axis (CATIA writes blended shells this way): axis + a point on it
+                    ax = adaptor.AxeOfRevolution()
+                    d, lp = ax.Direction(), ax.Location()
+                    info.axis = np.array([d.X(), d.Y(), d.Z()])
+                    info.location = np.array([lp.X(), lp.Y(), lp.Z()])
+                elif stype == "sphere":
+                    sp = adaptor.Sphere()
+                    lp = sp.Location()
+                    info.location = np.array([lp.X(), lp.Y(), lp.Z()])
+                    info.radius = float(sp.Radius())
+            except Exception:
+                pass
+            # The face's area, off its own triangles. (The kernel's exact integral, BRepGProp, cost 1.3 s of every
+            # load of the trim for a number only the draft fix reads, to tell a chamfer from a wall.)
+            if n_tris:
+                p = verts[tris]
+                info.area = float(np.linalg.norm(np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]), axis=1).sum() / 2.0)
         faces[face_index] = info
+        seen[id(tri)] = (tri, reversed_face, where, verts, tris, replace(info), hit[6] if hit is not None and hit[3] is verts else n_nodes)
 
         all_vertices.append(verts)
         all_faces.append(tris + offset)
         all_face_ids.append(np.full(n_tris, face_index, dtype=np.int64))
-        offset += n_nodes
+        offset += len(verts)                 # (a seeded face can have fewer vertices than the kernel has nodes)
         face_index += 1
 
+    _FACE_CACHE = seen                       # the faces of this shape only: one model's worth of memory
     if not all_faces:
         raise ValueError("STEP tessellation produced no triangles")
 
@@ -352,6 +378,49 @@ def tessellate(shape) -> tuple[trimesh.Trimesh, np.ndarray, dict[int, FaceInfo]]
     # Merge the duplicated vertices along face boundaries so adjacency works, keeping triangle order.
     mesh.merge_vertices()
     return mesh, face_ids, faces
+
+
+_FACE_CACHE: dict[int, tuple] = {}       # id(triangulation) -> (it, reversed, where, vertices, triangles, FaceInfo,
+                                         #                        its node count, or None when seeded from a mesh)
+
+
+def seed_faces(shape, mesh: trimesh.Trimesh, face_ids: np.ndarray, infos: dict[int, FaceInfo]) -> None:
+    """Tell `tessellate` what the faces of this shape look like, from a mesh that was made of it in another
+    process: a fix engine's worker is handed the solid (with its triangulation) and the finished mesh, and
+    without this the first fix it builds would read every face of the result out of the kernel again.
+
+    Each face's triangles are its rows of the mesh, in the order the kernel has them (a face whose count does not
+    agree, because the clean-up dropped a degenerate triangle of it, is left out and read afresh when needed);
+    its vertices are the mesh's merged ones, so there can be fewer of them than the kernel's nodes."""
+    global _FACE_CACHE
+    from dataclasses import replace
+    o = _ocp()
+    face_ids = np.asarray(face_ids)
+    order = np.argsort(face_ids, kind="stable")
+    n = int(face_ids.max()) + 2 if len(face_ids) else 1
+    start = np.searchsorted(face_ids[order], np.arange(n + 1))
+    F = np.asarray(mesh.faces)
+    V = np.asarray(mesh.vertices)
+    seen: dict[int, tuple] = {}
+    explorer = o["TopExp_Explorer"](shape, o["TopAbs_FACE"])
+    index = -1
+    while explorer.More():
+        face = _static(o["TopoDS"], "Face")(explorer.Current())
+        explorer.Next()
+        index += 1
+        loc = o["TopLoc_Location"]()
+        tri = _static(o["BRep_Tool"], "Triangulation")(face, loc)
+        if tri is None or index >= n or index not in infos:
+            continue
+        rows = order[start[index]:start[index + 1]]
+        if len(rows) != tri.NbTriangles():
+            continue
+        ids, inv = np.unique(F[rows], return_inverse=True)
+        trsf = loc.Transformation()
+        where = None if loc.IsIdentity() else tuple(round(trsf.Value(r, c), 12) for r in (1, 2, 3) for c in (1, 2, 3, 4))
+        seen[id(tri)] = (tri, face.Orientation() == o["TopAbs_REVERSED"], where, V[ids], inv.reshape(-1, 3).astype(np.int64),
+                         replace(infos[index]), None)
+    _FACE_CACHE = seen
 
 
 # ---- working on the shape --------------------------------------------------------------------

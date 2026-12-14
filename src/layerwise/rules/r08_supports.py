@@ -11,7 +11,8 @@ from __future__ import annotations
 import numpy as np
 
 from layerwise.model import LoadedModel
-from layerwise.rules.base import Finding, PrinterProfile, Rule, RuleResult, Severity, connected_regions, region_centroid, worst_of
+from layerwise.rules.base import (Finding, PrinterProfile, Rule, RuleResult, Severity, connected_regions, region_centroid,
+                                  run_rule, worst_of)
 from layerwise.rules.geometry import support_landing
 from layerwise.rules.r01_overhang import OverhangRule
 from layerwise.rules.r02_bridging import BridgingRule
@@ -29,9 +30,9 @@ class SupportsRule(Rule):
 
     def run(self, model: LoadedModel, profile: PrinterProfile) -> RuleResult:
         mesh = model.mesh
-        r01 = OverhangRule().run(model, profile)
-        r02 = BridgingRule().run(model, profile)
-        r03 = ChamferVsFilletRule().run(model, profile)
+        r01 = run_rule(OverhangRule(), model, profile)
+        r02 = run_rule(BridgingRule(), model, profile)
+        r03 = run_rule(ChamferVsFilletRule(), model, profile)
         need = np.zeros(len(mesh.faces), dtype=bool)
         for r in (r01, r02, r03):
             if r.categories is not None:

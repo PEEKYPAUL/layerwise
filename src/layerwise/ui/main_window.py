@@ -13,6 +13,7 @@ from layerwise import APP_NAME, __version__, brand, licence, report, schematic
 from layerwise.model import LoadedModel, SUPPORTED_EXTENSIONS, load_model
 from layerwise.model.loader import FILE_FILTER
 from layerwise.rules import ALL_RULES, Finding, PrinterProfile, RuleResult
+from layerwise.rules.base import run_rule
 from layerwise.rules.r09_orientation import best_orientation
 from layerwise.ui.export_dialog import ExportDialog
 from layerwise.ui.fix_wizard import FixWizard
@@ -327,7 +328,7 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"Loading {path.name}...")
         self.repaint()
         try:
-            model = load_model(path)
+            model = load_model(path, remember=True)
         except Exception as exc:  # show the user, do not crash
             self.statusBar().showMessage("Load failed.")
             QMessageBox.critical(self, APP_NAME, f"Could not load {path.name}:\n\n{exc}")
@@ -347,6 +348,8 @@ class MainWindow(QMainWindow):
         self.act_download["step"].setEnabled(model.shape is not None)
         self.viewport.set_exportable(model.shape is not None)
         self.viewport.set_model(model, self.panel.profile())
+        if model.shape is not None:
+            QTimer.singleShot(1500, self.warm_engines)        # the fix engines load while the checks are read
         if checks == "ask":
             self.checks_held = not self._ask_run_checks(path)
         elif checks == "now":
@@ -427,6 +430,58 @@ class MainWindow(QMainWindow):
         if self._fix_engine is not None:
             self._fix_engine.shutdown()
             self._fix_engine = None
+        if getattr(self, "_ahead", None) is not None:
+            self._ahead_timer.stop()
+            self._ahead.shutdown()
+            self._ahead = None
+
+    def background_engine(self):
+        """The engine that works ahead on other cores (fix/engine.py BackgroundEngine), polled from a timer while
+        it has anything to do; None when it cannot be had (then nothing is done ahead, and nothing is lost)."""
+        if getattr(self, "_ahead", None) is None:
+            try:
+                from layerwise.fix.engine import BackgroundEngine
+                self._ahead = BackgroundEngine()
+                self._ahead_timer = QTimer(self)
+                self._ahead_timer.setInterval(80)
+                self._ahead_timer.timeout.connect(self._poll_ahead)
+            except Exception:
+                self._ahead = None
+                return None
+        self._ahead_timer.start()
+        return self._ahead
+
+    def _poll_ahead(self) -> None:
+        eng = getattr(self, "_ahead", None)
+        if eng is None:
+            self._ahead_timer.stop()
+            return
+        eng.poll()
+        fix = self._fix_engine
+        if fix is not None:
+            fix.drain()
+        if eng.idle and eng._ready and not (fix is not None and fix.trailing):
+            self._ahead_timer.stop()
+
+    def drain_engines(self) -> None:
+        """Take in whatever the engines have worked out ahead, now (before an Apply re-runs the checks)."""
+        if self._fix_engine is not None:
+            self._fix_engine.drain()
+        if getattr(self, "_ahead", None) is not None:
+            self._ahead.poll()
+
+    def warm_engines(self) -> None:
+        """Start the fix engines' processes now, without waiting, so the first preview does not pay for it (a
+        couple of seconds each to load the kernel). Called when a STEP model opens."""
+        try:
+            eng = self.fix_engine()
+            if eng is not None:
+                eng.spawn()
+            ahead = self.background_engine()
+            if ahead is not None:
+                ahead.spawn()
+        except Exception:
+            pass
 
     def replace_model(self, model: LoadedModel, rerun: bool = True) -> None:
         """Swap in an edited solid (Scan and Fix Apply / Undo): same file, same camera, every check re-run
@@ -580,9 +635,10 @@ class MainWindow(QMainWindow):
                 dlg.setValue(i)
                 QApplication.processEvents()
                 try:
-                    self.results[rid] = rule.run(self.model, profile)
+                    self.results[rid] = run_rule(rule, self.model, profile)
                 except Exception as exc:
                     self.results[rid] = RuleResult(rule_id=rid, summary=f"Check failed: {exc}")
+                self.panel.set_result(rid, self.results[rid])         # its dot now, not when all ten are done
             dlg.setLabelText("Colouring the model...")
             dlg.setValue(len(rids))
             QApplication.processEvents()

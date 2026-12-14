@@ -149,6 +149,23 @@ def worst_of(cats: np.ndarray) -> Severity:
     return Severity(m) if m >= 0 else Severity.OK
 
 
+def result_key(rule_id: str, profile: "PrinterProfile") -> tuple:
+    from dataclasses import astuple
+    return ("result", rule_id, astuple(profile))
+
+
+def run_rule(rule: "Rule", model: LoadedModel, profile: "PrinterProfile") -> "RuleResult":
+    """The check's result for this model at these settings, run once and kept on the model.
+
+    A model does not change (a fix or a turn makes a new one, or empties the cache), and the same check was being
+    run on the same model again and again: the fix engine for its verdict, the window after Apply, the wizard to
+    rebuild its queue straight after that, and check 08 running 01, 02 and 03 inside itself."""
+    key = result_key(rule.id, profile)
+    if key not in model.cache:
+        model.cache[key] = rule.run(model, profile)
+    return model.cache[key]
+
+
 def connected_regions(model: LoadedModel, mask: np.ndarray, edge_ok: np.ndarray | None = None) -> list[np.ndarray]:
     """Split the triangles where `mask` is True into edge-connected regions, largest area first.
 

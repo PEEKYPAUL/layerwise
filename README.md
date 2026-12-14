@@ -415,7 +415,7 @@ docs/ROADMAP.md     where the app goes next: the Scan and fix wizard, phased
 
 ## Status and next steps
 
-As of 14/12/2026 (0.6.15 in source; 0.6.13 is the installer Paul has): all ten checks, the orientation tools, reports, themes,
+As of 14/12/2026 (0.6.16 in source; 0.6.13 is the installer Paul has): all ten checks, the orientation tools, reports, themes,
 view cube, the hover tips with the cheat-sheet pictures, View > UI size, licensing, the Licence Maker, the G-code
 preview (with the slicing engine inside the installer) and now Scan and fix for holes are built and verified on the
 ten generated test parts; everything up to 0.5.15 on real parts too, and 0.6.11 is what Paul has installed (11/12).
@@ -616,6 +616,36 @@ same green and red. (3) A support is quick now: it changes nothing of the part, 
 (`LoadedModel.with_bodies`) and it is built in the window, not through the fix engine. On the trim a preview
 went from 20 s to 4 s and Apply to all on its ten supports from four and a half minutes to about a minute and a
 half.
+
+0.6.16 (14/12/2026, the same day) is speed. Paul: "the software feels a bit slow and I am wondering if we are
+only using 1 CPU core". Measured on the trim (250,000 triangles, a 16-core PC): nearly everything ran on one
+core, and of a 20 s preview of one join only 4 s was the CAD kernel; the rest was the same work done over and
+over. What changed, in the order it paid:
+(1) **The ray engine stopped hashing the mesh before every cast** (`LoadedModel._freeze` now holds the ray
+engine's cache too): 20 ms a cast, hundreds of casts a check. The ten checks on the trim: 5.7 s -> 2.6 s.
+(2) **A fix no longer sends, reads and meshes the whole part.** The window and the fix engine pass the solid in
+the kernel's binary format (3 s -> 0.4 s a preview), the engine keeps the models it has seen and gets one it
+lacks together with its finished mesh (`pack_model`), and `tessellate` reads a face out of the kernel once: a
+face the fix did not touch keeps its triangulation, and its arrays are taken from the last shape meshed
+(4.3 s -> 0.9 s). A face's area comes off its triangles and not from the kernel's integral (1.3 s of every load).
+(3) **A check is run once per model** (`rules.base.run_rule`): the engine's verdict, the window after Apply, the
+wizard's queue and check 08's own use of 01, 02 and 03 were each running it again.
+(4) **The spare cores work ahead** (`fix/engine.py`): the engine that built a preview goes on to run every check
+on it while the card is being read, so Apply does not re-check in the window; and a second engine
+(`BackgroundEngine`) builds the preview of the card Apply will bring up, two cards deep. A guess that is wrong is
+thrown away; one that is half built is waited for. Both engines start when a STEP file opens.
+(5) **Opened files are remembered** (`load_model(remember=True)`, the window only; `%LOCALAPPDATA%\LayerWise\cache`,
+the last twelve files or 600 MB): the solid, seated, with its mesh, named by the file's path, size and time of
+last change. Reopening the trim: 7.2 s -> 0.2 s.
+(6) The kernel's own parallel mode for the booleans (`kernel_parallel`: a join's fuse 3.1 s -> 2.4 s), each check's
+dot filling in as that check finishes, and Compare testing the changed triangles against each other and not
+against the whole of both meshes (10.5 s -> 4 s on the trim, the same answer triangle for triangle).
+On the trim, in the window: open and check 4 s (from memory; 10 s the first time); the first card with its preview
+10 s (was 25 or so); Apply to the next card's preview 0.5 to 7 s after a few seconds' reading and about 12 s with
+none (was about 27 s). Tried and left out: running the ten checks on threads gave 1.3 times, not worth the risk;
+the graphics card already draws the model and cannot help with the kernel or the checks. Still slow: reading a
+STEP file for the first time (one core, in the kernel) and a boolean the kernel finds hard (one tab of the trim
+takes 25 s whatever is done round it).
 
 First real part (20/10/2026, a 35k-triangle STL): the installed 0.1.0 sat at "operation 10" for ever. The frozen
 build was missing the `embreex` package metadata that its import reads, so trimesh fell back without a word to its

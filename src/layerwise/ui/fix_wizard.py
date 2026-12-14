@@ -31,6 +31,7 @@ from layerwise.fix import Candidate, FixOption, Target, build_candidate, options
 from layerwise.fix.base import same_place
 from layerwise.model import LoadedModel
 from layerwise.rules import ALL_RULES, PrinterProfile
+from layerwise.rules.base import run_rule
 
 CARD_WIDTH = 400
 WIZARD_RULES = ("01", "02", "03", "05", "06", "07")  # 01: round bosses and flared lips; 02: lips; holes; fillets; drafted walls
@@ -424,6 +425,8 @@ class FixWizard(QObject):
         self.undo: list[tuple[LoadedModel, str, Target | None]] = []   # (model before, log line, target marked dealt with)
         self.log: list[str] = []
         self._choice: dict[str, str] = {}                     # kind -> option id last chosen
+        self._prebuilt: dict[tuple, Candidate] = {}           # previews built ahead on another core, by
+        self._pending: dict[tuple, dict] = {}                 # (model uid, finding, option, numbers); and in the making
         self._params: dict[tuple[str, str], dict[str, float]] = {}
         self._cache: dict[tuple, Candidate] = {}
         self._options: list[FixOption] = []
@@ -463,6 +466,10 @@ class FixWizard(QObject):
         if not self._active:
             return
         self._active = False
+        ahead = getattr(self.win, "_ahead", None)
+        if ahead is not None:
+            ahead.cancel_all()
+        self._prebuilt, self._pending = {}, {}
         self.viewport.clear_candidate()
         self.viewport.clear_highlight()
         self.card.hide()
@@ -478,7 +485,7 @@ class FixWizard(QObject):
     def _rebuild_queue(self) -> None:
         model = self.win.model
         profile = self.profile
-        self._results = {rid: rule.run(model, profile) for rid, rule in self._rules.items()}
+        self._results = {rid: run_rule(rule, model, profile) for rid, rule in self._rules.items()}
         self._refilter()
         self._cache.clear()
 
@@ -671,6 +678,23 @@ class FixWizard(QObject):
         c = self._cache.get(key)
         if c is not None:
             return c
+        # built ahead, on another core, while the last card was being read? (or being built there right now:
+        # then that one is waited for, not started again here)
+        ahead = (self.win.model.uid, target.key, opt.id, tuple(sorted(params.items())))
+        c = self._prebuilt.pop(ahead, None)
+        task = self._pending.pop(ahead, None)
+        if c is None and task is not None and not task["dead"]:
+            from layerwise.ui.please_wait import PleaseWait
+            own = box is None
+            wait_box = PleaseWait(self.win, f"{opt.label} on {target.title}") if own else box
+            ok = self.win.background_engine().wait(task, tick=wait_box.tick)
+            if own:
+                wait_box.done_ok() if ok else wait_box.accept()
+            c = task.get("candidate") if ok else None
+        if c is not None and (c.ok or c.error):
+            self._cache[key] = c
+            return c
+        c = None
         # an option that only adds bodies (a custom support) does no kernel work on the part and meshes only what
         # it adds: a fraction of a second, done here; the engine would load and mesh the whole part again for it
         engine = None if opt.bodies else self.win.fix_engine()
@@ -680,7 +704,9 @@ class FixWizard(QObject):
             if own:
                 box = PleaseWait(self.win, f"{opt.label} on {target.title}")
             try:
-                c = engine.run(self.win.model, target, opt, params, target.rule_id, self.profile, tick=box.tick)
+                mine = list(self._rules)
+                c = engine.run(self.win.model, target, opt, params, target.rule_id, self.profile, tick=box.tick,
+                               trail=mine + [r for r in self.win.panel.enabled_rules() if r not in mine])
             except Exception as exc:
                 c = None
                 self.win.statusBar().showMessage(f"The fix engine is not available ({exc}); working in the window instead.")
@@ -718,6 +744,7 @@ class FixWizard(QObject):
         c = self._candidate(t, opt, params)
         if c.ok:
             self.viewport.show_candidate(c.model.mesh)
+            self._work_ahead(c)
         else:
             self.viewport.clear_candidate()
         if t.kind == "bridge":
@@ -734,6 +761,90 @@ class FixWizard(QObject):
             self.viewport.highlight(f.triangles, None, f.lines, severity=f.severity,
                                     accent=supports.outline(self.win.model, c.model) if opt.id == "support" and c.ok else None)
         self.card.show_verdict(c)
+
+    # ---- working ahead on other cores (fix/engine.py BackgroundEngine) ----------------------------
+    AHEAD = 2      # how many cards ahead of the one on screen are prepared
+
+    def _work_ahead(self, c: Candidate, depth: int = 0) -> None:
+        """A preview is on the card and the user is reading it. Meanwhile, on other cores: run every check on the
+        previewed model (so Apply does not have to), then build the preview of the card that Apply would bring
+        up; and when that is built, the same for it, AHEAD cards deep. All of it is a guess; whatever is asked
+        for next either finds it ready, waits for the rest of it, or goes the ordinary way.
+
+        (The card Skip would bring up is not prepared: it took the worker from the Apply guess, which is the one
+        that is nearly always wanted. Measured on the trim, 14/12/2026.)"""
+        if getattr(c, "_ahead", False):
+            return                                       # already being worked on, as a guess further back
+        c._ahead = True
+        bg = self.win.background_engine()
+        if bg is None:
+            return
+        if depth == 0:
+            bg.cancel_all()                              # the card has moved on some other way: older guesses are stale
+            self._pending = {}
+        c._depth = depth
+        profile = self.profile
+        if len(self._prebuilt) > 6:
+            self._prebuilt = {}
+        from layerwise.rules.base import result_key
+        mine = list(self._rules)
+        rids = mine + [r for r in self.win.panel.enabled_rules() if r not in mine]
+
+        def seed(rid, res, model=c.model) -> None:
+            model.cache.setdefault(result_key(rid, profile), res)
+
+        fix = self.win.fix_engine()
+        if depth == 0 and fix is not None and fix.then(c.model, lambda: self._build_ahead(c, profile), need=mine):
+            self.win.background_engine()                 # (its timer takes the fix engine's trailing checks in)
+            return                                       # the engine that made it is running its checks already
+        bg.checks(c.model, rids, profile, seed, lambda: self._build_ahead(c, profile))
+
+    def _build_ahead(self, c: Candidate, profile: PrinterProfile) -> None:
+        """The checks on the previewed model are in: the card Apply would bring up is the next finding on it."""
+        if not self._active:
+            return
+        from layerwise.rules.base import result_key
+        results = {rid: c.model.cache.get(result_key(rid, profile)) for rid in self._rules}
+        if any(r is None for r in results.values()):
+            return
+        gone = None if c.passes else c.target            # applied and still flagged by design: dealt with
+
+        def left(x: Target) -> bool:
+            if self._is_dealt(x):
+                return False
+            if gone is not None and x.rule_id == gone.rule_id and x.kind == gone.kind:
+                try:
+                    return not same_place(gone, x.data)
+                except Exception:
+                    return True
+            return True
+
+        queue = [x for x in targets_from(results) if left(x)]
+        if queue:
+            self._queue_ahead(c.model, queue[min(self.index, len(queue) - 1)], profile, getattr(c, "_depth", 0))
+
+    def _queue_ahead(self, model, target: Target, profile: PrinterProfile, depth: int = 0) -> None:
+        opts = options_for(target, profile)
+        chosen = self._choice.get(target.kind)
+        opt = next((o for o in opts if o.id == chosen), None) or next((o for o in opts if o.recommended), None)
+        if opt is None or opt.bodies:                    # a support is built in a blink where it is asked for
+            return
+        params = self._start_params(target, opt)
+        key = (model.uid, target.key, opt.id, tuple(sorted(params.items())))
+        if key in self._prebuilt or key in self._pending:
+            return
+        bg = self.win.background_engine()
+        if bg is None:
+            return
+
+        def done(cand, key=key) -> None:
+            self._pending.pop(key, None)
+            if cand is not None:
+                self._prebuilt[key] = cand
+                if cand.ok and self._active and depth + 1 < self.AHEAD:
+                    self._work_ahead(cand, depth + 1)        # and the card after that one
+
+        self._pending[key] = bg.build(model, target, opt, params, target.rule_id, profile, done)
 
     def _on_option(self, oid: str) -> None:
         t = self._current()
@@ -767,6 +878,7 @@ class FixWizard(QObject):
         if handled is not None:
             self._deal(handled)
         self._fwd.clear()                              # something new happened: the Forward history ends here
+        self.win.drain_engines()                       # the checks an engine has already run on this model
         self.win.replace_model(c.model, rerun=rerun)
         self._rebuild_queue()
         self.applied.emit()

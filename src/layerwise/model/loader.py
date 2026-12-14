@@ -9,6 +9,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import uuid
+
 import numpy as np
 import trimesh
 import trimesh.ray
@@ -45,6 +47,7 @@ class LoadedModel:
     shape: object | None = field(default=None, repr=False)   # the OpenCascade TopoDS_Shape (brep only),
                                                              # kept in the same frame as the mesh
     _brep_faces: list | None = field(default=None, repr=False)
+    uid: str = field(default_factory=lambda: uuid.uuid4().hex, repr=False)   # which model this is, to the fix engine
 
     def __post_init__(self) -> None:
         self._freeze()
@@ -61,6 +64,12 @@ class LoadedModel:
         moves it and freezes it again; every other change builds a new model. Holding the cache's own lock is
         how trimesh itself skips the check inside its `with mesh._cache:` blocks."""
         self.mesh._cache._lock = max(int(getattr(self.mesh._cache, "_lock", 0)), 1)
+        # The ray engine keeps a cache of its own (the embree scene) and checks it the same way, by hashing the
+        # whole mesh, before EVERY cast: 20 ms a call on a quarter-million-triangle part, and a check casts
+        # rays hundreds of times (the trim, 14/12/2026: 2.1 s of check 02's 3.3 s was that hash).
+        ray = getattr(self.mesh, "ray", None)
+        if ray is not None and hasattr(ray, "_cache"):
+            ray._cache._lock = max(int(getattr(ray._cache, "_lock", 0)), 1)
 
     # ---- convenience -------------------------------------------------------------
     @property
@@ -83,6 +92,11 @@ class LoadedModel:
         """Rotate/move the model (4x4), re-seat it on the plate, and keep the B-rep face data in step."""
         m = np.asarray(matrix, dtype=float)
         self.mesh._cache._lock = 0                   # thaw: the mesh is about to move (see _freeze)
+        ray = getattr(self.mesh, "ray", None)
+        if ray is not None and hasattr(ray, "_cache"):
+            ray._cache._lock = 0
+            ray._cache.clear()                       # the embree scene is of the old position
+        self.uid = uuid.uuid4().hex                  # a moved model is another model to the fix engine
         self.mesh.apply_transform(m)
         zmin = float(self.mesh.bounds[0][2])
         shift = np.array([0.0, 0.0, -zmin])
@@ -235,7 +249,108 @@ def model_from_shape(path: Path, shape, notes: list[str] | None = None) -> Loade
                        load_notes=notes, shape=shape)
 
 
-def load_model(path: str | Path) -> LoadedModel:
+# ---- remembered files -----------------------------------------------------------------------------------
+# Reading a STEP file is the slowest step of opening a part and the kernel does it on one core (3 to 5 s of the
+# trim's 7); reading the kernel's own binary format back takes a fifth of a second. So the window keeps what it
+# made of each STEP file it opens (the solid, seated, with its mesh), and opens the same file from that the next
+# time. The file's path, size and time of last change name the copy, with the app's version and the mesh
+# settings: change any and the STEP file is read afresh. Only the window asks for this (`remember=True`): the
+# tests always read the file itself.
+
+KEEP_FILES = 12            # the most copies kept
+KEEP_MB = 600              # and the most room they may take
+
+
+def _memory_dir() -> Path:
+    import os
+    import tempfile
+    return Path(os.environ.get("LOCALAPPDATA", tempfile.gettempdir())) / "LayerWise" / "cache"
+
+
+def _memory_key(path: Path) -> str:
+    import hashlib
+    from layerwise import __version__
+    from layerwise.model import step_loader
+    st = path.stat()
+    what = f"{path.resolve()}|{st.st_size}|{st.st_mtime_ns}|{__version__}|{step_loader.LINEAR_DEFLECTION}|{step_loader.ANGULAR_DEFLECTION}"
+    return hashlib.sha1(what.encode("utf-8")).hexdigest()[:24]
+
+
+def _recall(path: Path) -> LoadedModel | None:
+    """The model as it was made of this file last time, or None (never opened, changed since, or the copy is
+    damaged: then the file is simply read again)."""
+    import json
+    try:
+        stem = _memory_dir() / _memory_key(path)
+        if not all(stem.with_suffix(ext).exists() for ext in (".bin", ".npz", ".json")):
+            return None
+        from layerwise.fix.engine import _brep_read
+        shape = _brep_read(str(stem.with_suffix(".bin")))
+        with np.load(stem.with_suffix(".npz"), allow_pickle=False) as z:
+            vertices, tris, face_ids = z["vertices"], z["faces"], z["face_ids"]
+        meta = json.loads(stem.with_suffix(".json").read_text(encoding="utf-8"))
+        faces = {}
+        for d in meta["faces"]:
+            for k in ("normal", "axis", "location"):
+                if d[k] is not None:
+                    d[k] = np.asarray(d[k], dtype=np.float64)
+            faces[int(d["index"])] = FaceInfo(**d)
+        mesh = trimesh.Trimesh(vertices=vertices, faces=tris, process=False)
+        for ext in (".bin", ".npz", ".json"):
+            os_touch(stem.with_suffix(ext))                 # most lately used: last to be cleared out
+        return LoadedModel(path=path, mesh=mesh, kind="brep", face_ids=face_ids, faces=faces,
+                           load_notes=list(meta["notes"]), shape=shape)
+    except Exception:
+        return None
+
+
+def os_touch(p: Path) -> None:
+    import os
+    try:
+        os.utime(p, None)
+    except OSError:
+        pass
+
+
+def _remember(path: Path, model: LoadedModel) -> None:
+    """Keep what was made of this STEP file for the next time it is opened. Never raises: a full disk or a
+    read-only profile only means the file is read again next time."""
+    import json
+    try:
+        if model.shape is None or model.face_ids is None:
+            return
+        folder = _memory_dir()
+        folder.mkdir(parents=True, exist_ok=True)
+        stem = folder / _memory_key(path)
+        from layerwise.fix.engine import _brep_write
+        _brep_write(model.shape, str(stem.with_suffix(".bin")))
+        np.savez(stem.with_suffix(".npz"), vertices=np.asarray(model.mesh.vertices), faces=np.asarray(model.mesh.faces),
+                 face_ids=np.asarray(model.face_ids))
+        rows = []
+        for info in model.faces.values():
+            rows.append({"index": int(info.index), "surface": info.surface,
+                         "normal": None if info.normal is None else [float(v) for v in info.normal],
+                         "axis": None if info.axis is None else [float(v) for v in info.axis],
+                         "location": None if info.location is None else [float(v) for v in info.location],
+                         "radius": info.radius, "major": info.major, "area": float(info.area)})
+        stem.with_suffix(".json").write_text(json.dumps({"notes": list(model.load_notes), "faces": rows}), encoding="utf-8")
+        # clear out the least lately used beyond the limits
+        sets: dict[str, list[Path]] = {}
+        for f in folder.iterdir():
+            if f.suffix in (".bin", ".npz", ".json"):
+                sets.setdefault(f.stem, []).append(f)
+        ranked = sorted(sets.values(), key=lambda fs: max(f.stat().st_mtime for f in fs), reverse=True)
+        room = 0.0
+        for i, fs in enumerate(ranked):
+            room += sum(f.stat().st_size for f in fs) / 1e6
+            if i >= KEEP_FILES or room > KEEP_MB:
+                for f in fs:
+                    f.unlink(missing_ok=True)
+    except Exception:
+        pass
+
+
+def load_model(path: str | Path, remember: bool = False) -> LoadedModel:
     path = Path(path)
     ext = path.suffix.lower()
     if ext not in SUPPORTED_EXTENSIONS:
@@ -243,10 +358,17 @@ def load_model(path: str | Path) -> LoadedModel:
     notes: list[str] = []
 
     if ext in (".step", ".stp"):
+        if remember:
+            model = _recall(path)
+            if model is not None:
+                return model
         from layerwise.model.step_loader import read_step
         shape, step_notes = read_step(path)
         notes.extend(step_notes)
-        return model_from_shape(path, shape, notes)
+        model = model_from_shape(path, shape, notes)
+        if remember:
+            _remember(path, model)
+        return model
 
     loaded = trimesh.load(str(path), force="mesh", process=False)
     if isinstance(loaded, trimesh.Scene):

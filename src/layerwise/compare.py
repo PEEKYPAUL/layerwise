@@ -70,11 +70,21 @@ def _rows(a: np.ndarray) -> np.ndarray:
     return a.view(np.dtype((np.void, a.dtype.itemsize * a.shape[1]))).ravel()
 
 
-def _off_surface(mesh, idx: np.ndarray, other, tol: float) -> np.ndarray:
-    """Which of these triangles of `mesh` do not lie on `other`'s surface."""
+def _off_surface(mesh, idx: np.ndarray, other, tol: float, other_idx: np.ndarray | None = None) -> np.ndarray:
+    """Which of these triangles of `mesh` do not lie on `other`'s surface.
+
+    `other_idx`: the triangles of `other` that are not in `mesh` corner for corner. Only those need looking at:
+    wherever `other` has a triangle that `mesh` has too, that stretch of surface is taken by that very triangle,
+    and none of the ones being tested can lie on it as well. So the test is against a few hundred triangles and
+    not a quarter of a million (the trim after six fixes: Compare took 10 s to come up, nearly all of it building
+    a search tree over the whole of both meshes)."""
     if len(idx) == 0:
         return idx
     import trimesh
+    if other_idx is not None:
+        if len(other_idx) == 0:
+            return idx                                # nothing of the other differs: none of these can lie on it
+        other = trimesh.Trimesh(vertices=np.asarray(other.vertices), faces=np.asarray(other.faces)[other_idx], process=False)
     T = np.asarray(mesh.triangles[idx], dtype=np.float64)
     C = T.mean(axis=1)
     if len(idx) > MAX_TESTED:
@@ -141,8 +151,8 @@ def diff(before, after, tol: float = TOL_MM) -> Diff:
     kb, ka = _rows(_keys(before)), _rows(_keys(after))
     left_after = np.flatnonzero(~np.isin(ka, kb))
     left_before = np.flatnonzero(~np.isin(kb, ka))
-    added = _off_surface(after, left_after, before, tol)
-    removed = _off_surface(before, left_before, after, tol)
+    added = _off_surface(after, left_after, before, tol, left_before)
+    removed = _off_surface(before, left_before, after, tol, left_after)
 
     def volume(m) -> float | None:
         try:
