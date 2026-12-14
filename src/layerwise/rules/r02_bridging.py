@@ -23,7 +23,7 @@ import numpy as np
 
 from layerwise.model import LoadedModel
 from layerwise.rules.base import Finding, PrinterProfile, Rule, RuleResult, Severity, worst_of
-from layerwise.rules.geometry import ceilings, face_tables
+from layerwise.rules.geometry import ceilings, face_tables, held_undersides
 
 SPAN_SLACK_MM = 0.05
 SLIVER_MM = 0.3     # a flat underside narrower than this is less than a printed line: not listed
@@ -187,6 +187,18 @@ class BridgingRule(Rule):
             findings.append(Finding(sev, title, detail, centroid=c.centroid, triangles=c.tris, lines=lines, area_mm2=c.area,
                                     kind=kind, value=float(value), group=group, advice=advice, extra=extra))
 
+        # an underside with a top a layer under it (a support modelled as its own body, check 08) rests on that
+        held = held_undersides(model)
+        for h in held:
+            cats[h.tris] = int(Severity.OK)
+            findings.append(Finding(
+                Severity.OK, f"Underside resting on a support, {h.gap:.1f} mm under it",
+                f"{h.area:.0f} mm² at Z {h.z:.1f} has a top {h.gap:.1f} mm straight under it: a support body, or the "
+                "part itself a layer away. It prints resting on that and breaks away from it.",
+                centroid=h.centroid, triangles=h.tris, area_mm2=h.area, kind="held underside", value=float(h.gap),
+                group="{n} undersides resting on supports, {lo:.1f} to {hi:.1f} mm under them",
+                advice="{area:.0f} mm² in {n} places has a top a layer straight under it: support bodies, or the part "
+                       "itself a layer away. They print resting on those and break away from them."))
         worst = worst_of(cats)
         if not findings:
             summary = "No flat undersides above the plate. Nothing to bridge."
@@ -197,6 +209,7 @@ class BridgingRule(Rule):
                        + (f", {n_off} underside(s) just above the plate" if n_off else "")
                        + (f", {n_lips} lip(s)" if n_lips else "")
                        + (f", {n_lip} short lip(s)" if n_lip else "")
+                       + (f", {len(held)} resting on a support" if held else "")
                        + (f". Clean to {profile.bridge_ok_mm:.0f} mm, rough to {profile.bridge_limit_mm:.0f} mm."
                           if profile.bridge_limit_mm > profile.bridge_ok_mm else
                           f". A bridge is clean to {profile.bridge_ok_mm:.0f} mm and fails beyond."))

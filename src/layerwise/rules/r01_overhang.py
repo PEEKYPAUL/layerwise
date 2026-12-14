@@ -32,7 +32,7 @@ import numpy as np
 
 from layerwise.model import LoadedModel
 from layerwise.rules.base import Finding, PrinterProfile, Rule, RuleResult, Severity, connected_regions
-from layerwise.rules.geometry import ceilings, cylinders
+from layerwise.rules.geometry import ceilings, cylinders, held_undersides
 
 PLATE_TOLERANCE_MM = 0.05     # a face this close to Z = 0 counts as on the plate
 BOSS_MIN_COVER_DEG = 300.0    # a convex cylinder wrapping this far round is a boss, not a fillet
@@ -146,6 +146,8 @@ class OverhangRule(Rule):
         # leave both out here so each problem is reported once, with the right fix
         for c in ceilings(model):
             cats[c.tris] = int(Severity.NEUTRAL)
+        for h in held_undersides(model):
+            cats[h.tris] = int(Severity.NEUTRAL)             # resting on a support body a layer under it: rule 02 says so
         for cyl in cylinders(model):
             if cyl.is_hole or (cyl.concave and (mesh.face_normals[cyl.tris][:, 2] < -1e-4).any()):
                 cats[cyl.tris] = int(Severity.NEUTRAL)      # holes: rule 06; concave fillets facing down: rule 03

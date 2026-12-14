@@ -30,7 +30,7 @@ EXPECT_CLEARS = {"teardrop": True, "diamond": True, "oversize": False, "steps": 
                  "chamfer": True, "fillet": False, "remove": True, "top": True, "bottom": True,
                  "square": True, "flat": True, "fill": True, "extend": True, "trim": True,
                  "chamfer_under": True, "trim_lip": True, "corners": True, "peak": True, "fill": True,
-                 "wedge": True, "join": True}
+                 "wedge": True, "join": True, "support": True}
 # Where a part's geometry changes what an option can do: the low window's corners only bring the bridge to amber
 EXPECT_HERE = {"dfam_test_window_low.step": {"corners": False}}
 ONE_OPTION = {"off the plate", "cantilever"}       # kinds with a single way to fix them
@@ -209,6 +209,70 @@ def check_fused_ring(profile: PrinterProfile) -> None:
     expect(not bad, "fused chamfer: checks 01, 02 and 10 no worse" + (f" (newly failing: {bad})" if bad else ""))
 
 
+def _volume(solid) -> float:
+    from OCP.BRepGProp import BRepGProp
+    from OCP.GProp import GProp_GProps
+    props = GProp_GProps()
+    (getattr(BRepGProp, "VolumeProperties_s", None) or BRepGProp.VolumeProperties)(solid, props)
+    return abs(float(props.Mass()))
+
+
+def check_support(layer: float) -> None:
+    """Custom support (Paul, 14/12/2026): a body of its own between a hanging face and the top under it, one layer
+    of air above and below. On the twin part every cantilever gets one, one after another: the part itself must
+    come through untouched, each body must stand exactly a layer clear top and bottom, the checks must read the
+    faces as held, and all of it must survive the STEP round trip. Then the mixed case: one support, and the
+    other three fixed the usual way beside it (a fix that edits the part must leave the support body alone)."""
+    from layerwise.model.step_loader import check_shape, solids_of
+    from layerwise.rules.geometry import held_undersides
+    profile = PrinterProfile(layer_height_mm=layer)
+    src = MODELS / "dfam_test_shelf_twin.step"
+    m = load_model(src)
+    print(f"== {src.name}: custom supports at {layer:g} mm layers")
+    part = _volume(m.shape)
+
+    def one(cur, want: str):
+        res = run(cur, profile, ("02",))
+        todo = [t for t in targets_from(res) if t.kind == "cantilever"]
+        if not todo:
+            return None
+        opts = options_for(todo[0], profile)
+        opt = next((o for o in opts if o.id == want), None) or next(o for o in opts if o.recommended)
+        c = build_candidate(cur, todo[0], opt, opt.defaults(), RULES["02"], profile, res["02"])
+        expect(c.ok and c.passes is True, f"{todo[0].title}: {opt.describe(c.params)} -> {c.verdict}")
+        return c.model
+
+    cur, n = m, 0
+    while (nxt := one(cur, "support")) is not None:
+        cur, n = nxt, n + 1
+    solids = solids_of(cur.shape)
+    valid, _ = check_shape(cur.shape)
+    expect(n == 4 and len(solids) == 5 and valid, f"{n} supports: the part and {len(solids) - 1} bodies beside it, valid")
+    expect(abs(_volume(solids[0]) - part) < 1e-6, "the part itself is unchanged")
+    held = held_undersides(cur)
+    expect(len(held) == 8 and all(abs(h.gap - layer) < 0.005 for h in held),
+           f"one layer of air above and below each body ({sorted({round(h.gap, 3) for h in held})} mm)")
+    expect(cur.mesh.is_watertight, "the mesh is still watertight")
+    after = {rid: RULES[rid].run(cur, profile) for rid in ("01", "02", "08", "10")}
+    expect(all(r.worst <= Severity.OK for r in after.values()), "checks 01, 02, 08 and 10 are clean")
+    out = MODELS / (src.stem + "_supported.step")
+    cur.export_step(out)
+    back = load_model(out)
+    expect(len(solids_of(back.shape)) == 5 and RULES["02"].run(back, profile).worst <= Severity.OK
+           and len(held_undersides(back)) == 8, "five solids, clean and held after the STEP round trip")
+    if "--keep" not in sys.argv:
+        out.unlink(missing_ok=True)
+
+    cur = one(m, "support")
+    for _ in range(3):
+        cur = one(cur, "")
+    solids = solids_of(cur.shape)
+    valid, _ = check_shape(cur.shape)
+    expect(len(solids) == 2 and valid and one(cur, "") is None and cur.mesh.is_watertight,
+           "one support, three fixes that edit the part beside it: two solids, valid, nothing left flagged")
+    expect(_volume(solids[0]) > part, "the edits went into the part, not the support body")
+
+
 def main() -> None:
     profile = PrinterProfile(layer_height_mm=0.2)
     only = {a for a in sys.argv[1:] if not a.startswith("--")}
@@ -218,6 +282,9 @@ def main() -> None:
         check_part(name, kinds, profile)
     if not only or "slot" in only:
         check_fused_ring(profile)
+    if not only or "support" in only:
+        check_support(0.2)
+        check_support(0.3)
     print("all good")
 
 

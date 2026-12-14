@@ -110,6 +110,30 @@ SKIN_NOTE = ("This STEP file holds a surface skin, not a solid, and it could not
              "run on the skin; Scan and Fix needs a solid body, so re-export the part from CAD as a solid.")
 
 
+def solids_of(shape) -> list:
+    """Every solid of the shape, in explorer order (a part and the support bodies standing beside it)."""
+    from OCP.TopAbs import TopAbs_SOLID
+    from OCP.TopExp import TopExp_Explorer
+    out = []
+    ex = TopExp_Explorer(shape, TopAbs_SOLID)
+    while ex.More():
+        out.append(ex.Current())
+        ex.Next()
+    return out
+
+
+def compound_of(shapes: list):
+    """One compound holding these shapes, in this order."""
+    from OCP.BRep import BRep_Builder
+    from OCP.TopoDS import TopoDS_Compound
+    comp = TopoDS_Compound()
+    b = BRep_Builder()
+    b.MakeCompound(comp)
+    for s in shapes:
+        b.Add(comp, s)
+    return comp
+
+
 def count_solids(shape) -> int:
     from OCP.TopAbs import TopAbs_SOLID
     from OCP.TopExp import TopExp_Explorer

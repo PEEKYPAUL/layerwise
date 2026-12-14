@@ -75,7 +75,7 @@ class FixCard(QFrame):
         self.lbl_title.setWordWrap(True)
         lay.addWidget(self.lbl_title)
 
-        self.opt_row = QHBoxLayout()
+        self.opt_row = QVBoxLayout()                 # rows of tabs: one row while the names fit (see _set_options)
         self.opt_row.setSpacing(4)
         self.opt_group = QButtonGroup(self)
         self.opt_group.setExclusive(True)
@@ -309,19 +309,37 @@ class FixCard(QFrame):
     def _set_options(self, options: list[FixOption], chosen: str) -> None:
         for b in self._opt_buttons:
             self.opt_group.removeButton(b)
-            self.opt_row.removeWidget(b)
             self._drop(b)
+        while self.opt_row.count():
+            row = self.opt_row.takeAt(0).layout()
+            if row is not None:
+                while row.count():
+                    row.takeAt(0)
+                row.deleteLater()
         self._opt_buttons = []
         self._opt_ids = []
+        # The tabs sit side by side while their names fit the card, and go onto a second row when they do not: a
+        # cantilever with something under it has three ("Wedge underneath", "Join to the feature below", "Custom
+        # support", 0.6.14), and squeezed into one row each lost its first and last letters.
+        room = CARD_WIDTH - 28
+        row, used = None, 0
         for i, o in enumerate(options):
-            b = QPushButton(o.label + ("  ★" if o.recommended else ""))
+            b = QPushButton(o.label + ("  ★" if o.recommended else ""), self)
             b.setCheckable(True)
             b.setObjectName("Secondary")
             b.setToolTip("Recommended" if o.recommended else "")
             b.setChecked(o.id == chosen)
             b.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
             self.opt_group.addButton(b, i)
-            self.opt_row.addWidget(b)
+            b.ensurePolished()
+            w = b.sizeHint().width()
+            if row is None or used + 4 + w > room:
+                row = QHBoxLayout()
+                row.setSpacing(4)
+                self.opt_row.addLayout(row)
+                used = -4
+            row.addWidget(b)
+            used += 4 + w
             self._opt_buttons.append(b)
             self._opt_ids.append(o.id)
 
@@ -706,6 +724,13 @@ class FixWizard(QObject):
             f = t.finding
             self.viewport.highlight(f.triangles, None, f.lines, severity=f.severity,
                                     accent=bridges.outline(t, opt.id, params))
+        elif t.kind == "cantilever":
+            # a custom support outlined over the preview: a block of the part's own colour, a layer clear of it
+            # (and the outline taken off again when another option is picked)
+            from layerwise.fix import supports
+            f = t.finding
+            self.viewport.highlight(f.triangles, None, f.lines, severity=f.severity,
+                                    accent=supports.outline(self.win.model, c.model) if opt.id == "support" and c.ok else None)
         self.card.show_verdict(c)
 
     def _on_option(self, oid: str) -> None:
@@ -969,8 +994,12 @@ class FixWizard(QObject):
         dlg = QDialog(self.win)
         dlg.setWindowTitle(f"{APP_NAME}: what changed")
         lay = QVBoxLayout(dlg)
-        intro = QLabel(f"Written to {path}\n\nThe file is a plain solid with these edits cut in. To keep your CAD model the "
-                       f"master, make the same changes there:")
+        from layerwise.model.step_loader import count_solids
+        bodies = count_solids(self.win.model.shape) - 1 if self.win.model is not None and self.win.model.shape is not None else 0
+        what = ("The file is a plain solid with these edits cut in." if bodies < 1 else
+                f"The file holds the part with these edits cut in, and {bodies} support "
+                f"{'body' if bodies == 1 else 'bodies'} beside it: keep them with the part when you slice.")
+        intro = QLabel(f"Written to {path}\n\n{what} To keep your CAD model the master, make the same changes there:")
         intro.setWordWrap(True)
         lay.addWidget(intro)
         box = QPlainTextEdit(text)

@@ -14,7 +14,7 @@ import numpy as np
 
 from layerwise.model import LoadedModel
 from layerwise.rules.base import Finding, PrinterProfile, Rule, RuleResult, Severity
-from layerwise.rules.geometry import CEILING_MIN_DEG, PLATE_TOL, candidate_orientations, ceilings
+from layerwise.rules.geometry import CEILING_MIN_DEG, PLATE_TOL, candidate_orientations, ceilings, held_undersides
 from layerwise.rules.r01_overhang import thresholds
 
 MAX_SUGGESTIONS = 5
@@ -30,6 +30,8 @@ def bridged_faces(model: LoadedModel, profile: PrinterProfile) -> np.ndarray:
     for c in ceilings(model):
         if c.kind == "bridge" and c.span is not None and c.span <= profile.bridge_ok_mm:
             mask[c.tris] = True
+    for h in held_undersides(model):
+        mask[h.tris] = True                              # resting on a support body: no more support to count
     return mask
 
 

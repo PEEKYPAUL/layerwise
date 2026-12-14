@@ -14,7 +14,7 @@ import numpy as np
 
 from layerwise.model import LoadedModel
 from layerwise.rules.base import Finding, PrinterProfile, Rule, RuleResult, Severity, connected_regions, region_centroid, worst_of
-from layerwise.rules.geometry import cylinders, thickness_in_plane, thickness_vertical
+from layerwise.rules.geometry import cylinders, thickness_in_plane, thickness_vertical, support_bodies
 
 MIN_REGION_MM2 = 6.0
 DUST_MM2 = 0.05       # a thin region under this area is not listed or coloured at all
@@ -53,6 +53,11 @@ class SettingsRule(Rule):
         tl = thickness_vertical(model)
         wall_known = ~np.isnan(tw)
         slab_known = ~np.isnan(tl)
+        # a support body (a block stood under a face, a layer clear of it: check 08) is thrown away after the
+        # print: it only has to stand, so it is not measured for strength
+        part = ~support_bodies(model)
+        wall_known &= part
+        slab_known &= part
         known = wall_known | slab_known
 
         cats = np.full(len(mesh.faces), int(Severity.NEUTRAL), dtype=np.int8)

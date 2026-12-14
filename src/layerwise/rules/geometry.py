@@ -137,6 +137,117 @@ def ceilings(model: LoadedModel) -> list[Ceiling]:
     return cached(model, "ceilings", lambda: _ceilings(model))
 
 
+# -------------------------------------------------- undersides held up ----
+SUPPORT_GAP_MM = 0.35       # the most air between an underside and the top under it for that top to hold it up: one
+                            # layer at the thickest layer the app offers (0.3 mm), and a little
+HELD_REACH_MM = 1.0         # how far any of the underside may be from a place that is held (the side gap a support
+                            # body keeps from the wall beside it leaves a strip this side of that)
+HELD_GRID_MM = 0.5          # the spacing of the places an underside is tested at
+HELD_MAX_POINTS = 6000
+
+
+@dataclass
+class Held:
+    """A flat underside with a top a layer under it: a custom support modelled as a body of its own (check 08:
+    "model it as a solid body with a 0.2 mm gap"), or the part itself a layer away. It prints resting on that top
+    and breaks away from it, so it is not a ceiling to bridge, hang or support (Paul, 14/12/2026: the Custom
+    support option of Scan and Fix puts such a body under a cantilever; without this the checks would call the
+    face a cantilever still and the body's own underside an unsupported ceiling)."""
+    tris: np.ndarray
+    z: float
+    area: float
+    centroid: np.ndarray
+    gap: float                  # mm of air under it (the median over the places tested)
+
+
+def held_undersides(model: LoadedModel) -> list[Held]:
+    ceilings(model)                                     # the one pass that sorts every flat underside
+    return model.cache.get("held_undersides", [])
+
+
+def support_bodies(model: LoadedModel) -> np.ndarray:
+    """Per triangle: is it part of a support body? That is a body of its own, apart from the part (the biggest
+    body of the mesh), with an underside resting a layer above a top: the block the Custom support option stands
+    under a face, or one the user modelled in CAD. It is thrown away after the print, so it only has to stand:
+    check 10 does not measure it for strength (on the trim, 14/12/2026, ten blocks under tabs 1 to 5 mm wide
+    added 1,000 mm² of "marginal wall")."""
+    def f():
+        mesh = model.mesh
+        out = np.zeros(len(mesh.faces), dtype=bool)
+        held = held_undersides(model)
+        if not held:
+            return out
+        bodies = connected_regions(model, np.ones(len(mesh.faces), dtype=bool))      # biggest first
+        if len(bodies) < 2:
+            return out
+        label = np.zeros(len(mesh.faces), dtype=int)
+        for i, tris in enumerate(bodies):
+            label[tris] = i
+        for i in {int(label[h.tris[0]]) for h in held} - {0}:
+            out[bodies[i]] = True
+        return out
+    return cached(model, "support_bodies", f)
+
+
+def _grid_points(P: np.ndarray, spacing: float, cap: int) -> np.ndarray:
+    """Points spread over triangles P (k, 3, 3), about `spacing` apart, at least one a triangle, `cap` at most."""
+    edge = np.linalg.norm(np.roll(P, -1, axis=1) - P, axis=2).max(axis=1)
+    while True:
+        n = np.clip(np.ceil(edge / spacing).astype(int), 1, 60)
+        if int((n * (n + 1) // 2).sum()) <= cap or spacing > 50.0:
+            break
+        spacing *= 1.5
+    out = []
+    for k in np.unique(n):
+        sel = P[n == k]
+        i, j = np.meshgrid(np.arange(k), np.arange(k), indexing="ij")
+        keep = i + j <= k - 1
+        u = (i[keep] + 1.0 / 3.0) / k
+        v = (j[keep] + 1.0 / 3.0) / k
+        w = 1.0 - u - v
+        out.append((sel[:, None, 0, :] * w[None, :, None] + sel[:, None, 1, :] * u[None, :, None]
+                    + sel[:, None, 2, :] * v[None, :, None]).reshape(-1, 3))
+    return np.vstack(out)
+
+
+def _air_under(model: LoadedModel, pts: np.ndarray) -> np.ndarray:
+    """For each point just under a downward face: how far straight down the nearest top is (inf when what is
+    under it is not a top, or nothing is)."""
+    mesh = model.mesh
+    origins = pts - np.array([0.0, 0.0, 1e-3])
+    gap = np.full(len(pts), np.inf)
+    try:
+        loc, ray, tri = mesh.ray.intersects_location(origins, np.tile([0.0, 0.0, -1.0], (len(pts), 1)),
+                                                     multiple_hits=False)
+    except Exception:
+        return gap
+    if len(ray):
+        top = mesh.face_normals[tri][:, 2] > 0.5
+        gap[ray[top]] = origins[ray[top], 2] - loc[top, 2] + 1e-3
+    return gap
+
+
+def _held_gap(model: LoadedModel, tris: np.ndarray) -> float | None:
+    """The air under a flat underside when a top a layer below holds all of it up, else None."""
+    mesh = model.mesh
+    P = mesh.vertices[mesh.faces[tris]]
+    C = P.mean(axis=1)
+    quick = np.vstack([C] + [C + 0.6 * (P[:, k] - C) for k in range(3)])       # most undersides: nothing near
+    if not (_air_under(model, quick) <= SUPPORT_GAP_MM).any():
+        return None
+    pts = _grid_points(P, HELD_GRID_MM, HELD_MAX_POINTS)
+    gap = _air_under(model, pts)
+    held = gap <= SUPPORT_GAP_MM
+    if not held.any():
+        return None
+    if not held.all():
+        from scipy.spatial import cKDTree
+        far, _ = cKDTree(pts[held][:, :2]).query(pts[~held][:, :2])
+        if float(far.max()) > HELD_REACH_MM:
+            return None
+    return float(np.median(gap[held]))
+
+
 def _ceilings(model: LoadedModel) -> list[Ceiling]:
     mesh = model.mesh
     mask = (overhang_angle(model) >= CEILING_MIN_DEG) & ~on_plate(model)
@@ -166,9 +277,16 @@ def _ceilings(model: LoadedModel) -> list[Ceiling]:
             stands[fid[one][floor]] = True
         grounded = (below < face_zmin - 0.002) | stands | (face_zmin <= float(V[:, 2].min()) + PLATE_TOL)
     out: list[Ceiling] = []
+    held: list[Held] = []
+    model.cache["held_undersides"] = held
     for tris in connected_regions(model, mask):
         area = float(mesh.area_faces[tris].sum())
         if area < 1.0:
+            continue
+        air = _held_gap(model, tris)
+        if air is not None:
+            # a top a layer under all of it (a support body): it rests on that, it is no ceiling
+            held.append(Held(tris, float(V[faces[tris]][:, :, 2].mean()), area, region_centroid(model, tris), air))
             continue
         inset = np.zeros(len(faces), dtype=bool)
         inset[tris] = True

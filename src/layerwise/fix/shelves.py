@@ -19,6 +19,9 @@ first whose wall will carry it.
           with no support. Its sides follow the face's own outline (a trapezoid, cut or rounded corners), carried
           straight down by the kernel.
 
+  support a block of its own stood between the face and what stands under it, a layer of air above and below
+          (0.6.14, Paul, 14/12/2026): supports.py. The part is not edited.
+
   join    the face carried straight down onto what stands under it, and fused to both (0.6.13). Paul, 11/12/2026,
           looking at the first wedges on the trim: "the part has a lot of symmetry ... you added a chamfer but it
           could have been joined together instead", with the flat under one boss drawn down onto the top of its
@@ -428,5 +431,18 @@ def shelf_options(target: Target, profile: PrinterProfile) -> list[FixOption]:
             build_join, recommended=join_first, tries=len(JOIN_SHORT),
             note="This fills the gap between the two features. If something has to pass or clip between them, "
                  "use the wedge or skip it."))
+        from layerwise.fix.supports import build_support
+        layer, line = float(profile.layer_height_mm), float(profile.line_width_mm)
+        side = FixParam("gap", "Side gap", 0.4, 0.2, 2.0, 0.1, decimals=2)
+        out.append(FixOption(
+            "support", "Custom support",
+            f"A block of its own is stood between this face and {'its twin' if below.get('twin') else 'the feature'} "
+            f"{below['gap']:.1f} mm below it, with one layer of air ({layer:g} mm) under the face and one layer "
+            f"({layer:g} mm) over the feature below. The face prints resting on the block, and the block breaks "
+            "away afterwards. The part itself is not changed.",
+            lambda model, target, params: build_support(model, target, params, layer, line),
+            params=[side], bodies=True,
+            note="The block is a separate body in the exported file: keep it with the part when you slice. The "
+                 "side gap is how far it stands clear of the walls beside it."))
     out.sort(key=lambda opt: not opt.recommended)
     return out

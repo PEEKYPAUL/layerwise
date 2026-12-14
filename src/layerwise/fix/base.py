@@ -44,6 +44,8 @@ class FixOption:
     tries: int = 1                               # how many ways the option can be built (params["_try"] = 0, 1, ...):
                                                  # the next is tried when a result is a valid solid whose MESH has
                                                  # gained open edges (see build_candidate)
+    bodies: bool = False                         # build() hands back NEW bodies to stand beside the part (a custom
+                                                 # support), not the part edited: the part is left exactly as it is
 
     def defaults(self) -> dict[str, float]:
         return {p.key: p.value for p in self.params}
@@ -154,7 +156,8 @@ def options_for(target: Target, profile: PrinterProfile) -> list[FixOption]:
 def build_candidate(model: LoadedModel, target: Target, option: FixOption, params: dict[str, float],
                     rule: Rule, profile: PrinterProfile, before: RuleResult | None) -> Candidate:
     """Try one option on the model's solid: build, validate, rebuild the model, re-run the one rule."""
-    from layerwise.model.step_loader import check_shape, count_solids
+    from dataclasses import replace
+    from layerwise.model.step_loader import check_shape, compound_of, count_solids, solids_of
     cand = Candidate(target, option, dict(params))
     if model.shape is None:
         cand.error = "Only a model loaded from STEP can be fixed."
@@ -173,15 +176,30 @@ def build_candidate(model: LoadedModel, target: Target, option: FixOption, param
         # the wall beside it). The solid is right and the STL is not. An option that can be built more than one
         # way says so (`tries`), and the first way that adds no open edge is taken; failing that, the way that
         # adds fewest.
+        # A model can hold more than one solid: the part, and the support bodies an earlier fix stood beside it
+        # (or the file came with several). A fix that edits works on the one solid its target is on, and the rest
+        # are put back beside the result untouched; a fix that adds bodies leaves every solid as it is.
+        solids = solids_of(model.shape)
+        mine = _owner(model, target, solids) if len(solids) > 1 and not option.bodies else 0
+        work = model
+        if len(solids) > 1 and not option.bodies:
+            model.brep_face(0)                             # the face list of the whole model: the indices stay true
+            work = replace(model, shape=solids[mine])
         best = None
         for attempt in range(max(1, option.tries)):
             try:
-                shape = option.build(model, target, {**params, "_try": attempt} if option.tries > 1 else params)
+                shape = option.build(work, target, {**params, "_try": attempt} if option.tries > 1 else params)
                 valid, n_solids = check_shape(shape)
                 if not valid:
                     raise ValueError("the kernel reports the edited solid as invalid")
-                if n_solids != 1:
+                if option.bodies:
+                    if n_solids < 1:
+                        raise ValueError("the option built nothing")
+                    shape = compound_of(solids + solids_of(shape))
+                elif n_solids != 1:
                     raise ValueError(f"the edit left {n_solids} solids instead of one")
+                elif len(solids) > 1:
+                    shape = compound_of(solids[:mine] + solids_of(shape) + solids[mine + 1:])
                 new = model.rebuild_from_shape(shape, f"{option.describe(params)} applied to {target.title}")
             except Exception:
                 if best is None:
@@ -222,6 +240,30 @@ def build_candidate(model: LoadedModel, target: Target, option: FixOption, param
         word = "red" if sev == Severity.FAIL else "amber"
         cand.verdict = f"Check {rule.id} still flags it ({word})."
     return cand
+
+
+def _owner(model: LoadedModel, target: Target, solids: list) -> int:
+    """Which of the model's solids the target is on: the one that holds its face, else the biggest (the part,
+    not a support body beside it)."""
+    from OCP.BRepGProp import BRepGProp
+    from OCP.GProp import GProp_GProps
+    from OCP.TopAbs import TopAbs_FACE
+    from OCP.TopExp import TopExp_Explorer
+    ids = [target.data["face"]] if "face" in target.data else list(target.data.get("faces", []))[:1]
+    face = model.brep_face(int(ids[0])) if ids else None
+    if face is not None:
+        for i, solid in enumerate(solids):
+            ex = TopExp_Explorer(solid, TopAbs_FACE)
+            while ex.More():
+                if ex.Current().IsSame(face):
+                    return i
+                ex.Next()
+    volume = []
+    for solid in solids:
+        props = GProp_GProps()
+        (getattr(BRepGProp, "VolumeProperties_s", None) or BRepGProp.VolumeProperties)(solid, props)
+        volume.append(abs(float(props.Mass())))
+    return int(np.argmax(volume))
 
 
 def open_edges(mesh) -> int:
