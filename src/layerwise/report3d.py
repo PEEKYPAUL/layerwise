@@ -7,9 +7,9 @@ it, plain WebGL with no library, draws it. Nothing is fetched from anywhere.
 
 What it shows:
   Checks     the model coloured by every check's worst result per face, as the report's pictures are
-  Fixed      (when Scan and Fix has changed the model) the model as it stands, the faces the fixes added in blue,
+  Fixed      (when Scan and Fix has changed the model) the model as it stands, the faces the fixes added in green,
              and what they cut off the original faintly in red
-  Original   (the same) the part as it was opened, with what the fixes add faintly in blue over it
+  Original   (the same) the part as it was opened, with what the fixes add faintly in green over it
 
 The faint part is drawn the way the window's Compare view draws it: after the solid one, without writing depth,
 pushed a hair back, so only what stands clear of the solid model shows.
@@ -26,7 +26,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from layerwise import brand
+from layerwise import brand, compare
 from layerwise.rules import Severity
 
 MAX_TRIANGLES = 1_200_000        # both meshes together: beyond this the file would be too heavy to mail
@@ -75,7 +75,7 @@ def payload(view: View3D) -> dict | None:
             cats[src == sev] = number
     tint = np.zeros(len(now.faces), dtype=np.uint8)
     out = {"lo": [float(v) for v in lo], "scale": scale, "size": [float(v) for v in (hi - lo)],
-           "palette": [L["NEUTRAL"], brand.OK, brand.WARN, brand.FAIL, L["SUPPORT"], brand.SKY, brand.FAIL],
+           "palette": [L["NEUTRAL"], brand.OK, brand.WARN, brand.FAIL, L["SUPPORT"], compare.ADDED, compare.REMOVED],
            "checked": view.cats is not None, "summary": d.summary() if d is not None else ""}
     if d is not None:
         tint[np.asarray(d.added, dtype=np.int64)] = ADDED

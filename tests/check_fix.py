@@ -72,6 +72,7 @@ PARTS = {
     "dfam_test_shelf_window.step": ["cantilever"],
     "dfam_test_shelf_twin.step": ["cantilever"] * 4,
     "dfam_test_shelf_frames.step": ["cantilever"] * 2,
+    "dfam_test_shelf_plate.step": ["cantilever"] * 3,
 }
 
 
@@ -273,6 +274,55 @@ def check_support(layer: float) -> None:
     expect(_volume(solids[0]) > part, "the edits went into the part, not the support body")
 
 
+def check_plate_support(layer: float) -> None:
+    """Custom support from the build plate (0.6.15): with none of the part under a hanging face the block stands
+    on the plate, with a layer of air under the face and none under itself. All three features of the plate part
+    get one; and a block too tall for its width is refused."""
+    from layerwise.fix import supports
+    from layerwise.fix.clearance import Blocked
+    from layerwise.model.step_loader import solids_of, tessellate
+    from layerwise.rules.geometry import held_undersides, support_bodies
+    profile = PrinterProfile(layer_height_mm=layer)
+    src = MODELS / "dfam_test_shelf_plate.step"
+    m = load_model(src)
+    print(f"== {src.name}: custom supports from the build plate at {layer:g} mm layers")
+    part = _volume(m.shape)
+    cur, n = m, 0
+    for _ in range(6):
+        res = run(cur, profile, ("02",))
+        todo = [t for t in targets_from(res) if t.kind == "cantilever"]
+        if not todo:
+            break
+        expect(todo[0].data.get("plate") is not None and not todo[0].data.get("below"),
+               f"{todo[0].title}: only the plate under it, {todo[0].data['plate']:.0f} mm down")
+        opt = next(o for o in options_for(todo[0], profile) if o.id == "support")
+        if n == 0:
+            keep, supports.SLENDER = supports.SLENDER, 1.5
+            try:
+                supports.footprint(cur, int(todo[0].data["face"]), layer, 0.4, profile.line_width_mm)
+                refused = ""
+            except Blocked as exc:
+                refused = str(exc)
+            finally:
+                supports.SLENDER = keep
+            expect("too tall and thin" in refused, f"a block too tall for its width is refused ({refused})")
+        c = build_candidate(cur, todo[0], opt, opt.defaults(), RULES["02"], profile, res["02"])
+        expect(c.ok and c.passes is True, f"{todo[0].title}: {opt.describe(c.params)} -> {c.verdict}")
+        cur, n = c.model, n + 1
+    solids = solids_of(cur.shape)
+    expect(n == 3 and len(solids) == 4 and abs(_volume(solids[0]) - part) < 1e-6,
+           f"{n} supports beside the part, which is unchanged")
+    feet = [float(tessellate(s)[0].bounds[0][2]) for s in solids[1:]]
+    held = held_undersides(cur)
+    expect(all(abs(z) < 1e-6 for z in feet) and len(held) == 3 and all(abs(h.gap - layer) < 0.005 for h in held),
+           f"each stands on the plate with one layer of air under its face ({sorted({round(h.gap, 3) for h in held})} mm)")
+    expect(int(support_bodies(cur).sum()) == sum(len(tessellate(s)[0].faces) for s in solids[1:]),
+           "all three are read as support bodies (check 10 leaves them alone)")
+    after = {rid: RULES[rid].run(cur, profile) for rid in ("01", "02", "08", "10")}
+    expect(all(r.worst <= Severity.OK for r in after.values()) and cur.mesh.is_watertight,
+           "checks 01, 02, 08 and 10 are clean and the mesh is watertight")
+
+
 def main() -> None:
     profile = PrinterProfile(layer_height_mm=0.2)
     only = {a for a in sys.argv[1:] if not a.startswith("--")}
@@ -285,6 +335,7 @@ def main() -> None:
     if not only or "support" in only:
         check_support(0.2)
         check_support(0.3)
+        check_plate_support(0.2)
     print("all good")
 
 

@@ -9,7 +9,7 @@ from vtkmodules.vtkRenderingCore import vtkActor, vtkCellPicker, vtkPolyDataMapp
 from pyvistaqt import QtInteractor
 from PySide6.QtCore import QPointF, QTimer, Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
-from PySide6.QtWidgets import QPushButton, QWidget
+from PySide6.QtWidgets import QFrame, QLabel, QPushButton, QWidget
 
 from layerwise import brand
 from layerwise.model import LoadedModel
@@ -60,6 +60,9 @@ class Viewport(QWidget):
     exportStepRequested = Signal()    # the Export STEP button, bottom right
     compareRequested = Signal()       # the Compare button beside it
     compareModeChanged = Signal(str)  # "original" or "fixed", from the Compare panel
+    compareLayoutChanged = Signal(str)  # "overlay" or "side"
+    compareOptionsChanged = Signal()  # a tick box on the panel: read compare_bar.options()
+    compareStep = Signal(int)         # -1 / +1: the previous or the next changed place
     compareClosed = Signal()          # Back to checks on the Compare panel
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -152,7 +155,19 @@ class Viewport(QWidget):
         self.compare_bar = CompareBar(self)
         self.compare_bar.hide()
         self.compare_bar.modeChanged.connect(self.compareModeChanged.emit)
+        self.compare_bar.layoutChanged.connect(self.compareLayoutChanged.emit)
+        self.compare_bar.optionsChanged.connect(self.compareOptionsChanged.emit)
+        self.compare_bar.stepRequested.connect(self.compareStep.emit)
         self.compare_bar.closeRequested.connect(self.compareClosed.emit)
+        # side by side: a second renderer over the right half, on the main one's camera, with a name over each half
+        self._cmp_right: vtkRenderer | None = None
+        self._cmp_split_on = False
+        self._cmp_edges: dict[int, tuple] = {}
+        self._cmp_labels = [QLabel("Original", self), QLabel("Fixed", self)]
+        self._cmp_divider = QFrame(self)
+        for w in (*self._cmp_labels, self._cmp_divider):
+            w.hide()
+        self._style_compare_labels()
         # Scan and fix: the candidate solid drawn over the ghosted model, the card bottom-right, the camera flight
         self._cand_actor = None
         self.fix_card = None
@@ -535,59 +550,181 @@ class Viewport(QWidget):
         self._comparable = on
         self._place_overlays()
 
-    def show_compare(self, mode: str, original, now, diff, summary: str) -> None:
-        """Draw one side of the comparison in place of the checked model. "fixed": the model as it stands, its new
-        faces in blue, and what the fixes cut off the original faintly in red. "original": the part as it was
-        opened, with what the fixes add faintly in blue over it.
+    def show_compare(self, mode: str, original, now, diff, summary: str, layout: str = "overlay",
+                     opts: dict | None = None) -> None:
+        """Draw the comparison in place of the checked model (0.6.15; ui/compare_bar.py has where it comes from).
 
-        The faint part is drawn pushed a hair back in depth: where it lies on the solid one (a wall that was only
-        re-meshed) or inside it (the wall a wedge now covers) the solid one hides it, so only what really stands
-        clear of the other model shows."""
-        self.clear_compare(render=False)
+        layout "overlay": one model drawn solid in grey with its changed faces in a hard colour, and the other
+        model's changed faces over it, half transparent. mode "fixed" draws the model as it stands (what the
+        fixes added in green, what they took away in red over it), mode "original" the part as it was opened
+        (what they took away in red, what they add in green over it). layout "side": the original on the left
+        with what was taken away in red, the fixed model on the right with what was added in green, on one camera.
+
+        opts: "added" / "removed" (False hides that colour), "xray" (everything unchanged drawn faint, so a
+        change behind a wall shows), "wire" (the other model's edges drawn over the solid one).
+
+        The half-transparent faces are drawn pushed a hair back in depth: where they lie on the solid model (a
+        wall that was only re-meshed) or inside it (the wall a wedge now covers) the solid one hides them, so only
+        what really stands clear of the other model shows."""
+        from layerwise.ui.compare_bar import ADDED, REMOVED
+        opts = {"added": True, "removed": True, "xray": False, "wire": False, **(opts or {})}
+        self._drop_compare_actors()
         if self._model_actor is None:
             return
         self.clear_highlight()
         self._hide_tip()
-        solid, ghost, tint, ghost_rgb = ((now, original, diff.added, brand.FAIL) if mode == "fixed"
-                                         else (original, now, np.zeros(0, dtype=np.int64), brand.SKY))
-        ghost_tris = diff.removed if mode == "fixed" else diff.added
+        side = layout == "side"
+        self._split(side)
+        main = self.plotter.renderer
+        none = np.zeros(0, dtype=np.int64)
+        added = np.asarray(diff.added, dtype=np.int64) if opts["added"] else none
+        removed = np.asarray(diff.removed, dtype=np.int64) if opts["removed"] else none
+        grey = np.asarray(brand.hex_to_rgb01(brand.NEUTRAL))
 
-        def poly_of(mesh, tris=None):
-            f = np.asarray(mesh.faces if tris is None else mesh.faces[np.asarray(tris, dtype=np.int64)])
-            cells = np.hstack([np.full((len(f), 1), 3), f]).astype(np.int64)
-            return pv.PolyData(np.asarray(mesh.vertices, dtype=np.float64), cells)
+        def solid(ren, mesh, tint, colour) -> None:
+            n = len(mesh.faces)
+            if opts["xray"]:
+                keep = np.ones(n, dtype=bool)
+                keep[tint] = False
+                self._cmp_actor(ren, self._cmp_poly(mesh, np.flatnonzero(keep)), brand.NEUTRAL, opacity=0.16)
+                if len(tint):
+                    self._cmp_actor(ren, self._cmp_poly(mesh, tint), colour)
+                return
+            poly = self._cmp_poly(mesh)
+            rgb = np.tile((grey * 255).astype(np.uint8), (n, 1))
+            if len(tint):
+                rgb[tint] = (np.asarray(brand.hex_to_rgb01(colour)) * 255).astype(np.uint8)
+            poly.cell_data["rgb"] = rgb
+            self._cmp_actor(ren, poly, None)
 
-        base = poly_of(solid)
-        rgb = np.tile(np.asarray(brand.hex_to_rgb01(brand.NEUTRAL), dtype=np.float32), (len(solid.faces), 1))
-        if len(tint):
-            rgb[np.asarray(tint, dtype=np.int64)] = brand.hex_to_rgb01(brand.SKY)
-        base.cell_data["rgb"] = rgb
-        a = self.plotter.add_mesh(base, scalars="rgb", rgb=True, smooth_shading=False, specular=0.2,
-                                  specular_power=20, ambient=0.3, diffuse=0.8, name="compare_solid", render=False)
-        a.SetPickable(False)
-        self._cmp_actors.append(a)
-        if len(ghost_tris):
-            # (not render=False here: a translucent actor added that way was never drawn in this window)
-            g = self.plotter.add_mesh(poly_of(ghost, ghost_tris), color=ghost_rgb, opacity=0.45, smooth_shading=False,
-                                      ambient=0.5, diffuse=0.6, name="compare_ghost")
-            g.SetPickable(False)
-            mapper = g.GetMapper()
-            mapper.SetResolveCoincidentTopologyToPolygonOffset()
-            mapper.SetRelativeCoincidentTopologyPolygonOffsetParameters(0.0, 8.0)
-            self._cmp_actors.append(g)
+        def over(ren, mesh, tris, colour) -> None:
+            if len(tris):
+                self._cmp_actor(ren, self._cmp_poly(mesh, tris), colour, opacity=0.55, offset=True)
+
+        if side:
+            solid(main, original, removed, REMOVED)
+            solid(self._cmp_right, now, added, ADDED)
+        elif mode == "fixed":
+            solid(main, now, added, ADDED)
+            over(main, original, removed, REMOVED)
+        else:
+            solid(main, original, removed, REMOVED)
+            over(main, now, added, ADDED)
+        if opts["wire"] and not side:
+            self._cmp_actor(main, self._cmp_wire(original if mode == "fixed" else now, (original, now)),
+                            brand.HEADING, lines=True)
         self._model_actor.SetVisibility(False)
-        self.compare_bar.set_state(mode, summary)
+        self.compare_bar.set_state(mode, summary, layout)
         self.compare_bar.show()
         self.compare_bar.raise_()
         self._place_overlays()
         self.plotter.render()
 
-    def clear_compare(self, render: bool = True) -> None:
-        if not self._cmp_actors:
-            return
-        for a in self._cmp_actors:
-            self.plotter.remove_actor(a, render=False)
+    @staticmethod
+    def _cmp_poly(mesh, tris=None) -> pv.PolyData:
+        f = np.asarray(mesh.faces if tris is None else mesh.faces[np.asarray(tris, dtype=np.int64)])
+        cells = np.hstack([np.full((len(f), 1), 3), f]).astype(np.int64)
+        return pv.PolyData(np.asarray(mesh.vertices, dtype=np.float64), cells)
+
+    def _cmp_wire(self, mesh, keep: tuple) -> pv.PolyData:
+        """The mesh's edges as lines (where its surface turns 30 degrees or more), worked out once per mesh."""
+        ids = {id(m) for m in keep}
+        self._cmp_edges = {k: v for k, v in self._cmp_edges.items() if k in ids}
+        if id(mesh) not in self._cmp_edges:
+            edges = self._cmp_poly(mesh).extract_feature_edges(feature_angle=30.0, boundary_edges=True,
+                                                               non_manifold_edges=False, manifold_edges=False)
+            self._cmp_edges[id(mesh)] = (mesh, edges)
+        return self._cmp_edges[id(mesh)][1]
+
+    def _cmp_actor(self, ren, poly, colour: str | None, opacity: float = 1.0, lines: bool = False,
+                   offset: bool = False) -> None:
+        """One actor of the comparison, in the main renderer or the right-hand one. `colour` None: the faces'
+        own colours (cell data "rgb")."""
+        mapper = vtkPolyDataMapper()
+        mapper.SetInputData(poly)
+        if colour is None:
+            mapper.SetScalarModeToUseCellFieldData()
+            mapper.SelectColorArray("rgb")
+            mapper.SetColorModeToDirectScalars()
+            mapper.ScalarVisibilityOn()
+        else:
+            mapper.ScalarVisibilityOff()
+        if offset:
+            mapper.SetResolveCoincidentTopologyToPolygonOffset()
+            mapper.SetRelativeCoincidentTopologyPolygonOffsetParameters(0.0, 8.0)
+        actor = vtkActor()
+        actor.SetMapper(mapper)
+        p = actor.GetProperty()
+        if colour is not None:
+            p.SetColor(*brand.hex_to_rgb01(colour))
+        p.SetOpacity(opacity)
+        if lines:
+            p.LightingOff()
+            p.SetLineWidth(1.5)
+        else:
+            p.SetInterpolationToFlat()
+            p.SetAmbient(0.3)
+            p.SetDiffuse(0.8)
+            p.SetSpecular(0.2)
+            p.SetSpecularPower(20)
+        actor.SetPickable(False)
+        ren.AddActor(actor)
+        self._cmp_actors.append((ren, actor))
+
+    def _drop_compare_actors(self) -> None:
+        for ren, a in self._cmp_actors:
+            ren.RemoveActor(a)
         self._cmp_actors = []
+
+    def _split(self, on: bool) -> None:
+        """Side by side: the main renderer takes the left half and a second one, on the same camera and the same
+        lights, the right half. A drag in either half turns both: the right one takes no events itself, so they
+        go to the main one, whose camera it shares."""
+        win = self.plotter.render_window
+        main = self.plotter.renderer
+        self._cmp_split_on = on
+        if not on:
+            main.SetViewport(0.0, 0.0, 1.0, 1.0)
+            if self._cmp_right is not None:
+                self._cmp_right.RemoveAllViewProps()
+                if win.HasRenderer(self._cmp_right):
+                    win.RemoveRenderer(self._cmp_right)
+            return
+        if self._cmp_right is None:
+            r = vtkRenderer()
+            r.SetLayer(0)
+            r.InteractiveOff()
+            lights = main.GetLights()
+            if lights.GetNumberOfItems():
+                r.AutomaticLightCreationOff()
+                lights.InitTraversal()
+                for _ in range(lights.GetNumberOfItems()):
+                    r.AddLight(lights.GetNextItem())
+            self._cmp_right = r
+        r = self._cmp_right
+        r.SetActiveCamera(main.GetActiveCamera())
+        r.SetBackground(*main.GetBackground())
+        r.SetBackground2(*main.GetBackground2())
+        r.SetGradientBackground(main.GetGradientBackground())
+        if not win.HasRenderer(r):
+            win.AddRenderer(r)
+        main.SetViewport(0.0, 0.0, 0.5, 1.0)
+        r.SetViewport(0.5, 0.0, 1.0, 1.0)
+        for a in (self._plate_actor, self._plate_grid_actor):
+            if a is not None and not r.HasViewProp(a):
+                r.AddActor(a)
+
+    def _style_compare_labels(self) -> None:
+        for lbl in self._cmp_labels:
+            lbl.setStyleSheet(f"background: {brand.PAPER}; color: {brand.HEADING}; border: 1px solid {brand.TRACK}; "
+                              "border-radius: 4px; padding: 3px 12px; font-weight: 600;")
+        self._cmp_divider.setStyleSheet(f"background: {brand.TRACK};")
+
+    def clear_compare(self, render: bool = True) -> None:
+        if not self._cmp_actors and not self._cmp_split_on:
+            return
+        self._drop_compare_actors()
+        self._split(False)
         self.compare_bar.hide()
         if self._model_actor is not None:
             self._model_actor.SetVisibility(True)
@@ -669,6 +806,11 @@ class Viewport(QWidget):
         self.layer_slider.setStyleSheet(brand.STYLESHEET)
         self.legend.setStyleSheet(brand.STYLESHEET)
         self.compare_bar.apply_theme()
+        self._style_compare_labels()
+        if self._cmp_right is not None:
+            main = self.plotter.renderer
+            self._cmp_right.SetBackground(*main.GetBackground())
+            self._cmp_right.SetBackground2(*main.GetBackground2())
         self.viewcube.apply_theme()
         if self._tp is not None:
             self._ghost(True)
@@ -719,6 +861,16 @@ class Viewport(QWidget):
             bar = self.compare_bar
             bar.adjustSize()
             bar.move(12, max(12, h - bar.height() - 12))
+            split = bool(getattr(self, "_cmp_split_on", False))
+            for i, lbl in enumerate(getattr(self, "_cmp_labels", [])):
+                lbl.setVisible(split)
+                lbl.adjustSize()
+                lbl.move(int(w * (0.25 + 0.5 * i) - lbl.width() / 2), 12)
+                lbl.raise_()
+            div = getattr(self, "_cmp_divider", None)
+            if div is not None:
+                div.setVisible(split)
+                div.setGeometry(w // 2 - 1, 0, 2, h)
 
     def set_exportable(self, on: bool) -> None:
         """Show the Export STEP button (a STEP model is loaded)."""

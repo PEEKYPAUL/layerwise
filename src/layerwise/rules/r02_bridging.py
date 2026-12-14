@@ -164,8 +164,9 @@ class BridgingRule(Rule):
                 shelf = shelf_geometry(model, c) if c.reach >= LIP_MM else None
                 if shelf is not None:
                     extra["fix"] = shelf
-                    wedge = shelf["wedge"] and not (shelf["window"] and shelf["below"])
-                    how = ("Put a 45° wedge under it" if wedge else "Join it to the feature below")
+                    wedge = shelf["wedge"] and not (shelf["window"] and (shelf["below"] or shelf["plate"] is not None))
+                    how = ("Put a 45° wedge under it" if wedge else "Join it to the feature below" if shelf["below"]
+                           else "Stand a custom support under it")
                     if wedge and shelf["below"]:
                         how += (f", or join it to {'its twin' if shelf['below']['twin'] else 'the feature'} "
                                 f"{shelf['below']['gap']:.1f} mm below")
@@ -690,14 +691,29 @@ def shelf_geometry(model: LoadedModel, c) -> dict | None:
                        "f_lo": float(t_face.min()), "f_hi": float(t_face.max()), "wedge": total >= ROOT_MM})
     frames.sort(key=lambda fr: not fr["wedge"])               # the edges a wedge can stand on first, longest first
     below = _below(model, c)
-    if not frames or not (frames[0]["wedge"] or below):
-        return None                                           # nothing straight to hang a wedge from, nothing to join to
+    plate = None if below else _over_plate(model, c)
+    if not frames or not (frames[0]["wedge"] or below or plate is not None):
+        return None                 # nothing straight to hang a wedge from, nothing to join to or stand a support on
     # an opening through the face (a clip frame's window): one hole fewer in V - E + F for each
     tri = mesh.faces[c.tris]
     edges = np.sort(np.vstack([tri[:, [0, 1]], tri[:, [1, 2]], tri[:, [2, 0]]]), axis=1)
     window = len(np.unique(tri)) - len(np.unique(edges, axis=0)) + len(tri) < 1
     return {"center": np.asarray(c.centroid, dtype=float), **frames[0], "z": float(c.z), "face": int(fids[0]),
-            "alts": frames[1:], "below": below, "window": bool(window)}
+            "alts": frames[1:], "below": below, "plate": plate, "window": bool(window)}
+
+
+def _over_plate(model: LoadedModel, c) -> float | None:
+    """How far above the build plate a flat face is when none of the part lies under any of it, else None: a
+    custom support can then stand on the plate under it (0.6.15, Paul, 14/12/2026: "add the support from the
+    build plate option too")."""
+    mesh = model.mesh
+    P = mesh.vertices[mesh.faces[c.tris]]
+    C = P.mean(axis=1)
+    pts = np.vstack([C] + [C + 0.9 * (P[:, k] - C) for k in range(3)])
+    pts[:, 2] -= 0.02
+    if np.asarray(mesh.ray.intersects_any(pts, np.tile([0.0, 0.0, -1.0], (len(pts), 1))), dtype=bool).any():
+        return None
+    return float(c.z - mesh.bounds[0][2])
 
 
 def _below(model: LoadedModel, c) -> dict | None:

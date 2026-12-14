@@ -17,7 +17,10 @@ the fix byte for byte as it went in. What it builds:
             underside is a degree off level, and the block's top leans with it, so the gap is one layer all over).
   bottom    the plane of what stands under the face, one layer higher, read the same way from rays dropped from
             all over the face. What is under it must be one flat top: a step or a slope under part of the face
-            would leave the block hanging off the higher part, so that is refused.
+            would leave the block hanging off the higher part, so that is refused. With none of the part under
+            any of the face the block stands on the build plate instead, with no gap under it (0.6.15, Paul,
+            14/12/2026: "add the support from the build plate option too"); a block more than twenty times
+            taller than it is wide is refused, since it would fall over before it held anything up.
   outline   the face's outline (windows and all, off its triangles), less everything else that comes within the
             side gap of the column between the two planes: the wall the face hangs from, a rib under it, the
             round of a boss. That is read level by level: the part's surface is cut every quarter millimetre
@@ -44,7 +47,8 @@ from layerwise.model import LoadedModel
 LEVEL = 0.25          # mm between the levels the column is read at
 FLAT = 0.1            # mm the top under the face may stray from one plane
 MIN_LAYERS = 5        # the least a block may be tall, in layers (and never under 1 mm): less is a wafer
-LEFT = "Left as it is: join the two, or let the slicer support this one."
+SLENDER = 20.0        # the most a block may be taller than it is wide (a 2 mm block: 40 mm)
+LEFT = "Left as it is: let the slicer support this one."
 
 
 def _plane(pts: np.ndarray) -> tuple[np.ndarray, float]:
@@ -99,19 +103,23 @@ def footprint(model: LoadedModel, face_id: int, layer: float, gap: float, line_w
     top, _ = _plane(P.reshape(-1, 3))
     # what stands under the face, from all over it
     pts = _grid_points(P, 0.5, 4000)
-    air = _air_under(model, pts)
-    if np.isinf(air).mean() > 0.03:
-        raise Blocked("Part of this face has nothing under it for a support block to stand on, or stands over a "
-                      f"slope. {LEFT}")
-    ok = np.isfinite(air)
-    land = np.column_stack([pts[ok, :2], pts[ok, 2] - air[ok]])
-    bottom, stray = _plane(land)
-    if stray > FLAT:
-        raise Blocked("What lies under this face is not one flat top (a step, or two features at different "
-                      f"heights), so a plain block cannot stand on it with an even gap. {LEFT}")
-    bottom = bottom + np.array([0.0, 0.0, stray])                   # clear of the highest of it
+    down = np.tile([0.0, 0.0, -1.0], (len(pts), 1))
+    if not np.asarray(mesh.ray.intersects_any(pts - np.array([0.0, 0.0, 0.02]), down), dtype=bool).any():
+        # none of the part under any of the face: the block stands on the build plate, with no gap under it
+        bottom = np.array([0.0, 0.0, float(mesh.bounds[0][2])])
+    else:
+        air = _air_under(model, pts)
+        if np.isinf(air).mean() > 0.03:
+            raise Blocked("Part of this face has nothing under it for a support block to stand on, or stands over "
+                          f"a slope. {LEFT}")
+        ok = np.isfinite(air)
+        land = np.column_stack([pts[ok, :2], pts[ok, 2] - air[ok]])
+        bottom, stray = _plane(land)
+        if stray > FLAT:
+            raise Blocked("What lies under this face is not one flat top (a step, or two features at different "
+                          f"heights), so a plain block cannot stand on it with an even gap. {LEFT}")
+        bottom = bottom + np.array([0.0, 0.0, stray + layer])       # a layer clear of the highest of it
     top = top - np.array([0.0, 0.0, layer])
-    bottom = bottom + np.array([0.0, 0.0, layer])
     corners = P.reshape(-1, 3)[:, :2]
     tall = _at(top, corners) - _at(bottom, corners)
     least = max(1.0, MIN_LAYERS * layer)
@@ -144,6 +152,7 @@ def footprint(model: LoadedModel, face_id: int, layer: float, gap: float, line_w
             free = outline.difference(shapely.union_all(shapely.buffer(lines, gap, quad_segs=3)))
     half = line_width                                               # a piece narrower than two lines cannot print
     pieces = []
+    slim = 0.0
     for piece in _polygons(free):
         for part in _polygons(piece.buffer(-half, join_style=2).buffer(half, join_style=2)):
             if part.area < 1.0:
@@ -158,7 +167,19 @@ def footprint(model: LoadedModel, face_id: int, layer: float, gap: float, line_w
             probe = np.array([(x, y, z) for x, y in xy for z in zs])
             if np.asarray(mesh.contains(probe), dtype=bool).any():
                 continue
+            # a block many times taller than it is wide falls over before it holds anything up
+            lo_r, hi_r = half, 6.0                                  # the widest circle that fits in it, by halving
+            for _ in range(8):
+                mid = (lo_r + hi_r) / 2.0
+                lo_r, hi_r = (mid, hi_r) if not part.buffer(-mid).is_empty else (lo_r, mid)
+            thick = 2.0 * lo_r
+            if float(tall.max()) > SLENDER * thick:
+                slim = max(slim, float(tall.max()) / thick)
+                continue
             pieces.append(part.simplify(0.005))
+    if not pieces and slim:
+        raise Blocked(f"A support block here would be {tall.max():.0f} mm tall and about {tall.max() / slim:.1f} mm "
+                      f"wide: too tall and thin to stand while it prints. {LEFT}")
     if not pieces:
         raise Blocked(f"There is no room under this face for a support block that stands {gap:g} mm clear of the "
                       f"walls round it. {LEFT}")

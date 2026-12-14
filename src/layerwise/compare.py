@@ -23,6 +23,8 @@ from dataclasses import dataclass
 import numpy as np
 
 TOL_MM = 0.06           # a point this close to the other surface is on it
+ADDED = "#2DBE60"       # material the fixes added: one green in the window, in both themes, and in the report
+REMOVED = "#E5383B"     # material the fixes took away
 MAX_TESTED = 120_000    # above this many left-over triangles only their centres are tested
 
 
@@ -84,6 +86,54 @@ def _off_surface(mesh, idx: np.ndarray, other, tol: float) -> np.ndarray:
     _, dist, _ = trimesh.proximity.closest_point(other, pts)
     far = (np.asarray(dist).reshape(per, len(idx)) > tol).any(axis=0)
     return idx[far]
+
+
+def _patches(mesh, tris: np.ndarray) -> list[np.ndarray]:
+    """These triangles of the mesh, gathered into patches that hang together edge to edge."""
+    tris = np.asarray(tris, dtype=np.int64)
+    if len(tris) == 0:
+        return []
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    local = np.full(len(mesh.faces), -1, dtype=np.int64)
+    local[tris] = np.arange(len(tris))
+    adj = np.asarray(mesh.face_adjacency)
+    a, b = local[adj[:, 0]], local[adj[:, 1]]
+    keep = (a >= 0) & (b >= 0)
+    g = coo_matrix((np.ones(int(keep.sum())), (a[keep], b[keep])), shape=(len(tris), len(tris)))
+    _, lab = connected_components(g, directed=False)
+    return [tris[lab == k] for k in range(int(lab.max()) + 1)]
+
+
+def places(before, after, d: Diff, near: float = 1.5, speck: float = 0.5) -> list[tuple[np.ndarray, float]]:
+    """The places the fixes changed, each (centre, radius) of a box round one change, in order along the part's
+    longest side: what the Compare panel's arrows step through (a 230 mm trim with ten 5 mm blocks under its
+    tabs is all grey from where the camera opens). A change is a patch of added surface and whatever removed
+    surface lies within `near` of it (a join adds a column and takes away the two faces it joins); patches under
+    `speck` mm² are left out unless there is nothing else."""
+    boxes: list[list] = []
+    small: list[list] = []
+    for mesh, tris in ((after, d.added), (before, d.removed)):
+        for patch in _patches(mesh, tris):
+            pts = np.asarray(mesh.triangles[patch], dtype=np.float64).reshape(-1, 3)
+            box = [pts.min(axis=0), pts.max(axis=0)]
+            (boxes if float(mesh.area_faces[patch].sum()) >= speck else small).append(box)
+    boxes = boxes or small
+    merged = True
+    while merged and len(boxes) > 1:
+        merged = False
+        for i in range(len(boxes)):
+            for j in range(len(boxes) - 1, i, -1):
+                if (boxes[i][0] - near <= boxes[j][1]).all() and (boxes[j][0] - near <= boxes[i][1]).all():
+                    boxes[i] = [np.minimum(boxes[i][0], boxes[j][0]), np.maximum(boxes[i][1], boxes[j][1])]
+                    del boxes[j]
+                    merged = True
+    if not boxes:
+        return []
+    along = int(np.argmax(np.ptp(np.asarray(after.bounds, dtype=np.float64), axis=0)))
+    out = [((lo + hi) / 2.0, max(float(np.linalg.norm(hi - lo)) / 2.0, 3.0)) for lo, hi in boxes]
+    out.sort(key=lambda p: float(p[0][along]))
+    return out
 
 
 def diff(before, after, tol: float = TOL_MM) -> Diff:

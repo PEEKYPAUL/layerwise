@@ -671,7 +671,9 @@ class FixWizard(QObject):
         c = self._cache.get(key)
         if c is not None:
             return c
-        engine = self.win.fix_engine()
+        # an option that only adds bodies (a custom support) does no kernel work on the part and meshes only what
+        # it adds: a fraction of a second, done here; the engine would load and mesh the whole part again for it
+        engine = None if opt.bodies else self.win.fix_engine()
         if engine is not None:
             from layerwise.ui.please_wait import PleaseWait
             own = box is None

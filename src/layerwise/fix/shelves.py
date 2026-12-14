@@ -408,6 +408,11 @@ def shelf_options(target: Target, profile: PrinterProfile) -> list[FixOption]:
     # the join is the first choice where the face's twin stands under it (Paul's symmetry, 11/12/2026), where the
     # wedge would run into the feature below anyway, and where a wedge cannot be built
     join_first = bool(below) and (not can_wedge or below.get("twin") or below["gap"] <= sh.width)
+    # with only the build plate under the face a support can stand on that: the first choice where no wedge can be
+    # built (an edge too short to stand one on, a window through the face)
+    plate = target.data.get("plate")
+    support_first = plate is not None and (not target.data.get("wedge", True) or bool(target.data.get("window")))
+    can_wedge = can_wedge and not (plate is not None and bool(target.data.get("window")))
     out: list[FixOption] = []
     if can_wedge:
         angle = FixParam("angle", "Slope", 45.0, 45.0, 70.0, 5.0, suffix="°", decimals=2)
@@ -417,7 +422,7 @@ def shelf_options(target: Target, profile: PrinterProfile) -> list[FixOption]:
             f"The face is {sh.width:.1f} mm out, so the slope lands at least that far down the wall, further "
             "where the wall leans away. It then prints as a chamfer with no support; the top of the shelf "
             "and its outline stay as they are.",
-            build_wedge, params=[angle], recommended=not join_first,
+            build_wedge, params=[angle], recommended=not join_first and not support_first,
             note="If something clips under this face or slides against it, skip it and let the slicer "
                  "support it instead."))
     if below:
@@ -431,17 +436,23 @@ def shelf_options(target: Target, profile: PrinterProfile) -> list[FixOption]:
             build_join, recommended=join_first, tries=len(JOIN_SHORT),
             note="This fills the gap between the two features. If something has to pass or clip between them, "
                  "use the wedge or skip it."))
+    if below or plate is not None:
         from layerwise.fix.supports import build_support
         layer, line = float(profile.layer_height_mm), float(profile.line_width_mm)
         side = FixParam("gap", "Side gap", 0.4, 0.2, 2.0, 0.1, decimals=2)
+        if below:
+            where = (f"A block of its own is stood between this face and {'its twin' if below.get('twin') else 'the feature'} "
+                     f"{below['gap']:.1f} mm below it, with one layer of air ({layer:g} mm) under the face and one layer "
+                     f"({layer:g} mm) over the feature below.")
+        else:
+            where = (f"A block of its own is stood on the build plate under this face, {plate:.1f} mm below it, with "
+                     f"one layer of air ({layer:g} mm) under the face.")
         out.append(FixOption(
             "support", "Custom support",
-            f"A block of its own is stood between this face and {'its twin' if below.get('twin') else 'the feature'} "
-            f"{below['gap']:.1f} mm below it, with one layer of air ({layer:g} mm) under the face and one layer "
-            f"({layer:g} mm) over the feature below. The face prints resting on the block, and the block breaks "
-            "away afterwards. The part itself is not changed.",
+            where + " The face prints resting on the block, and the block breaks away afterwards. The part itself "
+            "is not changed.",
             lambda model, target, params: build_support(model, target, params, layer, line),
-            params=[side], bodies=True,
+            params=[side], bodies=True, recommended=support_first,
             note="The block is a separate body in the exported file: keep it with the part when you slice. The "
                  "side gap is how far it stands clear of the walls beside it."))
     out.sort(key=lambda opt: not opt.recommended)

@@ -91,8 +91,14 @@ class MainWindow(QMainWindow):
         self._original = None                        # the mesh as opened, kept from the first fix on (Compare)
         self._diff = None                            # compare.Diff of it against the model as it stands
         self._compare_mode = "fixed"
+        self._compare_layout = "overlay"             # or "side": the original and the fixed model next to each other
+        self._places = None                          # the places the fixes changed (compare.places), for the stepper
+        self._place = -1
         self.viewport.compareRequested.connect(lambda: self.compare(True))
         self.viewport.compareModeChanged.connect(lambda mode: self.compare(True, mode))
+        self.viewport.compareLayoutChanged.connect(lambda layout: self.compare(True, layout=layout))
+        self.viewport.compareOptionsChanged.connect(lambda: self.compare(True) if self.viewport.comparing else None)
+        self.viewport.compareStep.connect(self.compare_step)
         self.viewport.compareClosed.connect(lambda: self.compare(False))
         self.viewport.legend.closeRequested.connect(self.exit_preview)
         QShortcut(QKeySequence(Qt.Key.Key_Escape), self, activated=self._escape)
@@ -210,6 +216,16 @@ class MainWindow(QMainWindow):
         a.triggered.connect(lambda: self.compare(True, "fixed" if self._compare_mode == "original" else "original")
                             if self.viewport.comparing else None)
         v.addAction(a)
+        a = QAction("Compare: &side by side / overlay", self)
+        a.setShortcut(QKeySequence("S"))
+        a.triggered.connect(lambda: self.compare(True, layout="overlay" if self._compare_layout == "side" else "side")
+                            if self.viewport.comparing else None)
+        v.addAction(a)
+        for text, key, step in (("Compare: &next change", "N", 1), ("Compare: &previous change", "P", -1)):
+            a = QAction(text, self)
+            a.setShortcut(QKeySequence(key))
+            a.triggered.connect(lambda _c=False, s=step: self.compare_step(s))
+            v.addAction(a)
         v.addSeparator()
         a = QAction("Reset camera", self)
         a.setShortcut(QKeySequence("Home"))
@@ -421,6 +437,7 @@ class MainWindow(QMainWindow):
             self._original = trimesh.Trimesh(np.array(self.model.mesh.vertices, dtype=np.float64),
                                              np.array(self.model.mesh.faces, dtype=np.int64), process=False)
         self._diff = None
+        self._places, self._place = None, -1
         self.viewport.clear_compare(render=False)
         self.model = model
         self.viewport.clear_toolpaths()
@@ -436,6 +453,7 @@ class MainWindow(QMainWindow):
     def _forget_original(self) -> None:
         self._original = None
         self._diff = None
+        self._places, self._place = None, -1
         self._compare_mode = "fixed"
         self.viewport.clear_compare(render=False)
         self._sync_compare()
@@ -468,9 +486,33 @@ class MainWindow(QMainWindow):
                 QApplication.restoreOverrideCursor()
         return self._diff
 
-    def compare(self, on: bool, mode: str | None = None) -> None:
+    def model_places(self) -> list:
+        """The places the fixes changed, each (centre, radius), worked out once per model: the stepper's stops."""
+        d = self.model_diff()
+        if d is None:
+            return []
+        if self._places is None:
+            from layerwise import compare
+            self._places = compare.places(self._original, self.model.mesh, d)
+        return self._places
+
+    def compare_step(self, step: int) -> None:
+        """Fly to the next (or the previous) place the fixes changed (the arrows on the Compare panel, N and P)."""
+        if not self.viewport.comparing:
+            return
+        places = self.model_places()
+        if not places:
+            return
+        self._place = (self._place + step) % len(places) if self._place >= 0 else (0 if step > 0 else len(places) - 1)
+        centre, radius = places[self._place]
+        self.viewport.focus_on(None, centre, None, radius=radius)
+        self.viewport.compare_bar.set_place(self._place, len(places))
+        self.statusBar().showMessage(f"Compare: change {self._place + 1} of {len(places)}.")
+
+    def compare(self, on: bool, mode: str | None = None, layout: str | None = None) -> None:
         """Show the original against the fixed model (View > Compare, the Compare button, C), or go back to the
-        checks. `mode` "original" or "fixed"; O flips between them."""
+        checks. `mode` "original" or "fixed" (O flips between them): which one the overlay draws solid. `layout`
+        "overlay" or "side" (S): one model with the changes coloured on it, or the two next to each other."""
         if not on:
             if self.viewport.comparing:
                 self.viewport.clear_compare()
@@ -488,12 +530,19 @@ class MainWindow(QMainWindow):
             self.exit_preview()
         self.panel.set_mode("")
         self._compare_mode = mode or self._compare_mode
-        self.viewport.show_compare(self._compare_mode, self._original, self.model.mesh, d, d.summary())
+        self._compare_layout = layout or self._compare_layout
+        self.viewport.show_compare(self._compare_mode, self._original, self.model.mesh, d, d.summary(),
+                                   layout=self._compare_layout, opts=self.viewport.compare_bar.options())
+        self.viewport.compare_bar.set_place(self._place, len(self.model_places()))
+        self.viewport.refresh_overlays()
         self._sync_compare()
         self.statusBar().showMessage(
-            "Compare: the part as it was opened, with what the fixes add shown faintly (O for the fixed model, Esc "
-            "to leave)." if self._compare_mode == "original" else
-            "Compare: the model as it stands, new faces in blue (O for the original, Esc to leave).")
+            "Compare: the original on the left, the fixed model on the right; added in green, removed in red "
+            "(S for the overlay, N and P step through the changes, Esc to leave)." if self._compare_layout == "side" else
+            "Compare: the part as it was opened, with what the fixes took away in red (O for the fixed model, S for "
+            "side by side, Esc to leave)." if self._compare_mode == "original" else
+            "Compare: the model as it stands, with what the fixes added in green (O for the original, S for side by "
+            "side, N and P step through the changes, Esc to leave).")
 
     def rerun_checks(self) -> None:
         self._run_rules()
@@ -594,6 +643,7 @@ class MainWindow(QMainWindow):
             full[:3, 3] += np.asarray(self.model.mesh.vertices[0], dtype=float) - (matrix[:3, :3] @ v0 + matrix[:3, 3])
             self._original.apply_transform(full)
             self._diff = None
+            self._places, self._place = None, -1
         self.cum_rotation = matrix[:3, :3] @ self.cum_rotation
         if keep_camera:
             self.viewport.refresh_model(self.model)

@@ -1048,6 +1048,37 @@ def shelf_window_step(path: Path) -> None:
     writer.Write(str(path))
 
 
+def shelf_plate_step(path: Path) -> None:
+    """Features hanging over the bare build plate (0.6.15, Paul, 14/12/2026: "add the support from the build plate
+    option too"): an upright wall standing on the plate with nothing of the part under what hangs from it.
+
+      tab         12 wide and 6 out, 20 mm up: a wedge (the first choice) or a custom support standing on the plate
+      clip frame  16 wide and 8 out with an 8 x 3 window through it, 24 mm up: no wedge under a window and nothing
+                  to join it to, so the support is the one option, a hollow block with the window left open
+      rib end     1.4 thick and 10 out, 12 mm up: its edge is too short to stand a wedge on, the support again
+    """
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+    from OCP.gp import gp_Pnt
+    from OCP.Interface import Interface_Static
+    from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
+
+    def box(x0, y0, z0, x1, y1, z1):
+        return BRepPrimAPI_MakeBox(gp_Pnt(x0, y0, z0), gp_Pnt(x1, y1, z1)).Shape()
+
+    frame = BRepAlgoAPI_Cut(box(26, 22, 24, 42, 30.5, 27), box(30, 24, 23, 38, 27, 28))
+    assert frame.IsDone(), "window cut failed"
+    shape = box(0, 30, 0, 70, 36, 40)                                            # the wall, front face y = 30
+    for part in (box(6, 24, 20, 18, 30.5, 23), frame.Shape(), box(54, 20, 12, 55.4, 30.5, 16)):
+        op = BRepAlgoAPI_Fuse(shape, part)
+        assert op.IsDone(), "fuse failed"
+        shape = op.Shape()
+    writer = STEPControl_Writer()
+    Interface_Static.SetCVal_s("write.step.schema", "AP214")
+    writer.Transfer(shape, STEPControl_AsIs)
+    writer.Write(str(path))
+
+
 def main(only: set[str] | None = None) -> None:
     """Write every model, or only the named ones (python make_test_models.py draft_complex)."""
     for name, fn in (("bracket", bracket), ("bridge", bridge), ("fillet", fillet), ("draft", draft),
@@ -1065,7 +1096,7 @@ def main(only: set[str] | None = None) -> None:
                      ("window_round", window_round_step), ("window_mid", window_mid_step),
                      ("window_tee", window_tee_step), ("offplate", offplate_step), ("shelf", shelf_step),
                      ("shelf_window", shelf_window_step), ("shelf_twin", shelf_twin_step),
-                     ("shelf_frames", shelf_frames_step)):
+                     ("shelf_frames", shelf_frames_step), ("shelf_plate", shelf_plate_step)):
         if only and name not in only:
             continue
         step = HERE / f"dfam_test_{name}.step"

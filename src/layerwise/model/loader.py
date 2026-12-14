@@ -128,6 +128,31 @@ class LoadedModel:
         """
         return model_from_shape(self.path, shape, [note] if note else [])
 
+    def with_bodies(self, shape, bodies: list, note: str | None = None) -> "LoadedModel":
+        """A new LoadedModel with these solids stood beside what is already here. `shape` is the whole model (what
+        was here, then the new solids, in that order); only the new solids are meshed, and their triangles and
+        faces are numbered on after the ones that were here.
+
+        A custom support changes nothing of the part, and meshing a quarter of a million triangles again for every
+        one of them made Apply to all on the trim's ten supports four and a half minutes (14/12/2026)."""
+        from layerwise.model.step_loader import compound_of, tessellate
+        self.brep_face(0)
+        base = len(self._brep_faces)
+        extra, ids, infos = tessellate(compound_of(list(bodies)))
+        n = len(self.mesh.vertices)
+        mesh = trimesh.Trimesh(vertices=np.vstack([np.asarray(self.mesh.vertices), np.asarray(extra.vertices)]),
+                               faces=np.vstack([np.asarray(self.mesh.faces), np.asarray(extra.faces) + n]), process=False)
+        faces = dict(self.faces)
+        for k, info in infos.items():
+            info.index = k + base
+            faces[k + base] = info
+        notes = [note] if note else []
+        if not mesh.is_watertight:
+            notes.append("Mesh is not watertight; results near open edges are approximate.")
+        return LoadedModel(path=self.path, mesh=mesh, kind="brep",
+                           face_ids=np.concatenate([np.asarray(self.face_ids), np.asarray(ids) + base]),
+                           faces=faces, load_notes=notes, shape=shape)
+
     def validate_shape(self) -> tuple[bool, int]:
         """(valid, number of solids) from the kernel's own check; (False, 0) for mesh formats."""
         if self.shape is None:

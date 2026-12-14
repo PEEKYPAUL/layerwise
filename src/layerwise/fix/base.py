@@ -192,15 +192,19 @@ def build_candidate(model: LoadedModel, target: Target, option: FixOption, param
                 valid, n_solids = check_shape(shape)
                 if not valid:
                     raise ValueError("the kernel reports the edited solid as invalid")
+                added = None
                 if option.bodies:
                     if n_solids < 1:
                         raise ValueError("the option built nothing")
-                    shape = compound_of(solids + solids_of(shape))
+                    added = solids_of(shape)
+                    shape = compound_of(solids + added)
                 elif n_solids != 1:
                     raise ValueError(f"the edit left {n_solids} solids instead of one")
                 elif len(solids) > 1:
                     shape = compound_of(solids[:mine] + solids_of(shape) + solids[mine + 1:])
-                new = model.rebuild_from_shape(shape, f"{option.describe(params)} applied to {target.title}")
+                note = f"{option.describe(params)} applied to {target.title}"
+                # new bodies beside a part that has not changed: only they are meshed
+                new = model.with_bodies(shape, added, note) if added else model.rebuild_from_shape(shape, note)
             except Exception:
                 if best is None:
                     raise

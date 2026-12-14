@@ -158,6 +158,7 @@ class Held:
     area: float
     centroid: np.ndarray
     gap: float                  # mm of air under it (the median over the places tested)
+    on: np.ndarray | None = None  # some of the triangles it rests on
 
 
 def held_undersides(model: LoadedModel) -> list[Held]:
@@ -167,8 +168,9 @@ def held_undersides(model: LoadedModel) -> list[Held]:
 
 def support_bodies(model: LoadedModel) -> np.ndarray:
     """Per triangle: is it part of a support body? That is a body of its own, apart from the part (the biggest
-    body of the mesh), with an underside resting a layer above a top: the block the Custom support option stands
-    under a face, or one the user modelled in CAD. It is thrown away after the print, so it only has to stand:
+    body of the mesh), with an underside resting a layer above a top or with a face of another body resting a
+    layer above it (a support standing on the build plate has no gap of its own underneath): the block the Custom
+    support option stands under a face, or one the user modelled in CAD. It is thrown away after the print, so it only has to stand:
     check 10 does not measure it for strength (on the trim, 14/12/2026, ten blocks under tabs 1 to 5 mm wide
     added 1,000 mm² of "marginal wall")."""
     def f():
@@ -183,7 +185,9 @@ def support_bodies(model: LoadedModel) -> np.ndarray:
         label = np.zeros(len(mesh.faces), dtype=int)
         for i, tris in enumerate(bodies):
             label[tris] = i
-        for i in {int(label[h.tris[0]]) for h in held} - {0}:
+        mine = {int(label[h.tris[0]]) for h in held}
+        under = {int(label[t]) for h in held if h.on is not None for t in h.on if label[t] != label[h.tris[0]]}
+        for i in (mine | under) - {0}:
             out[bodies[i]] = True
         return out
     return cached(model, "support_bodies", f)
@@ -210,25 +214,28 @@ def _grid_points(P: np.ndarray, spacing: float, cap: int) -> np.ndarray:
     return np.vstack(out)
 
 
-def _air_under(model: LoadedModel, pts: np.ndarray) -> np.ndarray:
+def _air_under(model: LoadedModel, pts: np.ndarray, landed: bool = False):
     """For each point just under a downward face: how far straight down the nearest top is (inf when what is
-    under it is not a top, or nothing is)."""
+    under it is not a top, or nothing is). With `landed`, also the triangle each lands on (-1 for none)."""
     mesh = model.mesh
     origins = pts - np.array([0.0, 0.0, 1e-3])
     gap = np.full(len(pts), np.inf)
+    on = np.full(len(pts), -1, dtype=np.int64)
     try:
         loc, ray, tri = mesh.ray.intersects_location(origins, np.tile([0.0, 0.0, -1.0], (len(pts), 1)),
                                                      multiple_hits=False)
     except Exception:
-        return gap
+        return (gap, on) if landed else gap
     if len(ray):
         top = mesh.face_normals[tri][:, 2] > 0.5
         gap[ray[top]] = origins[ray[top], 2] - loc[top, 2] + 1e-3
-    return gap
+        on[ray[top]] = tri[top]
+    return (gap, on) if landed else gap
 
 
-def _held_gap(model: LoadedModel, tris: np.ndarray) -> float | None:
-    """The air under a flat underside when a top a layer below holds all of it up, else None."""
+def _held_gap(model: LoadedModel, tris: np.ndarray) -> tuple[float, np.ndarray] | None:
+    """(the air under a flat underside, some of the triangles it rests on) when a top a layer below holds all of
+    it up, else None."""
     mesh = model.mesh
     P = mesh.vertices[mesh.faces[tris]]
     C = P.mean(axis=1)
@@ -236,7 +243,7 @@ def _held_gap(model: LoadedModel, tris: np.ndarray) -> float | None:
     if not (_air_under(model, quick) <= SUPPORT_GAP_MM).any():
         return None
     pts = _grid_points(P, HELD_GRID_MM, HELD_MAX_POINTS)
-    gap = _air_under(model, pts)
+    gap, on = _air_under(model, pts, landed=True)
     held = gap <= SUPPORT_GAP_MM
     if not held.any():
         return None
@@ -245,7 +252,7 @@ def _held_gap(model: LoadedModel, tris: np.ndarray) -> float | None:
         far, _ = cKDTree(pts[held][:, :2]).query(pts[~held][:, :2])
         if float(far.max()) > HELD_REACH_MM:
             return None
-    return float(np.median(gap[held]))
+    return float(np.median(gap[held])), np.unique(on[held])[:50]
 
 
 def _ceilings(model: LoadedModel) -> list[Ceiling]:
@@ -286,7 +293,7 @@ def _ceilings(model: LoadedModel) -> list[Ceiling]:
         air = _held_gap(model, tris)
         if air is not None:
             # a top a layer under all of it (a support body): it rests on that, it is no ceiling
-            held.append(Held(tris, float(V[faces[tris]][:, :, 2].mean()), area, region_centroid(model, tris), air))
+            held.append(Held(tris, float(V[faces[tris]][:, :, 2].mean()), area, region_centroid(model, tris), *air))
             continue
         inset = np.zeros(len(faces), dtype=bool)
         inset[tris] = True
