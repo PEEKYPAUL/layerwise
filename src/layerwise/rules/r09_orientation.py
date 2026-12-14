@@ -104,6 +104,19 @@ class OrientationRule(Rule):
              + (f" A candidate below cuts the support by {improvement * 100:.0f}%." if cur_sev == Severity.WARN else "")),
             centroid=None, extra={"current": True})]
 
+        # A part standing on a point or an edge of a curved skin: nothing to stick to the plate, and no first
+        # layer for a slicer to print (Paul's second trim, 14/12/2026: 0.3 mm², and the slicer said only "Errors")
+        from layerwise.slicer.engine import NO_FIRST_LAYER_MM2, first_layer_area
+        contact = first_layer_area(model.mesh, profile.layer_height_mm)
+        standing = contact is not None and contact < NO_FIRST_LAYER_MM2
+        if standing:
+            findings.insert(0, Finding(
+                Severity.FAIL, f"Almost nothing on the plate: {contact:.1f} mm² in the first layer",
+                f"As it stands the part touches the build plate on {contact:.1f} mm²: a point or an edge of a curved "
+                "face. There is no first layer to print and nothing to hold it down, and a slicer will refuse it "
+                "without supports. Lay a flat face down (Lay on face, or a candidate below), or give it a flat bottom.",
+                centroid=None, extra={"contact_mm2": contact}))
+
         shown = 0
         listed: set[tuple] = set()
         for label, R, s in scored:
@@ -127,5 +140,8 @@ class OrientationRule(Rule):
 
         summary = (f"As loaded needs {current['support_area']:.0f} mm² of support; best candidate {best['support_area']:.0f} mm². "
                    + ("Worth re-orienting." if cur_sev == Severity.WARN else "Already close to the best."))
+        if standing:
+            cur_sev = Severity.FAIL
+            summary = f"The part touches the plate on only {contact:.1f} mm²: no first layer to print. " + summary
         return RuleResult(rule_id=self.id, summary=summary, categories=None, findings=findings, worst=cur_sev,
                           extra={"current": current, "best": best})

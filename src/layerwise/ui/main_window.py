@@ -996,7 +996,11 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(
             f"{self.model.name}   |   sliced in {result.seconds:.1f} s   |   "
             f"{tp.n_layers} layers, {len(tp):,} moves   |   {result.settings.label()}   |   "
-            f"{result.profile.layer_label} layers, {result.profile.nozzle_mm:g} mm nozzle")
+            f"{result.profile.layer_label} layers, {result.profile.nozzle_mm:g} mm nozzle"
+            + ("   |   sliced WITH the slicer's supports (see the note)" if result.note else ""))
+        if result.note and not getattr(result, "_told", False):
+            result._told = True                          # once for this slice, not every time it is shown again
+            QMessageBox.information(self, APP_NAME, result.note)
 
     def exit_preview(self) -> None:
         if not self.viewport.previewing:

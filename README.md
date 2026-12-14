@@ -415,7 +415,7 @@ docs/ROADMAP.md     where the app goes next: the Scan and fix wizard, phased
 
 ## Status and next steps
 
-As of 14/12/2026 (0.6.16 in source; 0.6.13 is the installer Paul has): all ten checks, the orientation tools, reports, themes,
+As of 14/12/2026 (0.6.17 in source; 0.6.16 is the installer Paul has): all ten checks, the orientation tools, reports, themes,
 view cube, the hover tips with the cheat-sheet pictures, View > UI size, licensing, the Licence Maker, the G-code
 preview (with the slicing engine inside the installer) and now Scan and fix for holes are built and verified on the
 ten generated test parts; everything up to 0.5.15 on real parts too, and 0.6.11 is what Paul has installed (11/12).
@@ -646,6 +646,18 @@ none (was about 27 s). Tried and left out: running the ten checks on threads gav
 the graphics card already draws the model and cannot help with the kernel or the checks. Still slow: reading a
 STEP file for the first time (one core, in the kernel) and a boolean the kernel finds hard (one tab of the trim
 takes 25 s whatever is done round it).
+
+0.6.17 (14/12/2026) is one report: Paul sliced a part after adding custom supports and the engine stopped with
+exit code 4294967196 and the one word "Errors". The supports were not the cause (a part with custom supports
+slices as before; their gaps only earn the engine's "floating regions" warning). That part stands on a point of
+its curved skin: 0.3 mm² in its first layer, so the engine has no first layer to print and refuses the whole
+part, with or without the supports. Now: (1) `slicer.engine.first_layer_area` measures the cut half a layer up;
+a part with less than 2 mm² there is sliced with the slicer's own supports switched on, and any other refusal
+gets the same second try, so the preview comes up; a note says what was done and why, once, in plain words. If
+it still cannot be sliced the message leads with the reason, not the exit code. (2) Check 09 says it before
+anyone slices: "Almost nothing on the plate: 0.3 mm² in the first layer", red, at the top of its list. Seen on
+the way and left: the wedge under a tab whose underside is a degree off level leaves a crumb on its top edge
+(2.5 x 0.7 x 0.012 mm, 0.0006 mm³) that the mesh shows as a body of its own; no slicer cares.
 
 First real part (20/10/2026, a 35k-triangle STL): the installed 0.1.0 sat at "operation 10" for ever. The frozen
 build was missing the `embreex` package metadata that its import reads, so trimesh fell back without a word to its

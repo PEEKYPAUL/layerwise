@@ -80,6 +80,7 @@ class SliceResult:
     settings: PreviewSettings
     profile: PrinterProfile
     gcode_path: Path
+    note: str = ""                    # something the user should know about how this was sliced (see slice_mesh)
 
 
 class EngineError(RuntimeError):
@@ -150,8 +151,29 @@ def _nearest_generic(nozzle: float) -> float:
     return min(GENERIC_NOZZLES, key=lambda n: abs(n - nozzle))
 
 
+NO_FIRST_LAYER_MM2 = 2.0      # a part with less than this in its first layer has no first layer to print
+
+
+def first_layer_area(mesh, layer_mm: float) -> float | None:
+    """How much of the part there is in its first layer: the area of the cut half a layer above its lowest point,
+    in mm² (None when that cannot be worked out).
+
+    A part standing on a point or an edge of a curved skin has next to nothing there, and the engine then
+    refuses the whole part with one word, "Errors" (Paul's second trim, 14/12/2026: 0.3 mm² on the plate; it
+    looked like the custom supports he had just added had broken the slicing)."""
+    try:
+        z0 = float(mesh.bounds[0][2]) + 0.5 * float(layer_mm)
+        cut = mesh.section(plane_origin=[0.0, 0.0, z0], plane_normal=[0.0, 0.0, 1.0])
+        if cut is None:
+            return 0.0
+        flat = (cut.to_2D if hasattr(cut, "to_2D") else cut.to_planar)()[0]
+        return float(sum(p.area for p in flat.polygons_full))
+    except Exception:
+        return None
+
+
 def write_presets(folder: Path, profile: PrinterProfile, settings: PreviewSettings,
-                  bed_mm: float = 250.0, height_mm: float = 250.0) -> tuple[Path, Path, Path]:
+                  bed_mm: float = 250.0, height_mm: float = 250.0, supports: bool = False) -> tuple[Path, Path, Path]:
     """Three complete preset files. The machine inherits the engine's generic Klipper printer for the nozzle
     size (that gives it the system name the compatibility check wants) and overrides what matters here. The
     bed is square, `bed_mm` a side, and `height_mm` tall: big enough for the part, never a reason to refuse it."""
@@ -179,7 +201,7 @@ def write_presets(folder: Path, profile: PrinterProfile, settings: PreviewSettin
         "top_shell_layers": str(int(settings.top_layers)), "bottom_shell_layers": str(int(settings.bottom_layers)),
         "sparse_infill_pattern": settings.infill_pattern, "sparse_infill_density": f"{int(settings.infill_density)}%",
         "top_surface_pattern": "monotonicline", "bottom_surface_pattern": "monotonic",
-        "enable_support": "0", "skirt_loops": "0", "brim_type": "no_brim",
+        "enable_support": "1" if supports else "0", "skirt_loops": "0", "brim_type": "no_brim",
         "wall_generator": "arachne", "gcode_label_objects": "0", "exclude_object": "0",
     }
     filament = {
@@ -240,28 +262,60 @@ def slice_mesh(exe: Path, mesh, profile: PrinterProfile, settings: PreviewSettin
     placed.apply_translation([bed / 2 - (lo[0] + hi[0]) / 2, bed / 2 - (lo[1] + hi[1]) / 2, -lo[2]])
     stl = folder / "model.stl"
     placed.export(str(stl))
-    machine, process, filament = write_presets(folder, profile, settings, bed_mm=bed, height_mm=height)
     out = folder / "out.3mf"
-    if out.exists():
-        out.unlink()
-    cmd = [str(exe), "--debug", DEBUG_LEVEL, "--load-settings", f"{machine};{process}", "--load-filaments",
-           str(filament), "--arrange", "0", "--orient", "0", "--slice", "0", "--export-3mf", out.name, str(stl)]
-    t0 = time.perf_counter()
     kwargs = {}
     if os.name == "nt":
         kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    try:
-        r = subprocess.run(cmd, cwd=str(folder), capture_output=True, text=True, timeout=timeout_s, **kwargs)
-    except subprocess.TimeoutExpired as exc:
-        raise EngineError(f"The slicing engine took longer than {timeout_s:.0f} s and was stopped.",
-                          _details(exe, folder, None)) from exc
-    except OSError as exc:
-        raise EngineError(f"Could not start the slicing engine:\n{exc}", _details(exe, folder, None)) from exc
+
+    def run(supports: bool):
+        machine, process, filament = write_presets(folder, profile, settings, bed_mm=bed, height_mm=height,
+                                                   supports=supports)
+        if out.exists():
+            out.unlink()
+        cmd = [str(exe), "--debug", DEBUG_LEVEL, "--load-settings", f"{machine};{process}", "--load-filaments",
+               str(filament), "--arrange", "0", "--orient", "0", "--slice", "0", "--export-3mf", out.name, str(stl)]
+        try:
+            return subprocess.run(cmd, cwd=str(folder), capture_output=True, text=True, timeout=timeout_s, **kwargs)
+        except subprocess.TimeoutExpired as exc:
+            raise EngineError(f"The slicing engine took longer than {timeout_s:.0f} s and was stopped.",
+                              _details(exe, folder, None)) from exc
+        except OSError as exc:
+            raise EngineError(f"Could not start the slicing engine:\n{exc}", _details(exe, folder, None)) from exc
+
+    # The preview is sliced with the slicer's own supports OFF: what it shows is the part as designed. A part
+    # with no first layer of its own cannot be sliced that way at all (the engine stops with "Errors"), so that
+    # one is sliced with them on, and the result says so. Any other refusal gets the same second try before it
+    # is reported.
+    t0 = time.perf_counter()
+    contact = first_layer_area(placed, profile.layer_height_mm)
+    note = ""
+    supports = contact is not None and contact < NO_FIRST_LAYER_MM2
+    r = run(supports)
+    if not out.exists() and not supports:
+        first = r
+        r = run(True)
+        if not out.exists():
+            raise EngineError(_failure_text(first), _details(exe, folder, first))
+        supports = True
     seconds = time.perf_counter() - t0
     if log is not None:
         log(f"engine exit {r.returncode} in {seconds:.1f}s")
     if not out.exists():
-        raise EngineError(_failure_text(r), _details(exe, folder, r))
+        text = _failure_text(r)
+        if contact is not None and contact < NO_FIRST_LAYER_MM2:
+            text = (f"The part touches the build plate on only {contact:.1f} mm², so there is no first layer to print, "
+                    "and the slicing engine could not slice it even with supports. Lay a flatter face down "
+                    "(Orientation > Lay on face), or give the part a flat bottom.\n\n" + text)
+        raise EngineError(text, _details(exe, folder, r))
+    if supports:
+        if contact is not None and contact < NO_FIRST_LAYER_MM2:
+            note = (f"This part touches the build plate on only {contact:.1f} mm², so it has no first layer of its own "
+                    "and cannot be printed as it stands. The preview was sliced with the slicer's supports switched "
+                    "on so there is something to show. Lay a flatter face down (Orientation > Lay on face), or "
+                    "give the part a flat bottom.")
+        else:
+            note = ("The slicing engine refused this part without supports (a layer with nothing under it that it "
+                    "could not start in the air), so the preview was sliced with the slicer's supports switched on.")
     with zipfile.ZipFile(out) as z:
         names = [n for n in z.namelist() if n.startswith("Metadata/plate_") and n.endswith(".gcode")]
         if not names:
@@ -274,7 +328,7 @@ def slice_mesh(exe: Path, mesh, profile: PrinterProfile, settings: PreviewSettin
         raise EngineError("The G-code has no extrusion moves to show.", _details(exe, folder, r))
     _align(tp, mesh, profile)
     return SliceResult(toolpaths=tp, seconds=seconds, engine_version=engine_version(exe) or tp.generator,
-                       settings=settings, profile=profile, gcode_path=gpath)
+                       settings=settings, profile=profile, gcode_path=gpath, note=note)
 
 
 def _align(tp: gcode.Toolpaths, mesh, profile: PrinterProfile) -> None:
