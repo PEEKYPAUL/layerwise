@@ -29,6 +29,7 @@ SPAN_SLACK_MM = 0.05
 SLIVER_MM = 0.3     # a flat underside narrower than this is less than a printed line: not listed
 OFF_PLATE_MM = 1.0  # a flat underside this close above the plate is the part's bottom not being flat, not a bridge
 LIP_MM = 2.0        # a cantilever hanging out less than this is a lip that droops, not a shelf that falls
+ISLAND_MM2 = 2.0    # an unsupported ceiling smaller than this is not worth a support block of its own
 ROOT_MM = 2.0       # the least length of straight anchored edge a wedge can stand on
 WEAK_ROOT_MM = 0.8  # shorter than ROOT_MM but still an edge the face hangs from: enough for the join, not a wedge
 TWIN_LEVEL_MM = 0.3 # what lies under a face is level with it when the gap varies by no more than this
@@ -60,6 +61,11 @@ class BridgingRule(Rule):
             narrow = not off and (c.kind == "cantilever" or (c.kind == "bridge" and not c.corner and c.span
                                                              and c.reach < LIP_FRACTION * c.span))
             fix = lip_geometry(model, c) if narrow and c.reach >= LIP_MM else None
+            # A strip held along its long edge that is not a plain lip off a plane wall (its wall is a freeform
+            # skin, or it is closed at one end only) still hangs from that edge. It used to drop through to
+            # "bridge" and be judged by its length: 18.7 mm, under the 20 mm limit, green (the second training
+            # part, 14/12/2026: a 19 x 3.6 mm tab hanging off the skin). It is a cantilever by its reach.
+            hangs = c.kind == "cantilever" or (narrow and fix is None and c.reach >= LIP_MM)
             if off:
                 # a flat underside a layer or two above the plate: not a bridge to judge by its span, the part's
                 # bottom is simply not flat there (Paul's filter housing, 10/12/2026: one module of the model sits
@@ -108,7 +114,7 @@ class BridgingRule(Rule):
                 kind, value = "short lip", reach
                 group = "{n} short lips, {lo:.1f} to {hi:.1f} mm"
                 advice = "{area:.0f} mm² in {n} places hangs a line or two out. The edges droop a little, nothing falls."
-            elif c.kind == "bridge":
+            elif c.kind == "bridge" and not hangs:
                 strip = None if c.corner else _spans_of(model, c)
                 if strip:
                     # a straight strip: one finding for each free span between its supports, and every one that is
@@ -154,7 +160,7 @@ class BridgingRule(Rule):
                     ax3 = np.array([c.axis[0], c.axis[1], 0.0])
                     seg = np.array([[c.centroid - ax3 * span / 2, c.centroid + ax3 * span / 2]])
                     lines = np.vstack([lines, seg]) if lines is not None else seg
-            elif c.kind == "cantilever":
+            elif hangs:
                 n_fail += 1
                 sev = Severity.FAIL
                 reach = c.reach                      # how far the ceiling hangs out from its anchored edge
@@ -162,6 +168,15 @@ class BridgingRule(Rule):
                 detail = (f"{c.area:.0f} mm² hangs {reach:.0f} mm out with nothing under the far end. It will fall. "
                           f"Anchor the far end, chamfer it to 45°, or support it.")
                 shelf = shelf_geometry(model, c) if c.reach >= LIP_MM else None
+                if shelf is None and c.reach >= LIP_MM:
+                    # not one flat face on one straight edge (several faces, a freeform one, rounded edges): no
+                    # wedge or join can be built, but a support block can stand under any flat underside
+                    hang = hang_geometry(model, c)
+                    if hang is not None:
+                        extra["fix"] = hang
+                        detail = (f"{c.area:.0f} mm² hangs {reach:.0f} mm out with nothing under the far end. It will "
+                                  "fall. Stand a custom support under it (Scan and Fix), anchor the far end, or "
+                                  "let the slicer support it.")
                 if shelf is not None:
                     extra["fix"] = shelf
                     wedge = shelf["wedge"] and not (shelf["window"] and (shelf["below"] or shelf["plate"] is not None))
@@ -181,9 +196,18 @@ class BridgingRule(Rule):
                 sev = Severity.FAIL
                 title = "Unsupported ceiling"
                 detail = f"{c.area:.0f} mm² at Z {c.z:.1f} with nothing under any edge. It needs support."
+                hang = hang_geometry(model, c) if c.area >= ISLAND_MM2 else None
+                if hang is not None:
+                    extra["fix"] = hang
+                    detail = (f"{c.area:.0f} mm² at Z {c.z:.1f} with nothing under any edge. Stand a custom support "
+                              "under it (Scan and Fix), or let the slicer support it.")
                 kind, value = "unsupported ceiling", c.area
                 group = "{n} unsupported ceilings, {lo:.0f} to {hi:.0f} mm²"
                 advice = "{area:.0f} mm² in {n} places with nothing under any edge. They need support."
+            if sev > Severity.OK and "fix" not in extra and "where" not in extra:
+                # nothing Scan and Fix can do here, but a fix beside it, or one that did not take, must still find
+                # it flagged (a support that held only part of a face read as "Clears this", 14/12/2026)
+                extra["where"] = {"center": np.asarray(c.centroid, dtype=float)}
             cats[c.tris] = int(sev)
             findings.append(Finding(sev, title, detail, centroid=c.centroid, triangles=c.tris, lines=lines, area_mm2=c.area,
                                     kind=kind, value=float(value), group=group, advice=advice, extra=extra))
@@ -700,6 +724,42 @@ def shelf_geometry(model: LoadedModel, c) -> dict | None:
     window = len(np.unique(tri)) - len(np.unique(edges, axis=0)) + len(tri) < 1
     return {"center": np.asarray(c.centroid, dtype=float), **frames[0], "z": float(c.z), "face": int(fids[0]),
             "alts": frames[1:], "below": below, "plate": plate, "window": bool(window)}
+
+
+def hang_geometry(model: LoadedModel, c) -> dict | None:
+    """What Scan and Fix needs to stand a custom support under ANY flat hanging underside (0.6.18), or None when
+    nothing stands under it for a block to stand on and it is not clear down to the plate either.
+
+    shelf_geometry wants one flat face of the solid hanging from one straight edge, because the wedge and the
+    join are built from that face and that edge by the kernel. A support block is built from the triangles
+    (fix/supports.py) and needs neither: the underside can be several faces, a face the translator wrote as a
+    general surface, one with a fillet all round it, or an island with no edge to hang from at all. The frame
+    (origin, axis, out, width, t_lo .. f_hi) is here for the camera only: the long direction of the region, and
+    across it from the side it is held on."""
+    if model.face_ids is None:
+        return None                                            # Scan and Fix works on STEP models only
+    below = _below(model, c)
+    plate = None if below else _over_plate(model, c)
+    if not below and plate is None:
+        return None
+    mesh = model.mesh
+    pts = mesh.vertices[np.unique(mesh.faces[c.tris])][:, :2]
+    ctr = pts.mean(axis=0)
+    _, _, vt = np.linalg.svd(pts - ctr, full_matrices=False)
+    axis, across = vt[0], vt[1]
+    if len(c.anchored):
+        mids = c.anchored.mean(axis=1)[:, :2]
+        if float(((mids - ctr) @ across).mean()) > 0:
+            across = -across                                   # out: away from the side it is held on
+    s = (pts - ctr) @ across
+    tt = (pts - ctr) @ axis
+    origin2 = ctr + across * float(s.min())
+    return {"center": np.asarray(c.centroid, dtype=float), "origin": np.array([origin2[0], origin2[1], 0.0]),
+            "axis": np.array([axis[0], axis[1], 0.0]), "out": np.array([across[0], across[1], 0.0]),
+            "width": float(s.max() - s.min()), "t_lo": float(tt.min()), "t_hi": float(tt.max()),
+            "f_lo": float(tt.min()), "f_hi": float(tt.max()), "z": float(c.z), "face": -1, "alts": [],
+            "below": below, "plate": plate, "window": False, "wedge": False, "generic": True,
+            "tris": np.asarray(c.tris, dtype=np.int64)}
 
 
 def _over_plate(model: LoadedModel, c) -> float | None:

@@ -22,7 +22,7 @@ from pathlib import Path
 
 import numpy as np
 from PySide6.QtCore import QObject, Qt, Signal
-from PySide6.QtWidgets import (QApplication, QButtonGroup, QDialog, QDoubleSpinBox, QFileDialog, QFrame, QHBoxLayout,
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QDialog, QDoubleSpinBox, QFileDialog, QFrame, QHBoxLayout,
                                QLabel, QMessageBox, QPlainTextEdit, QPushButton, QSizePolicy, QToolButton, QVBoxLayout,
                                QWidget)
 
@@ -93,6 +93,14 @@ class FixCard(QFrame):
         self.param_row.setSpacing(6)
         lay.addLayout(self.param_row)
         self._spins: dict[str, QDoubleSpinBox] = {}
+
+        # the same feature mirrored on the other side (Paul, 14/12/2026: "a tick box to apply to both sides"):
+        # shown only when the finding has a mirror twin in the queue that offers the same option
+        self.chk_twin = QCheckBox("Apply to its mirror twin too")
+        self.chk_twin.setToolTip("The same feature, mirrored, is also flagged on the other side of the part. Ticked: "
+                                 "Apply fixes both the same way.")
+        self.chk_twin.hide()
+        lay.addWidget(self.chk_twin)
 
         self.lbl_note = QLabel()
         self.lbl_note.setObjectName("Sub")
@@ -209,6 +217,17 @@ class FixCard(QFrame):
         self.btn_fwd.setEnabled(can_fwd)
         self.show_verdict(None, busy=True)
         self._fit()
+
+    def set_twin(self, where: str | None) -> None:
+        """Offer the mirror twin (where it is, as words) or take the tick box away. The tick is kept from card to
+        card: whoever wants both sides done wants it for the next pair too."""
+        self.chk_twin.setVisible(where is not None)
+        if where is not None:
+            self.chk_twin.setText(f"Apply to its mirror twin too ({where})")
+        self._fit()
+
+    def twin_wanted(self) -> bool:
+        return self.chk_twin.isVisible() and self.chk_twin.isChecked()
 
     def set_apply_all(self, n: int) -> None:
         """How many findings Apply to all would take the chosen option to (fewer than Skip all's count when the
@@ -563,6 +582,7 @@ class FixWizard(QObject):
         self.card.show_target(self.index, len(self.queue), t, self._options, chosen, params,
                               self._n_similar(t), bool(self.undo), bool(self._back), bool(self._fwd))
         self.card.set_apply_all(len(self._with_option(t, chosen)))
+        self._show_twin(t, chosen)
         f = t.finding
         if t.kind == "bridge":
             direction, radius = self._bridge_view(t)
@@ -846,6 +866,43 @@ class FixWizard(QObject):
 
         self._pending[key] = bg.build(model, target, opt, params, target.rule_id, profile, done)
 
+    # ---- the mirror twin ---------------------------------------------------------------------------
+    TWIN_AREA = 0.05      # a twin is the same size to within this fraction
+    TWIN_OFF = 0.3        # mm its centre may be out in the two directions it is NOT mirrored along
+    TWIN_APART = 1.0      # mm it must be away along the one it is
+
+    def _twin_of(self, t: Target, oid: str) -> Target | None:
+        """The same feature mirrored on the other side of the part, if it is in the queue too and offers this
+        option: a finding of the same kind and size whose centre differs from this one's along one axis only
+        (left and right of a part's middle, or front and back, or above and below)."""
+        a = np.asarray(t.data["center"], dtype=float)
+        area = float(t.finding.area_mm2 or 0.0)
+        best = None
+        for x in self.queue:
+            if x is t or x.kind != t.kind or x.rule_id != t.rule_id or x.key == t.key:
+                continue
+            xa = float(x.finding.area_mm2 or 0.0)
+            if area <= 0 or abs(xa - area) > self.TWIN_AREA * area:
+                continue
+            d = np.abs(np.asarray(x.data["center"], dtype=float) - a)
+            along = int(np.argmax(d))
+            if d[along] < self.TWIN_APART or float(np.delete(d, along).max()) > self.TWIN_OFF:
+                continue
+            if not any(o.id == oid for o in options_for(x, self.profile)):
+                continue
+            if best is None or d[along] < best[0]:
+                best = (float(d[along]), along, x)
+        self._twin_axis = None if best is None else best[1]
+        return None if best is None else best[2]
+
+    def _show_twin(self, t: Target, oid: str) -> None:
+        twin = self._twin_of(t, oid)
+        if twin is None:
+            self.card.set_twin(None)
+            return
+        gap = abs(float(twin.data["center"][self._twin_axis]) - float(t.data["center"][self._twin_axis]))
+        self.card.set_twin(f"{gap:.0f} mm away along {'XYZ'[self._twin_axis]}")
+
     def _on_option(self, oid: str) -> None:
         t = self._current()
         if t is None:
@@ -857,6 +914,7 @@ class FixWizard(QObject):
         t = self._current()
         if t is not None:
             self.card.set_apply_all(len(self._with_option(t, oid)))
+            self._show_twin(t, oid)
         self._preview()
 
     def _on_params(self) -> None:
@@ -889,9 +947,23 @@ class FixWizard(QObject):
         opt = self._opt(self._choice.get(t.kind, "")) if t else None
         if t is None or opt is None:
             return
-        c = self._candidate(t, opt, self.card.params() or opt.defaults())
+        params = self.card.params() or opt.defaults()
+        twin = self._twin_of(t, opt.id) if self.card.twin_wanted() else None
+        c = self._candidate(t, opt, params)
         if self._apply_candidate(c):
             self.win.statusBar().showMessage(f"Applied: {self.log[-1]}")
+            if twin is not None:
+                # the same fix on the mirrored feature: found again in the checks as they stand now
+                i = self._index_of(twin)
+                x = self.queue[i] if i is not None else None
+                o = next((y for y in options_for(x, self.profile) if y.id == opt.id), None) if x is not None else None
+                c2 = self._candidate(x, o, params if not o.fitted else o.defaults()) if o is not None else None
+                if c2 is not None and self._apply_candidate(c2):
+                    self.win.statusBar().showMessage(f"Applied to both: {self.log[-2]}  and its mirror twin.")
+                else:
+                    self.win.statusBar().showMessage(
+                        f"Applied: {self.log[-1]}. Its mirror twin was left: "
+                        + (c2.verdict if c2 is not None else "it is no longer flagged the same way."))
         self._show_current()
 
     def preview_all(self) -> None:

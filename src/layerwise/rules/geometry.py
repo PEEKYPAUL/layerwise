@@ -17,6 +17,7 @@ from layerwise.rules.base import connected_regions, region_centroid
 
 PLATE_TOL = 0.05
 CEILING_MIN_DEG = 80.0      # overhang angle (from vertical) at which a face counts as a flat ceiling
+FLAT_CORE = 0.6             # a region bounded only by gentle bends is still a ceiling when this much of it is one flat
 MAX_RAYS = 40000            # cap for the ray-cast analyses; bigger meshes are sampled
 MAX_RAYS_SLOW = 1500        # the cap without embree: trimesh's pure-Python caster takes minutes past this
 
@@ -143,6 +144,7 @@ SUPPORT_GAP_MM = 0.35       # the most air between an underside and the top unde
 HELD_REACH_MM = 1.0         # how far any of the underside may be from a place that is held (the side gap a support
                             # body keeps from the wall beside it leaves a strip this side of that)
 HELD_GRID_MM = 0.5          # the spacing of the places an underside is tested at
+HELD_LIP_MM = 2.0           # a place the support does not reach is still held within this of an edge that is anchored
 HELD_MAX_POINTS = 6000
 
 
@@ -233,9 +235,10 @@ def _air_under(model: LoadedModel, pts: np.ndarray, landed: bool = False):
     return (gap, on) if landed else gap
 
 
-def _held_gap(model: LoadedModel, tris: np.ndarray) -> tuple[float, np.ndarray] | None:
-    """(the air under a flat underside, some of the triangles it rests on) when a top a layer below holds all of
-    it up, else None."""
+def _held_gap(model: LoadedModel, tris: np.ndarray) -> tuple[float, np.ndarray, np.ndarray] | None:
+    """(the air under a flat underside, the triangles it rests on, the places of it the top below does not reach)
+    when a top a layer below holds some of it up, else None. With no place out of reach, all of it is held; the
+    caller decides about the rest (a strip beside the wall the face hangs from is held by the wall)."""
     mesh = model.mesh
     P = mesh.vertices[mesh.faces[tris]]
     C = P.mean(axis=1)
@@ -250,9 +253,14 @@ def _held_gap(model: LoadedModel, tris: np.ndarray) -> tuple[float, np.ndarray] 
     if not held.all():
         from scipy.spatial import cKDTree
         far, _ = cKDTree(pts[held][:, :2]).query(pts[~held][:, :2])
-        if float(far.max()) > HELD_REACH_MM:
-            return None
-    return float(np.median(gap[held])), np.unique(on[held])[:50]
+        # (the places tested are a grid: on a big face they are further apart than half a millimetre, and the
+        # distance from an unheld place to the nearest held one is that much coarser)
+        coarse = math.sqrt(float(model.mesh.area_faces[tris].sum()) / max(len(pts), 1))
+        out_of_reach = pts[~held][far > HELD_REACH_MM + max(coarse, HELD_GRID_MM)]
+        if len(out_of_reach) > 0.5 * len(pts):
+            return None                                   # most of it has nothing under it: not a held face
+        return float(np.median(gap[held])), np.unique(on[held]), out_of_reach
+    return float(np.median(gap[held])), np.unique(on[held]), np.zeros((0, 3))       # (all the triangles: a support can be several bodies)
 
 
 def _ceilings(model: LoadedModel) -> list[Ceiling]:
@@ -291,16 +299,28 @@ def _ceilings(model: LoadedModel) -> list[Ceiling]:
         if area < 1.0:
             continue
         air = _held_gap(model, tris)
-        if air is not None:
+        if air is not None and len(air[2]) == 0:
             # a top a layer under all of it (a support body): it rests on that, it is no ceiling
-            held.append(Held(tris, float(V[faces[tris]][:, :, 2].mean()), area, region_centroid(model, tris), *air))
+            held.append(Held(tris, float(V[faces[tris]][:, :, 2].mean()), area, region_centroid(model, tris), air[0], air[1]))
             continue
         inset = np.zeros(len(faces), dtype=bool)
         inset[tris] = True
         a_in, b_in = inset[adj[:, 0]], inset[adj[:, 1]]
         rows = np.flatnonzero(a_in ^ b_in)
-        if len(rows) == 0 or float(mesh.face_adjacency_angles[rows].max()) < math.radians(30):
-            continue        # bounded only by gentle bends: part of a curved surface, not a ceiling
+        if len(rows) == 0:
+            continue
+        if float(mesh.face_adjacency_angles[rows].max()) < math.radians(30):
+            # Bounded only by gentle bends: part of a curved surface, not a ceiling... unless most of it is one
+            # flat face whose edges are rounded off (the underside of a moulded tab with a fillet all round it:
+            # the second training part, 14/12/2026, had a dozen of these read as "overhang 89 degrees", flagged
+            # red with nothing the fixer could offer). Flat means: most of its area faces one way to within 3°.
+            nrm = mesh.face_normals[tris]
+            w = mesh.area_faces[tris]
+            mean = (nrm * w[:, None]).sum(axis=0)
+            mean /= max(float(np.linalg.norm(mean)), 1e-12)
+            core = float(w[nrm @ mean > math.cos(math.radians(3.0))].sum())
+            if core < 1.0 or core < FLAT_CORE * area:
+                continue
         other = np.where(a_in[rows], adj[rows, 1], adj[rows, 0])
         edges = adj_edges[rows]
         of = faces[other]
@@ -308,8 +328,14 @@ def _ceilings(model: LoadedModel) -> list[Ceiling]:
         third = of[~in_edge] if (~in_edge).sum(axis=1).min(initial=1) == 1 else None
         z_ceiling = float(V[faces[tris]][:, :, 2].mean())
         segs = V[edges]
+        # Does the neighbour go DOWN from this edge? Measured from the edge's own height, not from the ceiling's
+        # mean: a moulded underside is half a degree off level, which over 8 mm is more than the 0.02 mm asked
+        # for, so every edge on the low side of a tilted face read as held up, and a block hanging from the wall
+        # by one edge read as a 6 mm bridge between its own rounded sides (the second training part: passed
+        # green, and Paul's arrow on it).
+        edge_z = segs[:, :, 2].min(axis=1)
         if third is not None and len(third) == len(rows):
-            goes_down = V[third, 2] < z_ceiling - 0.02
+            goes_down = V[third, 2] < edge_z - 0.02
         else:
             goes_down = np.zeros(len(rows), dtype=bool)
         # A rounded corner at the end of a ceiling leaves it tangent: the fillet's first facet drops a hundredth
@@ -324,9 +350,15 @@ def _ceilings(model: LoadedModel) -> list[Ceiling]:
             slope = mesh.face_normals[other][:, 2] < -0.5
             if slope.any():
                 ids = model.face_ids[other[slope]]
-                goes_down[slope] = (goes_down[slope] | (face_zmin[ids] < z_ceiling - 0.2)) & grounded[ids]
+                goes_down[slope] = (goes_down[slope] | (face_zmin[ids] < edge_z[slope] - 0.2)) & grounded[ids]
         anchored, free = segs[goes_down], segs[~goes_down]
         anchored_nbr, free_nbr = other[goes_down], other[~goes_down]
+        if air is not None and len(anchored) and float(
+                point_segment_distance(air[2][:, :2], anchored[:, :, :2]).max()) < HELD_LIP_MM:
+            # a support holds most of it, and what the support does not reach is a strip beside the wall it hangs
+            # from (the support stands a side gap clear of that wall, and of a boss in its way): held all the same
+            held.append(Held(tris, z_ceiling, area, region_centroid(model, tris), air[0], air[1]))
+            continue
 
         centroid = region_centroid(model, tris)
         pts = V[np.unique(faces[tris])][:, :2]

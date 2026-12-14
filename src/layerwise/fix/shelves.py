@@ -411,7 +411,9 @@ def shelf_options(target: Target, profile: PrinterProfile) -> list[FixOption]:
     # with only the build plate under the face a support can stand on that: the first choice where no wedge can be
     # built (an edge too short to stand one on, a window through the face)
     plate = target.data.get("plate")
-    support_first = plate is not None and (not target.data.get("wedge", True) or bool(target.data.get("window")))
+    support_first = bool(target.data.get("generic")) or (
+        plate is not None and (not target.data.get("wedge", True) or bool(target.data.get("window"))))
+    join_first = join_first and not target.data.get("generic")
     can_wedge = can_wedge and not (plate is not None and bool(target.data.get("window")))
     out: list[FixOption] = []
     if can_wedge:
@@ -425,7 +427,7 @@ def shelf_options(target: Target, profile: PrinterProfile) -> list[FixOption]:
             build_wedge, params=[angle], recommended=not join_first and not support_first,
             note="If something clips under this face or slides against it, skip it and let the slicer "
                  "support it instead."))
-    if below:
+    if below and not target.data.get("generic"):       # (a join carries ONE face of the solid down: see hang_geometry)
         out.append(FixOption(
             "join", "Join to the feature below",
             (f"This face's twin stands {below['gap']:.1f} mm straight below it (the part is symmetrical here). "

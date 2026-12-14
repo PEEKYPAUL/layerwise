@@ -46,7 +46,7 @@ from layerwise.model import LoadedModel
 
 LEVEL = 0.25          # mm between the levels the column is read at
 FLAT = 0.1            # mm the top under the face may stray from one plane
-MIN_LAYERS = 5        # the least a block may be tall, in layers (and never under 1 mm): less is a wafer
+MIN_LAYERS = 2        # the least a block may be tall, in layers (and never under 0.4 mm): two printed layers
 SLENDER = 20.0        # the most a block may be taller than it is wide (a 2 mm block: 40 mm)
 LEFT = "Left as it is: let the slicer support this one."
 
@@ -91,16 +91,26 @@ def _cuts(P: np.ndarray, levels: np.ndarray) -> np.ndarray:
     return np.vstack(out) if out else np.zeros((0, 2, 2))
 
 
-def footprint(model: LoadedModel, face_id: int, layer: float, gap: float, line_width: float):
+def footprint(model: LoadedModel, tris: np.ndarray, layer: float, gap: float, line_width: float):
     """What the block is: (its pieces in plan as shapely polygons, the top plane, the bottom plane), the planes as
-    (a, b, c) of z = a x + b y + c. Raises Blocked when no block can stand here."""
+    (a, b, c) of z = a x + b y + c. `tris`: the triangles of the underside (one face of the solid, or any flat
+    region of the mesh). Raises Blocked when no block can stand here."""
     from shapely.geometry import Point, Polygon
     from shapely.ops import unary_union
-    from layerwise.rules.geometry import _air_under, _grid_points, face_tables
+    from layerwise.rules.geometry import _air_under, _grid_points
     mesh = model.mesh
-    tris = face_tables(model).tris(face_id)
+    tris = np.asarray(tris, dtype=np.int64)
     P = mesh.vertices[mesh.faces[tris]]
-    top, _ = _plane(P.reshape(-1, 3))
+    # the top follows the FLAT of the underside: a region can carry the first facets of a fillet round its edge,
+    # which rise away from the flat and must not tip the plane
+    nrm = mesh.face_normals[tris]
+    w = mesh.area_faces[tris]
+    mean = (nrm * w[:, None]).sum(axis=0)
+    mean /= max(float(np.linalg.norm(mean)), 1e-12)
+    flat = nrm @ mean > 0.9986                                       # within 3 degrees of the way most of it faces
+    top, _ = _plane((P[flat] if flat.sum() >= 1 else P).reshape(-1, 3))
+    if np.hypot(top[0], top[1]) > 0.2:                               # (a sliver of a face can fit any plane at all)
+        top = np.array([0.0, 0.0, float(P[:, :, 2].min())])
     # what stands under the face, from all over it
     pts = _grid_points(P, 0.5, 4000)
     down = np.tile([0.0, 0.0, -1.0], (len(pts), 1))
@@ -122,7 +132,7 @@ def footprint(model: LoadedModel, face_id: int, layer: float, gap: float, line_w
     top = top - np.array([0.0, 0.0, layer])
     corners = P.reshape(-1, 3)[:, :2]
     tall = _at(top, corners) - _at(bottom, corners)
-    least = max(1.0, MIN_LAYERS * layer)
+    least = max(0.4, MIN_LAYERS * layer)
     if float(tall.min()) < least:
         raise Blocked(f"Only {float(tall.min()) + 2 * layer:.1f} mm lies between this face and what is under it: "
                       f"too little for a support block with a {layer:g} mm gap above and below. {LEFT}")
@@ -229,7 +239,9 @@ def build_support(model: LoadedModel, target: Target, params: dict, layer: float
     from shapely.geometry.polygon import orient
     from layerwise.model.step_loader import check_shape, compound_of, solids_of
     o = _o()
-    pieces, top, bottom = footprint(model, int(target.data["face"]), layer, float(params["gap"]), line_width)
+    from layerwise.rules.geometry import face_tables
+    tris = target.data["tris"] if target.data.get("tris") is not None else face_tables(model).tris(int(target.data["face"]))
+    pieces, top, bottom = footprint(model, tris, layer, float(params["gap"]), line_width)
     bodies = []
     for piece in pieces:
         piece = orient(piece)

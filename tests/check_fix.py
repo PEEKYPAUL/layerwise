@@ -33,10 +33,11 @@ EXPECT_CLEARS = {"teardrop": True, "diamond": True, "oversize": False, "steps": 
                  "wedge": True, "join": True, "support": True}
 # Where a part's geometry changes what an option can do: the low window's corners only bring the bridge to amber
 EXPECT_HERE = {"dfam_test_window_low.step": {"corners": False}}
-ONE_OPTION = {"off the plate", "cantilever"}       # kinds with a single way to fix them
+ONE_OPTION = {"off the plate", "cantilever", "unsupported ceiling"}       # kinds with a single way to fix them
 # Targets that only appear once another is fixed: the stem of the T hangs from the arm until the arm has its corners.
 # And one that goes when another is fixed: the wedge under the tutorial bracket's shelf buries the fillet under it.
-LATER = {"dfam_test_window_tee.step": 1, "dfam_test_tutorial.step": -1}
+# And one that a fix makes on purpose: a boss squared off has a flat underside, which is there to stand a support under.
+LATER = {"dfam_test_window_tee.step": 1, "dfam_test_tutorial.step": 0, "dfam_test_boss.step": 1}     # (tutorial: the wedge buries a fillet, the squared boss gains a support)
 MAY_REDDEN = {"remove": {"02"}, "fillet": {"02"}, "square": {"02"}, "flat": {"02"},    # options whose note admits a knock-on finding
               "trim": {"10"}}                                                           # a thin skin cut flat gets a feather edge inside
 # (kind, option) pairs the clearance check refuses on a part: a feature behind the fix (Paul, 08/12/2026, the tutorial
@@ -55,8 +56,8 @@ PARTS = {
     "dfam_test_bracket.step": ["cantilever"] + ["horizontal hole"] * 4 + ["floating hole"] * 2,
     "dfam_test_draft_complex.step": ["drafted wall"] * 14,
     "dfam_test_boss.step": ["round boss on its side", "horizontal hole"],
-    "dfam_test_bellmouth.step": ["flared lip"],
-    "dfam_test_slot.step": ["horizontal slot", "horizontal slot", "curved fillet"],
+    "dfam_test_bellmouth.step": ["flared lip", "cantilever"],     # (the flange hangs 5 mm out all round: a support ring)
+    "dfam_test_slot.step": ["horizontal slot", "horizontal slot", "curved fillet", "cantilever", "unsupported ceiling"],
     "dfam_test_lip.step": ["lip", "lip"],
     "dfam_test_tutorial.step": ["drafted wall"] * 4 + ["floating hole", "horizontal hole", "horizontal hole",
                                 "round boss on its side", "horizontal slot", "lip", "fillet under an overhang",
@@ -299,7 +300,8 @@ def check_plate_support(layer: float) -> None:
         if n == 0:
             keep, supports.SLENDER = supports.SLENDER, 1.5
             try:
-                supports.footprint(cur, int(todo[0].data["face"]), layer, 0.4, profile.line_width_mm)
+                from layerwise.rules.geometry import face_tables
+                supports.footprint(cur, face_tables(cur).tris(int(todo[0].data["face"])), layer, 0.4, profile.line_width_mm)
                 refused = ""
             except Blocked as exc:
                 refused = str(exc)

@@ -415,7 +415,7 @@ docs/ROADMAP.md     where the app goes next: the Scan and fix wizard, phased
 
 ## Status and next steps
 
-As of 14/12/2026 (0.6.17 in source; 0.6.16 is the installer Paul has): all ten checks, the orientation tools, reports, themes,
+As of 14/12/2026 (0.6.18 in source; 0.6.16 is the installer Paul has): all ten checks, the orientation tools, reports, themes,
 view cube, the hover tips with the cheat-sheet pictures, View > UI size, licensing, the Licence Maker, the G-code
 preview (with the slicing engine inside the installer) and now Scan and fix for holes are built and verified on the
 ten generated test parts; everything up to 0.5.15 on real parts too, and 0.6.11 is what Paul has installed (11/12).
@@ -658,6 +658,36 @@ it still cannot be sliced the message leads with the reason, not the exit code. 
 anyone slices: "Almost nothing on the plate: 0.3 mm² in the first layer", red, at the top of its list. Seen on
 the way and left: the wedge under a tab whose underside is a degree off level leaves a crumb on its top edge
 (2.5 x 0.7 x 0.012 mm, 0.0006 mm³) that the mesh shows as a body of its own; no slicer cares.
+
+0.6.18 (14/12/2026) is a training round on a second moulded trim (119 x 15 x 30 mm, 554,000 triangles, mirrored
+top to bottom, printed on its long edge), from three of Paul's pictures of "things the fixer missed". The wizard
+had three targets on it; the part had a dozen undersides hanging in the air. Why, and what changed:
+(1) **A tilted face fooled the test for what holds an edge up.** `_ceilings` asked whether the neighbour across
+an edge goes down from the ceiling's MEAN height. A moulded underside is half a degree off level, so every edge
+on its low side read as held, and a block hanging from the wall by one edge read as a 6 mm bridge between its own
+rounded sides: passed, green. The test is now from the edge's own height.
+(2) **A strip held along its long edge is a cantilever, not a bridge.** One that is not a plain lip off a plane
+wall used to drop through to "bridge" and be judged by its length (18.7 mm, under the limit, green). It is judged
+by how far it hangs (`hangs` in check 02).
+(3) **A flat face with rounded edges is still a ceiling.** A region bounded only by gentle bends was taken for
+part of a curved surface and left to check 01 as "overhang 89 degrees": red, with nothing to offer. Now it is a
+ceiling when 60% of it faces one way to within 3 degrees (`FLAT_CORE`).
+(4) **A custom support can stand under any flat hanging underside** (`hang_geometry` in check 02, `generic` in the
+fix data): several faces, a freeform face, one with a fillet round it, or an "unsupported ceiling" with no edge to
+hang from. The block is built from the triangles, so it needs neither one face of the solid nor a straight edge.
+A block may be two layers thin (it was five), and a support made of several pieces is recognised whole.
+(5) **A verdict no longer says "Clears" when the face is still hanging.** A cantilever with no fix left carried no
+place for the verdict to find it by; every flagged underside now does (`where`). A face a support holds all but a
+strip of beside the wall it hangs from counts as held (`HELD_LIP_MM`).
+(6) **Apply to its mirror twin too**: a tick box on the card when the same feature, mirrored along one axis, is
+also in the queue and offers the same option (`FixWizard._twin_of`). Ticked, Apply fixes both the same way.
+On the trim: 10 targets (were 3), and with the first option that builds taken on each, 8 fixes go on (three
+supports, two wedges, a join, the slot) and the unanchored undersides fall from 11 to 5. Still refused, in plain
+words: a freeform tab whose ground is at two heights and curved (a block needs one flat top to stand on), and two
+undersides 0.7 mm wide (no room for a block). Not yet looked at: bosses with draft (cones, not cylinders, so
+"round boss on its side" does not see them), and the curled lip. Test parts: the squared boss now gets a support
+under its flat (that is what the flat is for), the bell-mouth's flange and two undersides of the slot part are
+targets, and the tutorial's Do it for me ends on eleven fixes.
 
 First real part (20/10/2026, a 35k-triangle STL): the installed 0.1.0 sat at "operation 10" for ever. The frozen
 build was missing the `embreex` package metadata that its import reads, so trimesh fell back without a word to its
