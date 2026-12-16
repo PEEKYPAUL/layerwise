@@ -236,6 +236,10 @@ The README's "Not yet done" list has the older items.
 
 A fresh clone does not bring these. Move each by hand, and never by committing it.
 
+A kit with all of it was made on the old work PC on 16/12/2026, with a step by step README in each half: `Layerwise Migration`
+on Paul's Desktop (installer, Licence Maker, engine) and `C:\dev\Layerwise Migration - PRIVATE` (signing key, plans, the
+history as a git bundle). The private half must never go on a synced or shared drive: the key file has no password.
+
 | What | Where it is now | Notes |
 |---|---|---|
 | Licence signing key and the list of issued keys | `C:\dev\layerwise-keys` | Without this key no licence can ever be issued for the copies already out there. Paul moves it personally. The backup on E: is a second disk in the SAME PC, so it needs a copy off that PC too |
