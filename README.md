@@ -6,21 +6,86 @@
 ten rules of the DfAM cheat sheet, colours the model so you can see exactly where it breaks them, and tells you
 what to change. Windows desktop app in the CDG 3D TECH colours.
 
-Proprietary software, all rights reserved: see [LICENSE](LICENSE).
+Proprietary software, all rights reserved: see [LICENSE](LICENSE). This repository is private.
 
 > Design for the process, not against it.
 
-<p align="center">
-<img src="docs/screenshots/rule01-from-below.png" alt="Rule 01 overhang colouring seen from below" width="800">
-</p>
-<p align="center">
-<img src="docs/screenshots/rule06-holes-step.png" alt="Rule 06 on a STEP file: the horizontal hole is red, vertical ones green" width="400">
-<img src="docs/screenshots/rule08-supports.png" alt="Rule 08 support regions with pillars dropped to the plate" width="400">
-</p>
-<p align="center">
-<img src="docs/screenshots/rule09-applied.png" alt="Rule 09 after applying the suggested orientation: zero support" width="400">
-<img src="docs/screenshots/rule10-thin-walls.png" alt="Rule 10 thin-wall map: 0.6 mm red, 1.2 mm amber, 2 and 3 mm green" width="400">
-</p>
+<p align="center"><img src="docs/screenshots/overview.webp" alt="LayerWise with the sample bracket seen from below, problem faces in red and amber" width="900"></p>
+
+## Features
+
+Every picture here is the real app (0.6.18) on a sample part. Green prints cleanly, amber struggles, red fails.
+
+| | STEP | STL, OBJ, 3MF |
+|---|:---:|:---:|
+| The ten checks, colours and findings | ✅ | ✅ |
+| Orientation tools | ✅ | ✅ |
+| G Code Viewer | ✅ | ✅ |
+| Reports and schematics | ✅ | ✅ |
+| Scan and Fix, and Compare | ✅ | - |
+
+### It finds the problems
+
+| Check | What it looks for | On a part |
+|---|---|---|
+| **01 The 45° rule** | Undersides that lean out too far to print in mid air. The limit follows your layer height. | <img src="docs/screenshots/check-01.webp" alt="Check 01, The 45° rule" width="430"> |
+| **02 Bridging** | Flat undersides: how far the filament has to stretch, and what is holding each end. | <img src="docs/screenshots/check-02.webp" alt="Check 02, Bridging" width="430"> |
+| **03 Chamfers** | Rounded inside corners under an overhang, where a 45° chamfer would print without support. | <img src="docs/screenshots/check-03.webp" alt="Check 03, Chamfers" width="430"> |
+| **04 Fillets** | Sharp edges worth a 0.4 mm break. Advice only, it never fails a part. | <img src="docs/screenshots/check-04.webp" alt="Check 04, Fillets" width="430"> |
+| **05 Draft angles** | Walls left sloping for a mould that a printed part does not need. | <img src="docs/screenshots/check-05.webp" alt="Check 05, Draft angles" width="430"> |
+| **06 Horizontal holes** | Holes and slots on their side, whose tops sag. | <img src="docs/screenshots/check-06.webp" alt="Check 06, Horizontal holes" width="430"> |
+| **07 Floating holes** | A small hole above a bigger one, left starting in mid air. | <img src="docs/screenshots/check-07.webp" alt="Check 07, Floating holes" width="430"> |
+| **08 Custom supports** | Where support is still needed, what it stands on and how much it takes. | <img src="docs/screenshots/check-08.webp" alt="Check 08, Custom supports" width="430"> |
+| **09 Orientation of part** | Every sensible way to lay the part down, scored. One click applies the best. | <img src="docs/screenshots/check-09.webp" alt="Check 09, Orientation of part" width="430"> |
+| **10 The 4-5-5 strength check** | Walls and floors too thin for the nozzle. Off until you tick it. | <img src="docs/screenshots/check-10.webp" alt="Check 10, The 4-5-5 strength check" width="430"> |
+
+How each check works, in detail: [The ten checks](#the-ten-checks).
+
+### It fixes them
+
+**Scan and Fix** goes to each problem in turn, offers the ways to fix it and previews each one on the part. You choose,
+change the numbers if you like, apply it to one or to all the same, and undo anything. The result exports as a new STEP file.
+
+<p align="center"><img src="docs/screenshots/scan-and-fix.webp" alt="The Scan and Fix card offering corners under a long bridge, with the preview in blue" width="900"></p>
+
+| Problem | Ways to fix it (pictured in bold) | Before and after |
+|---|---|---|
+| Horizontal hole | **Teardrop**, oversize or diamond | <img src="docs/screenshots/fix-hole-teardrop.webp" alt="Horizontal hole, before and after" width="430"> |
+| Horizontal slot | **Teardrop the ends** or oversize | <img src="docs/screenshots/fix-slot-teardrop.webp" alt="Horizontal slot, before and after" width="430"> |
+| Floating hole | **Bridging steps**, one layer each, or a countersink | <img src="docs/screenshots/fix-counterbore-steps.webp" alt="Floating hole, before and after" width="430"> |
+| Round boss on its side | **Square with chamfers** or a flat underside | <img src="docs/screenshots/fix-boss-square.webp" alt="Round boss on its side, before and after" width="430"> |
+| Flared lip | **Fill under the flare**, extend the lip or trim it flat | <img src="docs/screenshots/fix-flared-lip.webp" alt="Flared lip, before and after" width="430"> |
+| Overhanging lip | **Chamfer underneath** or trim it flush | <img src="docs/screenshots/fix-lip-chamfer.webp" alt="Overhanging lip, before and after" width="430"> |
+| Long bridge | **Corners** under each end or a peak | <img src="docs/screenshots/fix-bridge-corners.webp" alt="Long bridge, before and after" width="430"> |
+| Bottom not flat | **Extend to the plate** | <img src="docs/screenshots/fix-off-plate.webp" alt="Bottom not flat, before and after" width="430"> |
+| Shelf or tab | **Wedge underneath**, at a slope you can set | <img src="docs/screenshots/fix-wedge.webp" alt="Shelf or tab, before and after" width="430"> |
+| Shelf above another feature | **Join to the feature below** | <img src="docs/screenshots/fix-join.webp" alt="Shelf above another feature, before and after" width="430"> |
+| Shelf you want left as it is | **Custom support**, a separate block with a layer of air above and below | <img src="docs/screenshots/fix-support.webp" alt="Shelf you want left as it is, before and after" width="430"> |
+| Fillet under an overhang | **Chamfer**, a smaller fillet or none | <img src="docs/screenshots/fix-fillet-chamfer.webp" alt="Fillet under an overhang, before and after" width="430"> |
+| Drafted wall | **Straighten** from the bottom or the top edge; fillets and chamfers go back on | <img src="docs/screenshots/fix-draft.webp" alt="Drafted wall, before and after" width="430"> |
+
+A fix that would cover a hole, or that the part has no room for, is refused with the reason and left for support.
+More on every option: [Scan and fix](#scan-and-fix).
+
+### And the rest
+
+| Feature | What it does | |
+|---|---|---|
+| **Hover to learn** | Point at a coloured face and a small box names every check it fails, with the cheat sheet's picture. | <img src="docs/screenshots/hover-tip.webp" alt="Hover to learn" width="430"> |
+| **Rotate with rings** | Drag a ring or type an angle. The part settles back on the plate and every check runs again. | <img src="docs/screenshots/rotate-rings.webp" alt="Rotate with rings" width="430"> |
+| **Lay on face** | Click any flat side to put it on the plate. | <img src="docs/screenshots/lay-on-face.webp" alt="Lay on face" width="430"> |
+| **Auto-orient** | Turns the part to the way up that needs the least support. | <img src="docs/screenshots/auto-orient.webp" alt="Auto-orient" width="430"> |
+| **Compare, overlay** | What the fixes added in green and removed in red, with arrows to step from one change to the next. | <img src="docs/screenshots/compare-overlay.webp" alt="Compare, overlay" width="430"> |
+| **Compare, side by side** | The original and the fixed part turning together. | <img src="docs/screenshots/compare-side.webp" alt="Compare, side by side" width="430"> |
+| **G Code Viewer** | Slices the part inside LayerWise and plays it layer by layer. No slicer to install. | <img src="docs/screenshots/gcode-viewer.webp" alt="G Code Viewer" width="430"> |
+| **DfAM report, web page** | One file to email, with a 3D view the reader can turn. Nothing to install. | <img src="docs/screenshots/report-html.webp" alt="DfAM report, web page" width="430"> |
+| **DfAM report, PDF** | What passes, what fails and what to change, with pictures. | <img src="docs/screenshots/report-pdf.webp" alt="DfAM report, PDF" width="430"> |
+| **Schematics PDF** | A one page drawing sheet: three views and an isometric, to scale, with overall sizes. | <img src="docs/screenshots/schematic.webp" alt="Schematics PDF" width="430"> |
+| **Guided tutorial** | Two short tours on a sample part: one of the window, one of fixing. | <img src="docs/screenshots/tutorial.webp" alt="Guided tutorial" width="430"> |
+| **Light and dark** | Switch at any time. Reports always print light. | <img src="docs/screenshots/theme-dark.webp" alt="Light and dark" width="430"> |
+
+Also: STEP, STL, OBJ and 3MF export, wireframe, a view cube, five interface sizes, and printer settings for layer
+height and nozzle that move every limit with them.
 
 ## The ten checks
 
@@ -232,6 +297,7 @@ Developer scripts:
   counterbores from below, one from above, an overhanging shelf, a filleted inner corner), and `dfam_test_fillet.step`,
   the fillet part as a solid (R8 concave fillet under one wing of the slab, an 8 mm chamfer under the other), and
   `dfam_test_draft.step`, a 40 mm cube with its four walls drafted 2° by the kernel's own draft-angle operation.
+- `python tools\make_screenshots.py [name ...]` retakes this README's pictures from the real window on the generated parts.
 - `python tests\check_rules.py [name] [--layer 0.2] [--geometry] [-v]` runs every rule over the test models headless.
 - `python tests\check_brep.py` proves the B-rep path on the holes STEP part: the solid kept after loading, rotated
   with the mesh, cut, rebuilt, re-checked, written to STEP and read back with the same verdicts.
@@ -414,17 +480,17 @@ assets/             layerwise.ico + branding/ (SVG + PNG logo and icon) + ui/ (a
 installer/          layerwise.iss (Inno Setup); layerwise.spec + build.cmd at the root
 tools/              make_branding.py, make_engine.py (the slicing engine bundle), make_cheatsheet.py (hover-tip pictures),
                     train_part.py (training mode: one customer STEP through Scan and fix, every option tried),
-                    make_licence.py, licence_maker.py
+                    make_licence.py, licence_maker.py, make_screenshots.py (the pictures in this README)
 assets/cheatsheet/  rule_01.png .. rule_10.png, the cheat-sheet panels the hover tip shows
 engine/             the bundled slicing engine (git-ignored; made by tools/make_engine.py)
 tests/              check_rules.py, check_brep.py, check_fix.py, models/make_test_models.py
-docs/screenshots/
+docs/screenshots/   the pictures in this README (tools/make_screenshots.py retakes them)
 docs/ROADMAP.md     where the app goes next: the Scan and fix wizard, phased
 ```
 
 ## Status and next steps
 
-As of 15/12/2026 (0.6.18 in source and built; 0.6.16 is the installer Paul has): all ten checks, the orientation tools, reports, themes,
+As of 16/12/2026 (0.6.18 in source, built and installed on Paul's PC): all ten checks, the orientation tools, reports, themes,
 view cube, the hover tips with the cheat-sheet pictures, View > UI size, licensing, the Licence Maker, the G-code
 preview (with the slicing engine inside the installer) and now Scan and fix for holes are built and verified on the
 ten generated test parts; everything up to 0.5.15 on real parts too, and 0.6.11 is what Paul has installed (11/12).
@@ -1043,7 +1109,7 @@ check_rotations and check_brep green.
 0.5.12 (07/12/2026): the repository went public with a proprietary LICENSE, and `--no-licence-check`, visible in
 the source, is now honoured from source only; the built exe ignores it (see Licensing and Packaging).
 
-0.5.13 (07/12/2026, Paul's second real part: `MD_800X600`, an 800 x 600 x 90 moulding panel from Creo, AP242,
+0.5.13 (07/12/2026, Paul's second real part: an 800 x 600 x 90 moulding panel from Creo, AP242,
 648 faces, printed flat face down with its rib lattice up; his screenshot from below with arrows on the
 perimeter wall, "strange overhangs which I think could be turned into a 45 chamfer"). Sections through the wall
 showed what the arrows were on: the 4 mm perimeter wall turns outward at its top into an 8 mm lip, 4 mm thick,
@@ -1146,3 +1212,27 @@ Not yet done:
 
 Designed by Paul Sharman for CDG 3D TECH. Colours and type follow the CDG site (navy `#142A79`, blue `#547FBC`,
 sky `#6EC1E4`, Montserrat with Segoe UI fallback).
+
+<!-- LEARN LAYERWISE: START. Temporary, for the move to the new accounts. Remove from here to the END comment,
+     with CLAUDE.md and docs/LEARN-LAYERWISE.md, once the migration is done. -->
+
+---
+
+## Learn LayerWise (temporary, for the handover)
+
+LayerWise is moving to a new GitHub account and a new Claude account. Open this repository in Claude and say
+**"learn layerwise"**. Claude then reads **[docs/LEARN-LAYERWISE.md](docs/LEARN-LAYERWISE.md)**, checks the project on that PC
+and reports back ready to work. `CLAUDE.md` at the root is what makes the phrase work in Claude Code; anywhere else, say
+"read docs/LEARN-LAYERWISE.md and follow it".
+
+| What it teaches | In short |
+|---|---|
+| How we work together | Plain English, no long dashes, recommend rather than list, say what was not tested, ask before changing the look |
+| Hard rules | No customer parts or part numbers, no signing key, no slicer code, never called AI |
+| Decisions already made | The limits, the colours, which option gets the star, what is refused on purpose |
+| The routines | "layerwise start", "layerwise end", "start training mode on" a part, testing, building, releasing |
+| What bites | The lessons learned the hard way about the CAD kernel, the window and Windows itself |
+| Where things stand | What is installed, what is untested, what comes next |
+| Moving house | What a fresh clone does **not** bring, above all the licence signing key, and how to set up a new PC |
+
+<!-- LEARN LAYERWISE: END -->

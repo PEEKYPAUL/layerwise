@@ -1,0 +1,244 @@
+# Learn LayerWise
+
+**Temporary handover file, written 16/12/2026 at version 0.6.18.** LayerWise is moving to a new GitHub account and a
+new Claude account. This file carries over what the old Claude had learned: how Paul likes to work, what has been
+decided, what bites, and where things stand. The README says what the app does and why each release changed;
+this file says how to pick the work up.
+
+When Paul says **"learn layerwise"**:
+
+1. Read this file to the end.
+2. Read the [README](../README.md) down to "Status and next steps", then the last two or three releases in it.
+3. Skim [ROADMAP.md](ROADMAP.md) (the design of Scan and Fix) and the docstrings of `src/layerwise/fix/base.py`,
+   `src/layerwise/rules/base.py` and `src/layerwise/ui/fix_wizard.py`.
+4. Do the health check under "Starting a session" below.
+5. If your Claude has a memory, save sections 1 to 4 of this file into it as working rules, so they survive this
+   file being removed.
+6. Tell Paul in a few plain lines what LayerWise is, what state it is in, what is missing on this PC, and ask what
+   to work on.
+
+---
+
+## 1. How we work together
+
+**Talking to Paul**
+
+- Plain English first: what it means for the app and the user, then the decision needed. Kernel and toolkit detail goes
+  in the commit and the README, not the chat. Paul knows 3D printing and DfAM better than you do; use those words freely.
+- Never use a long dash, in chat, commits, README, code comments or app text. Use commas, full stops or a plain hyphen.
+- UK dates (16/12/2026), UK spelling, millimetres.
+- Say what was tested and what was not. A check that failed is reported with its output. "My call" is labelled as such, so
+  Paul can veto it.
+- Give a recommendation, not a survey. Ask one question at a time, and do not ask again if Paul passed over it.
+- Files are given as full Windows paths (`C:\dev\layerwise\installer\Output\...`). Commands to paste must work in
+  Windows PowerShell 5.1 from any folder (`git -C C:\dev\layerwise ...`, `;` and never `&&`).
+- When handing Paul a manual step, give one step, stop, and wait for the result.
+
+**Building**
+
+- Paul brings a part, a screenshot or a sentence. Reproduce it first, find the cause, then fix it. Study the pictures
+  closely: the arrows point at exactly what is meant.
+- A safe, clearly wanted, reversible fix: just do it and say so.
+- A change to how the app looks or to its icons that Paul did not ask for: describe it and wait. For a big new piece of
+  interface, show a mock-up with your own pick for each decision. "I like it" means build it with those picks.
+- Paul's wording for app text is used as given. Tidy typos only, and list each change. For a batch of text, number the
+  lines so they can be pasted back.
+- If a fix cannot be done well, refuse it honestly on the card ("Left as it is") and leave the face for the slicer's
+  support. Never apply a broken solid.
+- Paul installs each build personally, over the last one. Give the installer's full path. Ask which version is
+  installed before reading any report.
+
+**Committing and releasing**
+
+- Work is committed straight to `master`, one commit per release, with a message that starts with the version and
+  says it in plain words (`0.6.16: speed. The repeated work is gone and the spare cores work ahead`).
+- Commit locally while working. Push when Paul says so or at the end of a session.
+- The version lives in two places: `src/layerwise/__init__.py` and `installer/layerwise.iss`.
+- Every release updates the README: the tables if a feature changed, and "Status and next steps". Measured numbers only.
+
+## 2. Hard rules
+
+- **A customer's part never goes in the repo**, and neither does its part number: not in a commit, a comment, the README
+  or a file name. Call it by what it is ("the cowl", "the moulded trim"). Copy it to a scratch folder to work on it.
+  Reproduce its problem as a generated part in `tests/models/make_test_models.py`.
+- **The licence signing key never goes in the repo**, the installer or a message. The app holds only the public half.
+- **The slicing engine is OrcaSlicer (AGPL)**. LayerWise runs it as a separate program. Never copy its code or link to it.
+  The app and its reports only ever say "the slicing engine"; the README and code may name it.
+- **Never describe LayerWise as AI or machine learning.** Every check and fix is geometry.
+- Fixes are STEP only. A mesh has no faces to edit.
+- Keep the code's hand-written style and line length. No reformatters.
+- Commercial and ownership matters are deliberately not in this repo. Do not raise them unless Paul does.
+- The repo is private since 16/12/2026. Do not make it public, add people to it or share it without Paul's word.
+
+## 3. Decisions already made (do not reopen unless Paul does)
+
+| Decision | Detail |
+|---|---|
+| Bridges | Green to 20 mm, amber to 40 mm, red beyond |
+| Corner under a bridge | Up to 45°, less where there is no room. The user can change the numbers. Nothing is ever drawn below the plate |
+| Overhang limits | Follow the layer height: `atan(0.5 x line width / layer height)`, 48° clean and 61° fail at 0.2 mm |
+| Horizontal holes | Amber up to Ø8, red above |
+| A fix that would cover a hole, slot or pocket | Refused, and left for support |
+| Sharp edges (check 04) | Advice only, never fails a part, not in Scan and Fix |
+| Strength check (10) | Off until ticked; Run DfAM Simulation Check leaves it as set |
+| Custom support | One layer of air above and below, 0.4 mm to the sides, a separate body in the STEP. Not the starred option where another will do |
+| Join to the feature below | The starred option when the feature below is the twin of the one hanging |
+| Preview colour | Blue, with the finding outlined through it on an overlay layer |
+| Compare | Added in green, removed in red, overlay by default, side by side on S |
+| Tutorial | Nothing in it is compulsory. The bracket's lip chamfer is refused on purpose, to teach Skip |
+| Demo mode (`--demo`, Help menu) | Temporary. Marked "DEMO MODE (temporary" in the code. Remove only when Paul asks |
+| Licensing | Offline signed keys and a 14 day trial. A licence server is for later |
+
+## 4. The routines
+
+### Starting a session ("layerwise start")
+
+```powershell
+git -C C:\dev\layerwise pull --ff-only
+git -C C:\dev\layerwise status --short
+git -C C:\dev\layerwise log --oneline -5
+```
+
+Then, from the repo with `PYTHONPATH=src`: `.venv\Scripts\python.exe tests\check_rules.py` (about 15 s, must exit 0).
+Compare the dates of `dist\LayerWise\LayerWise.exe` and the newest installer with the last code commit. Check the
+signing key is where `tools/licence_issuer.py` looks. Find out which version Paul has installed (Windows' uninstall
+list says). Report in plain English, with what is untested, and ask what to work on.
+
+### Testing a change
+
+| Suite | Proves |
+|---|---|
+| `tests\check_rules.py` | Every check over every generated part |
+| `tests\check_fix.py [part]` | Every option on every target builds, clears its check and survives a STEP round trip, with a watertight mesh. The slow one |
+| `tests\check_brep.py` | The solid survives load, rotate, cut, rebuild and export |
+| `tests\check_rotations.py` | Check 07 over two parts in every orientation |
+
+The test parts are generated and not in the repo: run `python tests\models\make_test_models.py` first. It also rewrites
+`assets/tutorial/bracket.step` (only a date changes): put that file back with git.
+
+A change the user sees also gets proved in the real window, driven by a scratch script, with a picture to look at.
+A change that adds or cuts material also goes through the G Code Viewer once. The tutorial only needs walking through
+again when something it points at or clicks has changed.
+
+`python tools\make_screenshots.py` retakes the README's pictures from the real window. Name one or more to retake only
+those.
+
+### Training mode ("start training mode on ...", with a STEP file)
+
+Paul hands over a real part Scan and Fix struggles with, and says how it is positioned and what went wrong.
+
+1. Copy the part to a scratch folder. Look at it: render it with the colours of checks 01 and 02, and ask what a DfAM
+   engineer would change. What the wizard does not offer matters more than what it refuses.
+2. `python tools\train_part.py <part>` tries every option on every target through the same engine the window uses.
+   `--apply` applies them in turn, `--out fixed.step` writes the result. The refusals are the work list.
+3. Find each refusal's cause on the kernel before changing code.
+4. Every new kind of fix gets a generated test part and a row in `check_fix.py`.
+5. Report: what the part is, why each thing refused, what changed, what is still refused and why, and which calls were
+   yours.
+
+Real parts are the only thing that finds real faults. The generated ones are too clean.
+
+### Building
+
+`build.cmd` (about 7 to 10 minutes) makes `dist\LayerWise` and `installer\Output\LayerWise-Setup-<version>.exe`.
+
+- Close any copy running from `dist` first. An installed copy can stay open.
+- Do not edit source once it has started: it will pick up half the change.
+- Prove the built exe: `dist\LayerWise\LayerWise.exe tests\models\dfam_test_holes.step --fix --screenshot out.png` must
+  exit 0 and write the picture. The built exe ignores `--no-licence-check`, so the PC needs a licence or a live trial.
+- `tools\build_licence_maker.cmd` rebuilds the Licence Maker, only when licence code changed.
+
+### Ending a session ("layerwise end")
+
+Finish it without asking questions: everything committed and pushed, `check_rules.py` clean, README brought up to date,
+installer built and copied to Paul's backup drive if code changed (check the copy by hash), the signing key folder
+backed up, and a "next start" note written to memory: the commit, what is installed, what is untested, what Paul still
+owes a verdict on, and the first thing to do next time.
+
+## 5. What bites
+
+**The CAD kernel (OpenCascade, OCP 8.0)**
+
+- Defeaturing and booleans can fail silently: no error, the same solid back. Compare face counts or volume.
+- A cutting tool whose face lies within about 0.02 mm of an existing face can do nothing. 0.05 mm works. Tools run a
+  little past the faces they meet, except wedges, which stop 0.05 mm short of each end.
+- A failed draft or defeaturing attempt can damage the solid it ran on. The fix engine gives each job a fresh copy, so
+  test through the engine, not several tries in one process.
+- A fuse into a compound that also holds loose curves is refused. `read_step` hands back the bare solid.
+- A draft angle below about 0.01° does nothing, so "vertical" is asked for as 0.01°.
+- A valid solid can still mesh with open edges. Check that the mesh is watertight too.
+- Some parts arrive as one open shell. The loader closes small gaps and says so.
+- `OCP.collections` replaced the old `TopTools` containers, and some static methods changed names.
+
+**Reading the geometry**
+
+- "Is this edge held up?" must be judged from that edge's own height and the neighbouring face, not an average. Faces half
+  a degree off level and fillets that start with a 0.01 mm drop have both caught this out.
+- After a fix, the same feature can come back with a new centre. Match it by place, not only by its key.
+
+**The window (Qt and VTK)**
+
+- A script that opens the window must sit under `if __name__ == "__main__":`. The fix engines re-run the script.
+- A two-way pipe between processes locks up when both ends send at once. The worker reads on a thread for this reason.
+- `win.grab()` can return an old 3D picture. Render first, and stop `_fly_timer` before placing the camera by hand.
+- Do not run the window under Git Bash's `timeout`: it never renders.
+- Scripts that switch the theme change Paul's saved setting. Put it back, or use separate settings as
+  `tools/make_screenshots.py` does.
+- A widget removed with `deleteLater` still paints for a moment. Hide it first.
+
+**Windows**
+
+- `sed -i` in Git Bash strips Windows line endings. Use an editor or a small Python script with `encoding="utf-8"`.
+- For a commit message with quotes in it, write it to a file and use `git commit -F`.
+- If slicing fails on Paul's PC, the mesh, the settings and the log are in `%LOCALAPPDATA%\LayerWise\slicer\<hash>`.
+
+## 6. Where things stand (16/12/2026)
+
+- Version **0.6.18** is built, pushed and installed on Paul's work PC (15/12/2026).
+- Nothing is half done.
+
+**Waiting for Paul's verdict** (let Paul bring these up): the custom supports and their 0.4 mm side gap, supports from the
+plate, the new Compare, the speed work, the note shown for a part with no first layer, and the mirror twin tick box.
+
+**Not tested yet**
+
+- 0.6.14 to 0.6.18 on a clean PC.
+- A whole Scan and Fix run in the installed app, from start to finish.
+- The side by side Compare with a real mouse.
+- OBJ and 3MF with real files.
+
+**Next on the second moulded trim**
+
+1. Supports with a stepped bottom, for ground that is curved or at two heights.
+2. The small "castle" tabs: several tiny undersides treated as one feature.
+3. Tapered screw bosses. The round boss fix only sees straight cylinders.
+4. The curled lip.
+5. A slot that is flagged again after its teardrop.
+
+Open design question, answer not yet given: should the mirror twin tick box also copy a fix onto a mirrored feature that
+is *not* flagged? Today both must be flagged.
+
+The README's "Not yet done" list has the older items.
+
+## 7. Moving to the new accounts: what is not in this repo
+
+A fresh clone does not bring these. Move each by hand, and never by committing it.
+
+| What | Where it is now | Notes |
+|---|---|---|
+| Licence signing key and the list of issued keys | `C:\dev\layerwise-keys` | Without this key no licence can ever be issued for the copies already out there. Paul moves it personally |
+| The slicing engine bundle | `C:\dev\layerwise\engine` | Copy it, or rebuild it with `tools\make_engine.py` from an installed OrcaSlicer |
+| Two local planning documents | `C:\dev\layerwise\docs` (hidden from git by `.git\info\exclude`) | Kept out of the repo on purpose. Ask Paul what should happen to them |
+| Past installers | `C:\dev\layerwise\installer\Output` | The newest also sits on Paul's backup drive |
+| Python environment | `.venv` | Do not copy. Run `setup.cmd` |
+| Test parts | `tests\models` | Do not copy. Run the generator |
+| Customer parts used in training | Not kept with the project | Ask Paul if one is needed again |
+
+On a new PC, in order: clone, `setup.cmd`, the test part generator, `check_rules.py`, the engine bundle, the signing key,
+then `build.cmd` (needs Inno Setup 6).
+
+Transferring the repository in GitHub's settings keeps the history and the private setting. Afterwards, point the
+local copy at the new address with `git remote set-url origin <new address>`, and check nobody has access who should not.
+
+**Removing this handover afterwards:** delete this file and `CLAUDE.md`, and the block between the two
+`LEARN LAYERWISE` comments at the bottom of the README.
