@@ -25,3 +25,7 @@ installer/Output/
 
 # The bundled slicing engine (157 MB of binaries): tools\make_engine.py makes it from an installed copy
 engine/
+
+# Business plans kept on Paul's PC only (was in .git/info/exclude, which a clone does not carry)
+docs/DEVELOPMENT-PLAN.md
+docs/LICENSING-PLAN.md

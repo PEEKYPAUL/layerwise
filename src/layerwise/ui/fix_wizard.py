@@ -5,7 +5,7 @@ option's numbers, the kernel's verdict and the buttons. FixWizard is the control
 undo stack and the change log, builds candidates through layerwise.fix, drives the viewport (camera, ghost
 preview) and swaps the window's model on Apply. STEP only; the button that starts it only shows for STEP.
 
-Flow (docs/ROADMAP.md, phase 1): queue = every flagged finding of checks 06 and 07 that carries fix geometry.
+Flow (docs/ROADMAP.md, phase 1): queue = every flagged finding of checks 01, 02, 03, 05, 06 and 07 that carries fix geometry.
 For each: fly to it, show the options, preview the chosen one as a solid over the ghosted original, say whether
 the check would clear. Apply swaps the model and re-runs every check; Skip leaves it; Apply to all similar repeats
 the choice over the rest of that kind; Undo pops the last applied solid; Finish writes name_fixed.step next to the

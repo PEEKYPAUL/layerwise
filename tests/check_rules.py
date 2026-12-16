@@ -1,6 +1,9 @@
 """Headless rule check: load every test model, run every implemented rule, print the findings.
 
-Run:  python tests/check_rules.py [model-name-substring] [--layer 0.2] [--geometry]
+It proves that every part loads and no rule falls over; what the rules say is for reading (the expected verdicts are
+checked by check_fix and check_rotations). It fails when there are no parts to run over.
+
+Run:  python tests/check_rules.py [model-name-substring] [--layer 0.2] [--geometry] [-v]
 """
 from __future__ import annotations
 
@@ -18,14 +21,22 @@ from layerwise.rules import geometry as G                               # noqa: 
 MODELS = Path(__file__).resolve().parent / "models"
 
 
-def main() -> None:
-    args = [a for a in sys.argv[1:] if not a.startswith("--")]
-    layer = float(sys.argv[sys.argv.index("--layer") + 1]) if "--layer" in sys.argv else 0.2
+def main() -> int:
+    argv = sys.argv[1:]
+    layer = 0.2
+    if "--layer" in argv:
+        i = argv.index("--layer")
+        layer = float(argv[i + 1])
+        del argv[i:i + 2]
+    args = [a for a in argv if not a.startswith("-")]
     show_geo = "--geometry" in sys.argv
     profile = PrinterProfile(layer_height_mm=layer)
     files = sorted(p for p in MODELS.iterdir() if p.suffix.lower() in (".stl", ".step", ".stp", ".obj", ".3mf"))
     if args:
         files = [f for f in files if any(a in f.name for a in args)]
+    if not files:
+        print("No test parts" + (f" matching {' '.join(args)}" if args else "") + ". Make them first: python tests/models/make_test_models.py")
+        return 1
     for f in files:
         t0 = time.perf_counter()
         m = load_model(f)
@@ -46,7 +57,9 @@ def main() -> None:
                 print(f"       - {fd.severity.name:4s} {fd.title}")
                 if "-v" in sys.argv:
                     print(f"              {fd.detail}")
+    print(f"\n{len(files)} parts, every rule ran.")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

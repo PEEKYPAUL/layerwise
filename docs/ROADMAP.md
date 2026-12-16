@@ -134,9 +134,9 @@ there for looks can become a 2 mm fillet, a chamfer, or nothing at all, and the 
   a stepped edge or a wide shelf keeps its plain check 02 reading.
 
 **The other checks**
-- 01's other findings (sloped overhangs) and 02's bridges, cantilevers and islands are shape problems, not feature
-  problems; the fix is orientation or supports, which checks 08 and 09 already offer. 08, 09 and 10 are not in
-  the wizard.
+- 01's other findings (sloped overhangs) are shape problems, not feature problems; the fix is orientation or supports,
+  which checks 08 and 09 already offer. 02's bridges and cantilevers were left out here at first and have been in the
+  wizard since 0.6.8 and 0.6.12 (see the README). 08, 09 and 10 are not in the wizard.
 
 ## The fix table
 

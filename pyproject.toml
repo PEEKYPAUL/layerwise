@@ -18,6 +18,7 @@ dependencies = [
     "scipy>=1.12",
     "networkx>=3.2",
     "shapely>=2.0",
+    "rtree>=1.2",
     "lxml>=5.0",
     "pillow>=10",
     "cadquery-ocp>=7.7",
@@ -25,11 +26,13 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# The test-model generator needs a triangulation and a boolean engine; the checks run faster with embree.
+# The test-model generator needs a triangulation and a boolean engine; the checks run faster with embree;
+# PyInstaller builds the app and the Licence Maker.
 dev = [
     "mapbox-earcut>=1.0",
     "manifold3d>=2.5",
     "embreex>=2.17",
+    "pyinstaller>=6.10",
 ]
 
 [project.scripts]

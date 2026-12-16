@@ -8,7 +8,8 @@ this file says how to pick the work up.
 When Paul says **"learn layerwise"**:
 
 1. Read this file to the end.
-2. Read the [README](../README.md) down to "Status and next steps", then the last two or three releases in it.
+2. Read the [README](../README.md) down to "Status and next steps", then the last
+   two or three releases in it (search for `0.6.18 (`, `0.6.17 (` and `0.6.16 (`: they sit mid-section, not at its end).
 3. Skim [ROADMAP.md](ROADMAP.md) (the design of Scan and Fix) and the docstrings of `src/layerwise/fix/base.py`,
    `src/layerwise/rules/base.py` and `src/layerwise/ui/fix_wizard.py`.
 4. Do the health check under "Starting a session" below.
@@ -99,7 +100,9 @@ git -C C:\dev\layerwise status --short
 git -C C:\dev\layerwise log --oneline -5
 ```
 
-Then, from the repo with `PYTHONPATH=src`: `.venv\Scripts\python.exe tests\check_rules.py` (about 15 s, must exit 0).
+On a fresh clone, run `setup.cmd` and then `.venv\Scripts\python.exe tests\models\make_test_models.py` first.
+
+Then, from the repo: `.venv\Scripts\python.exe tests\check_rules.py` (about 15 s, must exit 0).
 Compare the dates of `dist\LayerWise\LayerWise.exe` and the newest installer with the last code commit. Check the
 signing key is where `tools/licence_issuer.py` looks. Find out which version Paul has installed (Windows' uninstall
 list says). Report in plain English, with what is untested, and ask what to work on.
@@ -108,9 +111,10 @@ list says). Report in plain English, with what is untested, and ask what to work
 
 | Suite | Proves |
 |---|---|
-| `tests\check_rules.py` | Every check over every generated part |
+| `tests\check_rules.py` | Every part loads and no check falls over. It does not judge the verdicts: read them |
 | `tests\check_fix.py [part]` | Every option on every target builds, clears its check and survives a STEP round trip, with a watertight mesh. The slow one |
 | `tests\check_brep.py` | The solid survives load, rotate, cut, rebuild and export |
+| `tests\check_compare.py` | Compare sees a fix, and sees nothing where nothing changed |
 | `tests\check_rotations.py` | Check 07 over two parts in every orientation |
 
 The test parts are generated and not in the repo: run `python tests\models\make_test_models.py` first. It also rewrites
@@ -148,12 +152,20 @@ Real parts are the only thing that finds real faults. The generated ones are too
   exit 0 and write the picture. The built exe ignores `--no-licence-check`, so the PC needs a licence or a live trial.
 - `tools\build_licence_maker.cmd` rebuilds the Licence Maker, only when licence code changed.
 
+### Issuing a licence
+
+Paul does this personally with the Licence Maker. The customer sends the machine ID from the app's licence box. The steps, and
+the command line version, are under "Licensing" in the README. The key stays in `C:\dev\layerwise-keys`: the list of issued
+keys (`licences.csv`) is written beside whichever copy of the key is used, so keep one working copy, never in `dist`. Back the
+folder up after each licence.
+
 ### Ending a session ("layerwise end")
 
 Finish it without asking questions: everything committed and pushed, `check_rules.py` clean, README brought up to date,
-installer built and copied to Paul's backup drive if code changed (check the copy by hash), the signing key folder
-backed up, and a "next start" note written to memory: the commit, what is installed, what is untested, what Paul still
-owes a verdict on, and the first thing to do next time.
+installer built and copied to `E:\Software & Programs\LayerWise\` if code changed (check the copy by hash, move the last one to
+`old\`), `C:\dev\layerwise-keys` copied to `signing-key-backup\` there, and a "next start" note written to memory: the commit, what is installed, what is untested, what Paul still
+owes a verdict on, and the first thing to do next time. If that drive is not there (a new PC), say so
+in the report and ask Paul next time where backups go.
 
 ## 5. What bites
 
@@ -226,11 +238,11 @@ A fresh clone does not bring these. Move each by hand, and never by committing i
 
 | What | Where it is now | Notes |
 |---|---|---|
-| Licence signing key and the list of issued keys | `C:\dev\layerwise-keys` | Without this key no licence can ever be issued for the copies already out there. Paul moves it personally |
-| The slicing engine bundle | `C:\dev\layerwise\engine` | Copy it, or rebuild it with `tools\make_engine.py` from an installed OrcaSlicer |
-| Two local planning documents | `C:\dev\layerwise\docs` (hidden from git by `.git\info\exclude`) | Kept out of the repo on purpose. Ask Paul what should happen to them |
+| Licence signing key and the list of issued keys | `C:\dev\layerwise-keys` | Without this key no licence can ever be issued for the copies already out there. Paul moves it personally. The backup on E: is a second disk in the SAME PC, so it needs a copy off that PC too |
+| The slicing engine bundle | `C:\dev\layerwise\engine` | Copy it, or rebuild it with `tools\make_engine.py` from an installed OrcaSlicer. The bundle in 0.6.18 is 2.4.2; other versions are untested |
+| `DEVELOPMENT-PLAN.md` and `LICENSING-PLAN.md` | `C:\dev\layerwise\docs` (ignored by `.gitignore`) | Kept out of the repo on purpose. Ask Paul what should happen to them |
 | Past installers | `C:\dev\layerwise\installer\Output` | The newest also sits on Paul's backup drive |
-| Python environment | `.venv` | Do not copy. Run `setup.cmd` |
+| Python environment | `.venv` | Do not copy. Run `setup.cmd`. The tested one is Python 3.12.10 with the versions in `requirements-lock.txt`; setup picks 3.13 first if it is installed, and the newest libraries. If something misbehaves, install the lock file |
 | Test parts | `tests\models` | Do not copy. Run the generator |
 | Customer parts used in training | Not kept with the project | Ask Paul if one is needed again |
 

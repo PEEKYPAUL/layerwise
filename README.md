@@ -214,7 +214,7 @@ card is shown once per PC (`tutorial/offered` in the settings).
   on the right edge plays the print from the bed up, the legend bottom-left lists each feature with its length and
   hides it on a tick, **Back to checks** (or Esc) returns to the DfAM colouring. See "Print preview" below.
 - **Run DfAM Simulation Check** (top of the action stack at the bottom of the left pane, F6) switches every check
-  on, runs them behind the progress box and colours the model by the worst result per face. It is also the way out
+  on (the optional strength check, 10, stays as you set it), runs them behind the progress box and colours the model by the worst result per face. It is also the way out
   when a file was opened with "Position the part first": until it is pressed no check runs while the part is moved.
   **Scan and Fix** sits under it for STEP files. The **Export As** menu beside G Code Viewer (the same items are
   under File) offers the **DfAM Overview Document** (the report, PDF or HTML, Ctrl+E: asks where to save and opens
@@ -274,6 +274,8 @@ setup.cmd
 run.cmd
 ```
 
+`requirements-lock.txt` holds the exact versions the current release was built with, for when a newer library misbehaves.
+
 `setup.cmd` installs the app plus the `dev` extras (`mapbox-earcut` and `manifold3d` for the test-model generator,
 `embreex` for the fast ray engine). Without `embreex` the thickness and support checks fall back to a sample of
 the faces and say so in the model notes.
@@ -299,6 +301,7 @@ Developer scripts:
   `dfam_test_draft.step`, a 40 mm cube with its four walls drafted 2° by the kernel's own draft-angle operation.
 - `python tools\make_screenshots.py [name ...]` retakes this README's pictures from the real window on the generated parts.
 - `python tests\check_rules.py [name] [--layer 0.2] [--geometry] [-v]` runs every rule over the test models headless.
+- `python tests\check_compare.py` proves Compare: a fixed hole shows as changed, a model against itself does not.
 - `python tests\check_brep.py` proves the B-rep path on the holes STEP part: the solid kept after loading, rotated
   with the mesh, cut, rebuilt, re-checked, written to STEP and read back with the same verdicts.
 - `python tests\check_fix.py [--keep]` proves Scan and fix headless on the same part: every option on every target
@@ -333,8 +336,9 @@ Issuing a key (Paul's PC only; the private key lives in `C:\dev\layerwise-keys`,
 ```
 
 **Licence Maker** is the easier way: `tools\build_licence_maker.cmd` builds `dist\LicenceMaker\LicenceMaker.exe`
-(PySide6 + cryptography only, about 60 MB, never shipped to customers). Put `layerwise_signing.key` beside it or
-leave it in `C:\dev\layerwise-keys`. Fill in name, company and the customer's machine ID (or tick Any PC), set an
+(PySide6 + cryptography only, about 60 MB, never shipped to customers). Leave `layerwise_signing.key` in
+`C:\dev\layerwise-keys`, where it looks: never keep it in `dist`, which the next build wipes, and a second copy of the key
+starts a second list of issued keys beside it. Fill in name, company and the customer's machine ID (or tick Any PC), set an
 expiry if you want one, press Generate: the key is on the clipboard, **Copy email text** gives a ready-to-send
 email, **Save as .lwlic** writes a file the customer can load, **Check a key** shows who any key belongs to, and
 the ledger below lists every key issued (click a row to copy it again).
@@ -483,7 +487,7 @@ tools/              make_branding.py, make_engine.py (the slicing engine bundle)
                     make_licence.py, licence_maker.py, make_screenshots.py (the pictures in this README)
 assets/cheatsheet/  rule_01.png .. rule_10.png, the cheat-sheet panels the hover tip shows
 engine/             the bundled slicing engine (git-ignored; made by tools/make_engine.py)
-tests/              check_rules.py, check_brep.py, check_fix.py, models/make_test_models.py
+tests/              check_rules.py, check_brep.py, check_fix.py, check_compare.py, check_rotations.py, models/make_test_models.py
 docs/screenshots/   the pictures in this README (tools/make_screenshots.py retakes them)
 docs/ROADMAP.md     where the app goes next: the Scan and fix wizard, phased
 ```
@@ -493,7 +497,8 @@ docs/ROADMAP.md     where the app goes next: the Scan and fix wizard, phased
 As of 16/12/2026 (0.6.18 in source, built and installed on Paul's PC): all ten checks, the orientation tools, reports, themes,
 view cube, the hover tips with the cheat-sheet pictures, View > UI size, licensing, the Licence Maker, the G-code
 preview (with the slicing engine inside the installer) and now Scan and fix for holes are built and verified on the
-ten generated test parts; everything up to 0.5.15 on real parts too, and 0.6.11 is what Paul has installed (11/12).
+ten generated test parts; everything up to 0.5.15 on real parts too.
+The newest releases (0.6.12 to 0.6.18) are in the middle of this section, not at its end: search for the number.
 Read down for each release. Where the app goes next is in [docs/ROADMAP.md](docs/ROADMAP.md): phase 0 (the B-rep
 solid kept on the loaded model, rebuilt after an edit, written back to STEP) and phase 1 (the wizard with the hole
 fixes) both landed on 23/10/2026, phase 2 (the fillet fixes, 0.5.1) and phase 3 (draft straightening, 0.5.2) on
