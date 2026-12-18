@@ -17,8 +17,8 @@ from pathlib import Path
 
 from PySide6.QtCore import QSettings, QSize, Qt, QTimer
 from PySide6.QtGui import QIcon, QPixmap
-from PySide6.QtWidgets import (QButtonGroup, QComboBox, QDialog, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QProgressBar,
-                               QPushButton, QSizePolicy, QToolButton, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QButtonGroup, QComboBox, QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
+                               QProgressBar, QPushButton, QScrollArea, QSizePolicy, QToolButton, QVBoxLayout, QWidget)
 
 from layerwise import brand, dimensions, schematic
 from layerwise.drawing import Drawing
@@ -73,9 +73,19 @@ class SchematicDialog(QDialog):
         self.preview = _Preview(self._draw_preview)
         root.addWidget(self.preview, 1)
 
-        side = QVBoxLayout()
+        right = QVBoxLayout()                            # the cards scroll on a small screen; the two buttons stay put
+        root.addLayout(right, 0)
+        holder = QWidget()
+        side = QVBoxLayout(holder)
+        side.setContentsMargins(0, 0, 8, 0)
         side.setSpacing(8)
-        root.addLayout(side, 0)
+        scroll = QScrollArea()
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setWidget(holder)
+        right.addWidget(scroll, 1)
+        self._scroll, self._holder = scroll, holder
         head = QLabel("HOW MUCH TO DIMENSION")
         head.setObjectName("Heading")
         side.addWidget(head)
@@ -151,7 +161,7 @@ class SchematicDialog(QDialog):
         self.btn_save.setDefault(True)
         self.btn_save.clicked.connect(self._save)
         row.addWidget(self.btn_save)
-        side.addLayout(row)
+        right.addLayout(row)
 
         self.setStyleSheet(
             "QToolButton#SchematicCard { border: 1px solid %s; border-radius: 6px; padding: 5px; background: transparent; }"
@@ -159,7 +169,9 @@ class SchematicDialog(QDialog):
             "QToolButton#SchematicCard:checked { border: 2px solid %s; padding: 4px; }" % (brand.TRACK, brand.SKY, brand.SKY))
         self._draw_cards()
         self._refresh()
-        self.resize(1440, 860)
+        scroll.setMinimumWidth(holder.sizeHint().width() + 24)
+        screen = (parent.screen() if parent is not None else self.screen()).availableGeometry()
+        self.resize(min(1440, screen.width() - 40), min(max(860, holder.sizeHint().height() + 90), screen.height() - 60))
 
     # ---- what the user can set -----------------------------------------------------------------
     def set_level(self, view: str, level: str) -> None:

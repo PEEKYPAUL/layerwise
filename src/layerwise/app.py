@@ -156,13 +156,25 @@ def main(argv: list[str] | None = None) -> int:
             QTimer.singleShot(3000, _grab)
 
     # --schematic PATH: write the schematics PDF of the loaded model, then quit. The frozen build's proof that
-    # the kernel's line views (drawing.py) work inside it.
+    # the kernel's line views (drawing.py) and the dimensions work inside it; with --picker as well, the picker is
+    # built and its picture saved beside the PDF.
     if "--schematic" in argv:
         from PySide6.QtCore import QTimer
         sheet = argv[argv.index("--schematic") + 1]
 
         def _sheet() -> None:
             win.export_schematic(sheet)
+            if "--picker" in argv and win.model is not None:        # and a picture of the picker, PATH + .png
+                from layerwise import drawing
+                from layerwise.rules import ALL_RULES
+                from layerwise.ui.schematic_dialog import SchematicDialog
+                lines = drawing.make(win.model)
+                if lines is not None:
+                    box = SchematicDialog(win.model, lines, win.panel.profile(), win.results, ALL_RULES, {}, None, win)
+                    box.show()
+                    app.processEvents()
+                    box.grab().save(sheet + ".png")
+                    box.close()
             closing.append(True)
             QTimer.singleShot(200, app.quit)
         QTimer.singleShot(2500, _sheet)

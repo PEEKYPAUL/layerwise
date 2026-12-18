@@ -29,7 +29,9 @@ SIDES = (CUBE_FRONT, (0.0, 1.0, 0.0), (1.0, 0.0, 0.0), (-1.0, 0.0, 0.0))
 CLEARLY_BETTER = 0.85                              # another side becomes the front only if it hides 15 % less line
 FACE_ON = float(np.cos(np.radians(1.0)))           # |axis . eye| above this: the round feature is seen as a circle
 SIDE_ON = float(np.sin(np.radians(1.0)))           # below this: it is seen from the side
-ROUND_DEG = 300.0                                  # a cylinder covering less of the circle is a fillet, not a feature
+ROUND_DEG = 200.0                                  # a cylinder covering less of the circle is a fillet or a slot's end,
+                                                   # not a hole or a boss. Not 300: a hole that Scan and Fix has given
+                                                   # a teardrop roof keeps about 270 of its 360, and is still a hole
 SHARP_DEG = 30.0                                   # a mesh: two facets meeting at more than this make an edge to draw
 MESH_RAYS = 600_000                                # a mesh: the most sight lines cast for one view
 MESH_SLOW = 20_000                                 # and the most without the fast ray engine, before pictures are used

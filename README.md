@@ -80,7 +80,8 @@ More on every option: [Scan and fix](#scan-and-fix).
 | **G Code Viewer** | Slices the part inside LayerWise and plays it layer by layer. No slicer to install. | <img src="docs/screenshots/gcode-viewer.webp" alt="G Code Viewer" width="430"> |
 | **DfAM report, web page** | One file to email, with a 3D view the reader can turn. Nothing to install. | <img src="docs/screenshots/report-html.webp" alt="DfAM report, web page" width="430"> |
 | **DfAM report, PDF** | What passes, what fails and what to change, with pictures. | <img src="docs/screenshots/report-pdf.webp" alt="DfAM report, PDF" width="430"> |
-| **Schematics PDF** | A one page drawing sheet in third angle: top, front and right views as line drawings (hidden edges dashed, a centre line on every hole), an isometric picture, to scale, with overall sizes. | <img src="docs/screenshots/schematic.webp" alt="Schematics PDF" width="430"> |
+| **Schematics PDF** | A one page drawing sheet in third angle that dimensions itself: holes with their counterbores, slots, steps, radii and angles, measured from one corner, on true line drawings. Works on STL files too. | <img src="docs/screenshots/schematic.webp" alt="Schematics PDF" width="430"> |
+| **Choose how much** | Four cards for each view, Outline to Complex, with the sheet shown as it will be written and a count of the faces it pins down. | <img src="docs/screenshots/schematic-picker.webp" alt="The schematics picker" width="430"> |
 | **Guided tutorial** | Two short tours on a sample part: one of the window, one of fixing. | <img src="docs/screenshots/tutorial.webp" alt="Guided tutorial" width="430"> |
 | **Import Sample Part** | Seven sample parts under File, a different one on every click, each built to show a different handful of checks and fixes. | <img src="docs/screenshots/sample-parts.webp" alt="The seven sample parts" width="430"> |
 | **Light and dark** | Switch at any time. Reports always print light. | <img src="docs/screenshots/theme-dark.webp" alt="Light and dark" width="430"> |
@@ -221,8 +222,9 @@ card is shown once per PC (`tutorial/offered` in the settings).
   under File) offers the **DfAM Overview Document** (the report, PDF or HTML, Ctrl+E: asks where to save and opens
   it when done), **Create Schematics PDF** (Ctrl+D: a one-page A4 landscape drawing sheet, third angle, top, front,
   right and isometric views to one stated scale with overall dimensions, a title block and each check's verdict in
-  the notes; since 0.6.19 a STEP part's three views are true line drawings from the kernel, visible edges solid,
-  hidden ones dashed, with centre lines on its holes, bosses and slots, and the views line up from one to the next) and **Export Model As..** STEP, STL, OBJ or 3MF (the model as it sits, orientation and fixes included). **Wireframe** (under Orientation, W) draws the triangle edges
+  the notes; since 0.6.19 the three views are true line drawings with centre lines on holes, bosses and slots, and
+  since 0.7.0 the sheet dimensions itself: a picker offers Outline, Simple, Standard or Complex for each view, the
+  corner to measure from, and the sheet as it will be written, for STL files as well as STEP) and **Export Model As..** STEP, STL, OBJ or 3MF (the model as it sits, orientation and fixes included). **Wireframe** (under Orientation, W) draws the triangle edges
   instead of solid faces, still coloured by the checks.
 - **View cube** (top right, as in Fusion 360): the labelled cube follows the camera. Hovering highlights the face,
   edge or corner under the cursor; click it to snap the view that way (a corner gives an isometric view). Click
@@ -308,7 +310,12 @@ Developer scripts:
   remakes the six generated ones.
 - `python tests\check_compare.py` proves Compare: a fixed hole shows as changed, a model against itself does not.
 - `python tests\check_schematic.py` proves the schematics sheet's line views: every STEP part's three views hold the
-  part's outline and line up round one front, a mesh falls back to pictures, and the sheet is written and read back.
+  part's outline and line up round one front, a mesh's views are read off its facets, and the sheet is written and read back.
+- `python tests\check_dimensions.py` proves what the sheet dimensions: every figure is the true distance from the datum to
+  something that is there, the callouts of parts built to a drawing, a mesh against its STEP twin, the hole table.
+- `python tests\check_layout.py` proves where the dimensions go: every part at every level laid out with nothing
+  overlapping, crossing or out of its cell, and the picker's logic. It measures text, so it needs real fonts: it
+  runs on the ordinary Qt platform, not the offscreen one (which draws every letter as a box).
 - `python tests\check_brep.py` proves the B-rep path on the holes STEP part: the solid kept after loading, rotated
   with the mesh, cut, rebuilt, re-checked, written to STEP and read back with the same verdicts.
 - `python tests\check_fix.py [--keep]` proves Scan and fix headless on the same part: every option on every target
@@ -495,18 +502,18 @@ tools/              make_branding.py, make_engine.py (the slicing engine bundle)
                     make_samples.py (the six generated sample parts of File > Import Sample Part)
 assets/cheatsheet/  rule_01.png .. rule_10.png, the cheat-sheet panels the hover tip shows
 engine/             the bundled slicing engine (git-ignored; made by tools/make_engine.py)
-tests/              check_rules.py, check_brep.py, check_fix.py, check_compare.py, check_rotations.py, check_schematic.py, check_samples.py, models/make_test_models.py
+tests/              check_rules.py, check_brep.py, check_fix.py, check_compare.py, check_rotations.py, check_schematic.py, check_dimensions.py, check_layout.py, check_samples.py, models/make_test_models.py
 docs/screenshots/   the pictures in this README (tools/make_screenshots.py retakes them)
 docs/ROADMAP.md     where the app goes next: the Scan and fix wizard, phased
 ```
 
 ## Status and next steps
 
-As of 18/12/2026 (0.6.21 in source; 0.6.18 is the version installed on Paul's work PC): all ten checks, the orientation tools, reports, themes,
+As of 18/12/2026 (0.7.0 in source; 0.6.18 is the version installed on Paul's work PC): all ten checks, the orientation tools, reports, themes,
 view cube, the hover tips with the cheat-sheet pictures, View > UI size, licensing, the Licence Maker, the G-code
 preview (with the slicing engine inside the installer) and now Scan and fix for holes are built and verified on the
 ten generated test parts; everything up to 0.5.15 on real parts too.
-The newest releases (0.6.12 to 0.6.21) are in the middle of this section, not at its end: search for the number.
+The newest releases (0.6.12 to 0.7.0) are in the middle of this section, not at its end: search for the number.
 Read down for each release. Where the app goes next is in [docs/ROADMAP.md](docs/ROADMAP.md): phase 0 (the B-rep
 solid kept on the loaded model, rebuilt after an edit, written back to STEP) and phase 1 (the wizard with the hole
 fixes) both landed on 23/10/2026, phase 2 (the fillet fixes, 0.5.1) and phase 3 (draft straightening, 0.5.2) on
@@ -834,6 +841,52 @@ deal never repeats) and in the window (the menus read as above, seven clicks ope
 way and left: on the duct adapter's first proportions (a flare 13.4 out over 16 up) the Fill under the flare
 option built and changed nothing, and at 12 over 18 it was refused; the sample uses 12 over 15, where it works.
 And the plain isometric looks from the back right, so a sample whose feature is on its front opens facing away.
+
+0.7.0 (18/12/2026) finishes the schematics plan (Paul: "do all the parts but take your time and make sure its
+done correctly. verify each stage and bug test"): the sheet now dimensions itself, and asks how far to go.
+**What is dimensioned** (`dimensions.py`). The features a person needs to rebuild the part are read off the solid's
+own faces: holes and bosses, grouped where they share an axis, so a counterbore belongs to its hole ("Ø6 THRU,
+C'BORE Ø10 x 3"); blind holes with their depth; slots; the flat levels along X, Y and Z; fillets; and leaning
+faces (a drafted wall, a chamfer, a wedge), each with its angle and the place of its lowest edge, measured to the
+corner it would make with the floor when it stands on a fillet. Holes that read the same share one note ("4 x Ø5.5
+THRU"). Every position is measured from one datum corner, so nothing is given twice, and each is drawn in one
+view only: a hole where it is a circle, a level in the view that shows its edge as a visible line for longest.
+**Four levels**, the same ranked list cut at four depths: Outline (overall sizes), Simple (+ the size of every
+hole, boss and slot), Standard (+ where each sits, and the main levels that can be seen), Complex (+ every level,
+radii and angles, with the hidden edges drawn). **The score** counts the solid's faces that the sheet pins down,
+and counts against itself the ones nothing here can pin yet (cones, spheres, freeform skins, faces at a compound
+angle): the bracket is 51 of 51 at Complex, the duct adapter 12 of 14. **Where it goes** (`dimlayout.py`). Under
+the view and to its right: up to three positions stacked from the datum, more than three as running dimensions
+from zero whose figures are spread where the places are too close to label. Above it: the sizes on leaders that
+all rise at one angle, so none crosses another; a long note is broken at its commas. Nothing is put on the
+drawing itself. The room that takes sets the scale, which is the largest ordinary one that fits (1:1, 1:1.5,
+1:2 ...), and the paper is shared between the four cells by what each needs, so a flat part's deep top view gets
+the height its shallow front view does not want. Sizes are the solid's own: a Ø108 flange reads 108, where its
+facets measured 107.97. **The picker** (`ui/schematic_dialog.py`, Paul: "bring up cards that the user can pick
+from.. maybe give the option of 4 for each orientation"). Create Schematics PDF opens it: four cards for each of
+the top, front and right views with the suggested one marked, the corner everything is measured from, the score,
+and the sheet as it will be written, drawn by the code that writes the PDF. A choice of the user's own is
+remembered; left on the suggested cards, the next part gets its own suggestion. **Meshes** (STL, OBJ, 3MF) get
+the same sheet: line views from their facets (sharp edges and the outline, hidden by sight lines cast with the
+ray engine) and holes, slots and levels fitted to 0.1 mm, without a score since a mesh has no faces to count. The
+holes test part gives the same notes and figures as an STL as it does as a STEP. **A hole table**: a view with
+more than ten hole positions tags each hole (A1, A2 ...) and lists its place on a second page. **A cap**: a view
+holds at most 14 positions a side and 7 notes, the least important beyond that are left out, and the picker says
+how many. Proven stage by stage: `tests\check_dimensions.py` (332 checks: every figure is the true distance from
+the datum to something that is there, no level in two views, the callouts of parts built to a drawing, a mesh
+against its STEP twin, the hole table), `tests\check_layout.py` (259 sheets laid out at every level and from
+opposite corners: nothing overlapping, crossing, missing or out of its cell, the views in line, plus the picker's
+logic and the PDF read back as text), and the picker driven through the real menu in both themes. Then a bug hunt
+over fifteen awkward parts at every level and corner (a sphere, a 1.5 mm cube, a 900 mm plate, a cone, a torus,
+a 0.4 mm sheet, the bracket turned and tipped, a part with a support body, torn and turned meshes): it found one
+real fault, a part tipped at 17 degrees whose many leaning faces drove the sheet to 1:100, which the cap cures.
+Retaking this README's picture found another: a hole that Scan and Fix had given a teardrop roof was no longer
+called out, because it is no longer a full circle (a round feature now needs 200 degrees of its circle, not 300),
+and came out as Ø10.04 because the fix cuts 0.02 mm proud (a size within 0.045 of a tenth is written as the tenth).
+My calls, Paul's verdict owed: the four names; hidden edges only at Complex; 14 and 7 as the caps; ten as the
+table's threshold; the isometric left as a shaded picture. Not done: section views, and dimensioning a mirrored
+feature once for both sides. Not tested: any real customer part (they live on the work PC), so the first look
+at a freeform moulding is still to come.
 
 First real part (20/10/2026, a 35k-triangle STL): the installed 0.1.0 sat at "operation 10" for ever. The frozen
 build was missing the `embreex` package metadata that its import reads, so trimesh fell back without a word to its

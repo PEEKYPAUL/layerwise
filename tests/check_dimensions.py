@@ -210,6 +210,24 @@ def main() -> int:
     check("from the right the table's X is the rest of the way across (a top view's Y is always from the front)",
           all(abs(x + back[tag][0] - 115.0) < 1e-6 and abs(y - back[tag][1]) < 1e-6 for tag, x, y, _w in top.table))
 
+    check("a size a hair off a tenth is written as the tenth, a designer's odd size is left alone",
+          (dm.size(10.04), dm.size(9.96), dm.size(6.35), dm.size(12.25), dm.size(8.0)) == ("10", "10", "6.35", "12.25", "8"))
+
+    print("after Scan and Fix")
+    from layerwise.fix import build_candidate, options_for, targets_from
+    from layerwise.rules import ALL_RULES, PrinterProfile
+    part = load_model(MODELS / "dfam_test_holes.step")
+    rule = next(r for r in ALL_RULES if r.id == "06")
+    before = rule.run(part, PrinterProfile())
+    target = next(t for t in targets_from({"06": before}) if t.kind == "horizontal hole")
+    option = next(o for o in options_for(target, PrinterProfile()) if o.id == "teardrop")
+    fixed = build_candidate(part, target, option, option.defaults(), rule, PrinterProfile(), before).model
+    d = drawing.make(fixed)
+    sheet = sheet_at(fixed, d, "standard")
+    check("a hole given a teardrop roof is still called out as the hole it is", "Ø10 THRU" in notes_of(sheet), str(sorted(notes_of(sheet))))
+    check("still has its centre cross, and is still placed", any(abs(m[2] - 5.0) < 0.05 for m in d.views["front"].marks)
+          and {"30", "15"} <= {dm.num(x.value) for x in sheet["front"].linear}, str([dm.num(x.value) for x in sheet["front"].linear]))
+
     print("turned")
     model = load_model(by["bracket.step"])
     turn = np.eye(4)

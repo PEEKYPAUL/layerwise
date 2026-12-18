@@ -121,6 +121,8 @@ list says). Report in plain English, with what is untested, and ask what to work
 | `tests\check_rotations.py` | Check 07 over two parts in every orientation |
 | `tests\check_schematic.py` | The schematics sheet's line views hold each part's outline, line up round one front, and the sheet is written |
 | `tests\check_samples.py` | The seven sample parts load, flag what they were built to flag, and every recommended fix clears |
+| `tests\check_dimensions.py` | What the schematics sheet dimensions: true figures, known callouts, a mesh against its STEP twin |
+| `tests\check_layout.py` | Where the dimensions go: nothing overlapping or out of its cell at any level, and the picker. Needs real fonts: not the offscreen Qt platform |
 
 The test parts are generated and not in the repo: run `python tests\models\make_test_models.py` first. It also rewrites
 `assets/tutorial/bracket.step` (only a date changes): put that file back with git.

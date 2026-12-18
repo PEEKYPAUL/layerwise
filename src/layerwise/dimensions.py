@@ -46,6 +46,14 @@ def num(x: float) -> str:
     return s or "0"
 
 
+def size(x: float) -> str:
+    """A feature's size as a figure. A size within 0.045 of a tenth is written as that tenth: Scan and Fix cuts a
+    teardrop with a tool 0.02 mm proud of the hole, and a Ø10 hole must not come out of it as Ø10.04. Anything
+    further off (6.35, 12.25) is the designer's and is left alone."""
+    tenth = round(float(x), 1)
+    return num(tenth if abs(float(x) - tenth) <= 0.045 else x)
+
+
 def tok(axis: int, at: float) -> str:
     """The name of one coordinate along one model axis: what a position dimension pins."""
     return f"L{axis}:{round(float(at), 2) + 0.0:.2f}"
@@ -290,7 +298,7 @@ def _features(model: LoadedModel) -> Features:
         for i in arcs:
             slot_arc[i] = len(f.slots)
         thru = not bool(mesh.contains([s.center + s.axis * (s.length / 2 + 0.2), s.center - s.axis * (s.length / 2 + 0.2)]).any())
-        text = f"SLOT {num(s.width)} x {num(s.long)}" + (" THRU" if thru else f" x {num(s.length)} DEEP")
+        text = f"SLOT {size(s.width)} x {size(s.long)}" + (" THRU" if thru else f" x {size(s.length)} DEEP")
         f.slots.append(SlotF(ax, across, s.center.copy(), float(s.radius), float(s.long), text, set(), f"S:slot{j}"))
     groups: dict[tuple, list[int]] = {}
     for i, c in enumerate(cyls):
@@ -304,14 +312,14 @@ def _features(model: LoadedModel) -> Features:
         cs = [cyls[i] for i in members]
         bosses = sorted((c for c in cs if not c.concave), key=lambda c: -c.radius)
         holes = sorted((c for c in cs if c.concave), key=lambda c: c.radius)
-        parts = [f"Ø{num(c.diameter)}" for c in bosses]
+        parts = [f"Ø{size(c.diameter)}" for c in bosses]
         for n, c in enumerate(holes):
             ends = [c.center + c.axis * (c.length / 2 + 0.2), c.center - c.axis * (c.length / 2 + 0.2)]
             thru = not bool(mesh.contains(ends).any())
             if n == 0:
-                parts.append(f"Ø{num(c.diameter)} THRU" if thru else f"Ø{num(c.diameter)} x {num(c.length)} DEEP")
+                parts.append(f"Ø{size(c.diameter)} THRU" if thru else f"Ø{size(c.diameter)} x {size(c.length)} DEEP")
             else:
-                parts.append(f"C'BORE Ø{num(c.diameter)} x {num(c.length)}")
+                parts.append(f"C'BORE Ø{size(c.diameter)} x {size(c.length)}")
         widest = max(cs, key=lambda c: c.radius)
         for i in members:
             in_round[i] = len(f.rounds)

@@ -1224,9 +1224,15 @@ class MainWindow(QMainWindow):
             vp.toolpaths_visible(True)
             plotter.camera_position = camera_before
             plotter.render()
+        box = None
         if ask and lines is not None:
             from layerwise.ui.schematic_dialog import SchematicDialog
-            box = SchematicDialog(self.model, lines, self.panel.profile(), self.results, ALL_RULES, views, self.settings, self)
+            try:
+                box = SchematicDialog(self.model, lines, self.panel.profile(), self.results, ALL_RULES, views, self.settings, self)
+            except Exception:                        # a part the dimensions cannot be worked out for: the plain sheet
+                box, lines = None, None if self.model.kind != "brep" else lines
+                levels = {k: "outline" for k in dimensions.VIEW_KEYS}
+        if box is not None:
             if box.exec() != QDialog.DialogCode.Accepted or box.path is None:
                 return None
             path, levels, datum = box.path, box.levels, box.datum
@@ -1240,7 +1246,10 @@ class MainWindow(QMainWindow):
         try:
             dims = None
             if lines is not None:
-                dims = dimensions.plan(self.model, lines, {**dimensions.suggest(self.model, lines, datum), **(levels or {})}, datum)
+                try:
+                    dims = dimensions.plan(self.model, lines, {**dimensions.suggest(self.model, lines, datum), **(levels or {})}, datum)
+                except Exception:                    # the line views with their overall sizes are still worth having
+                    dims = None
             schematic.build_schematic(path, self.model, self.panel.profile(), self.results, ALL_RULES, views, lines, dims, datum)
         except Exception as exc:
             QMessageBox.critical(self, APP_NAME, f"Could not write {path.name}:\n\n{exc}")
