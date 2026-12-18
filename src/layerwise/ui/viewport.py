@@ -823,11 +823,13 @@ class Viewport(QWidget):
                 a.SetVisibility(on)
 
     def gizmos_visible(self, on: bool) -> None:
-        """Hide the gizmo actors and the view cube (report captures) and show them again afterwards."""
+        """Hide the gizmo actors, the view cube and the axes in the corner (report captures) and show them again
+        afterwards. A small part framed from a corner brought the axes' Z label into the schematic's isometric."""
         for g in (self._gizmo_rotate, self._gizmo_lay):
             if g.active:
                 g.set_visible(on)
         self.viewcube.set_visible(on)
+        self._axes.SetVisibility(bool(on))
         if not on:
             self._hide_tip()
 

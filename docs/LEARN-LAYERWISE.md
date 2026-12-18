@@ -116,6 +116,7 @@ list says). Report in plain English, with what is untested, and ask what to work
 | `tests\check_brep.py` | The solid survives load, rotate, cut, rebuild and export |
 | `tests\check_compare.py` | Compare sees a fix, and sees nothing where nothing changed |
 | `tests\check_rotations.py` | Check 07 over two parts in every orientation |
+| `tests\check_schematic.py` | The schematics sheet's line views hold each part's outline, line up round one front, and the sheet is written |
 
 The test parts are generated and not in the repo: run `python tests\models\make_test_models.py` first. It also rewrites
 `assets/tutorial/bracket.step` (only a date changes): put that file back with git.

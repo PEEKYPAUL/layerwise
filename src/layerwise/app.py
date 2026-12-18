@@ -104,13 +104,13 @@ def main(argv: list[str] | None = None) -> int:
         st = licence.status()
         if st.state != "licensed":
             win.show_licence(first_run=st.state == "none")
-        if licence.status().allowed and "--screenshot" not in argv:
+        if licence.status().allowed and "--screenshot" not in argv and "--schematic" not in argv:
             from PySide6.QtCore import QTimer
             QTimer.singleShot(300, win.offer_tutorial)      # the welcome card, once per PC (ui/tutorial.py)
 
     # Optional: a model path on the command line (the path after --screenshot is where the grab goes, not a model:
     # with no model before it, it used to be opened as one)
-    not_models = {argv.index("--screenshot") + 1} if "--screenshot" in argv else set()
+    not_models = {argv.index(flag) + 1 for flag in ("--screenshot", "--schematic") if flag in argv}
     for i, arg in enumerate(argv):
         if i >= 1 and i not in not_models and not arg.startswith("-"):
             win.open_path(arg, checks="now")
@@ -154,6 +154,18 @@ def main(argv: list[str] | None = None) -> int:
             QTimer.singleShot(4000, _grab)
         else:
             QTimer.singleShot(3000, _grab)
+
+    # --schematic PATH: write the schematics PDF of the loaded model, then quit. The frozen build's proof that
+    # the kernel's line views (drawing.py) work inside it.
+    if "--schematic" in argv:
+        from PySide6.QtCore import QTimer
+        sheet = argv[argv.index("--schematic") + 1]
+
+        def _sheet() -> None:
+            win.export_schematic(sheet)
+            closing.append(True)
+            QTimer.singleShot(200, app.quit)
+        QTimer.singleShot(2500, _sheet)
 
     rc = app.exec()
     win.shutdown_fix_engine()

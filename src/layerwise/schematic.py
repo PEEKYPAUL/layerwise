@@ -1,8 +1,11 @@
 """The schematics PDF: a one-page A4 landscape drawing sheet of the part as it sits (Paul, 09/12/2026).
 
 Third-angle layout: TOP above FRONT on the left, RIGHT beside FRONT, ISOMETRIC top right. The three orthographic
-views share one paper scale (stated in the title block) and carry overall dimensions in mm, measured off the
-part's silhouette in each capture. The title block names the part, the date and the printer profile; the notes
+views share one paper scale (stated in the title block) and carry overall dimensions in mm. A STEP part is drawn
+as lines (drawing.py, 18/12/2026): the kernel's visible edges thick, its hidden edges dashed, the seams of fillets
+thin, and a centre line on every hole, boss and slot, all as vectors. A mesh has no solid to project, so its three
+views are still pictures, measured off the part's silhouette in each capture; the isometric is a picture for both.
+The title block names the part, the date and the printer profile; the notes
 box lists each check's verdict. Drawn with QPainter straight onto a QPdfWriter. The layout is worked out in
 millimetres and converted to device pixels at the writer's resolution; the painter itself is NOT scaled, because
 text drawn through a scaled painter is hinted at its tiny nominal size first (the full stops vanished).
@@ -16,6 +19,7 @@ from pathlib import Path
 import numpy as np
 
 from layerwise import APP_NAME, __version__, brand
+from layerwise.drawing import Drawing, View
 from layerwise.model import LoadedModel
 from layerwise.report import SEVERITY_LABEL
 from layerwise.rules import PrinterProfile, Rule, RuleResult, Severity
@@ -28,6 +32,12 @@ VIEW_ORDER = ("top", "front", "right", "iso")
 # view key -> (horizontal dimension axis, vertical dimension axis), as indices into model.size
 DIMS = {"top": (0, 1), "front": (0, 2), "right": (1, 2)}
 LABELS = {"top": "TOP", "front": "FRONT", "right": "RIGHT", "iso": "ISOMETRIC"}
+# the line views: colour, and width in mm of paper (thick for the outline, thin for the rest, as on any drawing)
+INK, HIDDEN, SMOOTH, CENTRE = "#16224A", "#7D879B", "#A7AEBB", "#4A4F57"
+W_VISIBLE, W_HIDDEN, W_THIN = 0.35, 0.18, 0.13
+DASHES = (2.0, 1.0)                                     # hidden edges: mm of dash, mm of gap
+CHAIN = (4.0, 0.8, 0.8, 0.8)                            # centre lines: long dash, gap, short dash, gap
+CENTRE_OVER = 2.0                                       # mm of paper a centre line runs past its feature
 
 
 def default_path(model: LoadedModel) -> Path:
@@ -93,7 +103,9 @@ class _Sheet:
 
 
 def build_schematic(path: str | Path, model: LoadedModel, profile: PrinterProfile, results: dict[str, RuleResult],
-                    rules: list[Rule], views: dict[str, bytes]) -> Path:
+                    rules: list[Rule], views: dict[str, bytes], drawing: Drawing | None = None) -> Path:
+    """`views` holds the captured pictures (PNG bytes by view key). With `drawing` (a STEP part) the top, front
+    and right views are drawn from its lines and only the isometric picture is used."""
     from PySide6.QtCore import Qt
     from PySide6.QtGui import QColor, QImage
 
@@ -144,8 +156,13 @@ def build_schematic(path: str | Path, model: LoadedModel, profile: PrinterProfil
 
         # one paper scale (paper mm per model mm) that fits all three orthographic views in their cells
         scale = None
+        if drawing is not None:
+            for v in DIMS:
+                _ax, _ay, aw, ah = avail(cells[v], True)
+                k_v = min(aw / max(drawing.views[v].width, 1e-6), ah / max(drawing.views[v].height, 1e-6))
+                scale = k_v if scale is None else min(scale, k_v)
         for v in DIMS:
-            if v not in decoded or decoded[v][1] is None:
+            if drawing is not None or v not in decoded or decoded[v][1] is None:
                 continue
             img = decoded[v][0]
             h, w = img.shape[:2]
@@ -161,6 +178,18 @@ def build_schematic(path: str | Path, model: LoadedModel, profile: PrinterProfil
             p.setPen(navy)
             p.setFont(sh.font(3.2, True))
             sh.text(cx + PAD, cy + PAD, cw - 2 * PAD, 4.0, AL, LABELS[v])
+            if drawing is not None and v in DIMS:
+                view = drawing.views[v]
+                ax, ay, aw, ah = avail(cells[v], True)
+                draw_w, draw_h = view.width * scale, view.height * scale
+                left, top = ax + (aw - draw_w) / 2, ay + (ah - draw_h) / 2
+                _line_view(sh, view, left, top, scale)
+                sx1, sy1 = left + draw_w, top + draw_h
+                _dim_line(sh, dim_pen, grey, (left, sy1 + 6.0), (sx1, sy1 + 6.0), f"{view.width:.1f}",
+                          (sy1 + 1.0, sy1 + 7.5), True)
+                _dim_line(sh, dim_pen, grey, (sx1 + 6.0, top), (sx1 + 6.0, sy1), f"{view.height:.1f}",
+                          (sx1 + 1.0, sx1 + 7.5), False)
+                return
             if v not in decoded:
                 return
             img, box = decoded[v]
@@ -230,6 +259,45 @@ def build_schematic(path: str | Path, model: LoadedModel, profile: PrinterProfil
     finally:
         p.end()
     return path
+
+
+def _line_view(sh: _Sheet, view: View, left: float, top: float, scale: float) -> None:
+    """One orthographic view as lines, its top-left corner at (left, top) mm on the sheet: hidden edges dashed,
+    the seams of fillets thin, the visible edges thick over both, then the centre lines."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QColor, QPainterPath
+    p = sh.p
+    u0, v1 = view.box[0], view.box[3]
+
+    def path(lines) -> QPainterPath:
+        q = QPainterPath()
+        for line in lines:
+            q.moveTo(sh.pt(left + (line[0][0] - u0) * scale, top + (v1 - line[0][1]) * scale))
+            for u, v in line[1:]:
+                q.lineTo(sh.pt(left + (u - u0) * scale, top + (v1 - v) * scale))
+        return q
+
+    def pen(colour: str, width: float, pattern: tuple[float, ...] | None = None):
+        q = sh.pen(QColor(colour), width)
+        q.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        q.setCapStyle(Qt.PenCapStyle.FlatCap if pattern else Qt.PenCapStyle.RoundCap)
+        if pattern:
+            q.setDashPattern([d / width for d in pattern])      # Qt counts a dash in pen widths
+        return q
+
+    over = CENTRE_OVER / scale
+    centre = []
+    for u, v, hw, hh in view.marks:
+        centre.append(((u - hw - over, v), (u + hw + over, v)))
+        centre.append(((u, v - hh - over), (u, v + hh + over)))
+    for a, b in view.axes:
+        t = (b - a) / max(float(np.linalg.norm(b - a)), 1e-9)
+        centre.append((a - t * over, b + t * over))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    for lines, q in ((view.hidden, pen(HIDDEN, W_HIDDEN, DASHES)), (view.smooth, pen(SMOOTH, W_THIN)),
+                     (view.visible, pen(INK, W_VISIBLE)), (centre, pen(CENTRE, W_THIN, CHAIN))):
+        p.setPen(q)
+        p.drawPath(path(lines))
 
 
 def _dim_line(sh: _Sheet, pen, colour, a: tuple[float, float], b: tuple[float, float], text: str,

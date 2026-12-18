@@ -80,7 +80,7 @@ More on every option: [Scan and fix](#scan-and-fix).
 | **G Code Viewer** | Slices the part inside LayerWise and plays it layer by layer. No slicer to install. | <img src="docs/screenshots/gcode-viewer.webp" alt="G Code Viewer" width="430"> |
 | **DfAM report, web page** | One file to email, with a 3D view the reader can turn. Nothing to install. | <img src="docs/screenshots/report-html.webp" alt="DfAM report, web page" width="430"> |
 | **DfAM report, PDF** | What passes, what fails and what to change, with pictures. | <img src="docs/screenshots/report-pdf.webp" alt="DfAM report, PDF" width="430"> |
-| **Schematics PDF** | A one page drawing sheet: three views and an isometric, to scale, with overall sizes. | <img src="docs/screenshots/schematic.webp" alt="Schematics PDF" width="430"> |
+| **Schematics PDF** | A one page drawing sheet in third angle: top, front and right views as line drawings (hidden edges dashed, a centre line on every hole), an isometric picture, to scale, with overall sizes. | <img src="docs/screenshots/schematic.webp" alt="Schematics PDF" width="430"> |
 | **Guided tutorial** | Two short tours on a sample part: one of the window, one of fixing. | <img src="docs/screenshots/tutorial.webp" alt="Guided tutorial" width="430"> |
 | **Light and dark** | Switch at any time. Reports always print light. | <img src="docs/screenshots/theme-dark.webp" alt="Light and dark" width="430"> |
 
@@ -220,7 +220,8 @@ card is shown once per PC (`tutorial/offered` in the settings).
   under File) offers the **DfAM Overview Document** (the report, PDF or HTML, Ctrl+E: asks where to save and opens
   it when done), **Create Schematics PDF** (Ctrl+D: a one-page A4 landscape drawing sheet, third angle, top, front,
   right and isometric views to one stated scale with overall dimensions, a title block and each check's verdict in
-  the notes) and **Download as** STEP, STL, OBJ or 3MF (the model as it sits, orientation and fixes included). **Wireframe** (under Orientation, W) draws the triangle edges
+  the notes; since 0.6.19 a STEP part's three views are true line drawings from the kernel, visible edges solid,
+  hidden ones dashed, with centre lines on its holes, bosses and slots, and the views line up from one to the next) and **Download as** STEP, STL, OBJ or 3MF (the model as it sits, orientation and fixes included). **Wireframe** (under Orientation, W) draws the triangle edges
   instead of solid faces, still coloured by the checks.
 - **View cube** (top right, as in Fusion 360): the labelled cube follows the camera. Hovering highlights the face,
   edge or corner under the cursor; click it to snap the view that way (a corner gives an isometric view). Click
@@ -302,6 +303,8 @@ Developer scripts:
 - `python tools\make_screenshots.py [name ...]` retakes this README's pictures from the real window on the generated parts.
 - `python tests\check_rules.py [name] [--layer 0.2] [--geometry] [-v]` runs every rule over the test models headless.
 - `python tests\check_compare.py` proves Compare: a fixed hole shows as changed, a model against itself does not.
+- `python tests\check_schematic.py` proves the schematics sheet's line views: every STEP part's three views hold the
+  part's outline and line up round one front, a mesh falls back to pictures, and the sheet is written and read back.
 - `python tests\check_brep.py` proves the B-rep path on the holes STEP part: the solid kept after loading, rotated
   with the mesh, cut, rebuilt, re-checked, written to STEP and read back with the same verdicts.
 - `python tests\check_fix.py [--keep]` proves Scan and fix headless on the same part: every option on every target
@@ -487,18 +490,18 @@ tools/              make_branding.py, make_engine.py (the slicing engine bundle)
                     make_licence.py, licence_maker.py, make_screenshots.py (the pictures in this README)
 assets/cheatsheet/  rule_01.png .. rule_10.png, the cheat-sheet panels the hover tip shows
 engine/             the bundled slicing engine (git-ignored; made by tools/make_engine.py)
-tests/              check_rules.py, check_brep.py, check_fix.py, check_compare.py, check_rotations.py, models/make_test_models.py
+tests/              check_rules.py, check_brep.py, check_fix.py, check_compare.py, check_rotations.py, check_schematic.py, models/make_test_models.py
 docs/screenshots/   the pictures in this README (tools/make_screenshots.py retakes them)
 docs/ROADMAP.md     where the app goes next: the Scan and fix wizard, phased
 ```
 
 ## Status and next steps
 
-As of 16/12/2026 (0.6.18 in source, built and installed on Paul's PC): all ten checks, the orientation tools, reports, themes,
+As of 18/12/2026 (0.6.19 in source; 0.6.18 is the version installed on Paul's work PC): all ten checks, the orientation tools, reports, themes,
 view cube, the hover tips with the cheat-sheet pictures, View > UI size, licensing, the Licence Maker, the G-code
 preview (with the slicing engine inside the installer) and now Scan and fix for holes are built and verified on the
 ten generated test parts; everything up to 0.5.15 on real parts too.
-The newest releases (0.6.12 to 0.6.18) are in the middle of this section, not at its end: search for the number.
+The newest releases (0.6.12 to 0.6.19) are in the middle of this section, not at its end: search for the number.
 Read down for each release. Where the app goes next is in [docs/ROADMAP.md](docs/ROADMAP.md): phase 0 (the B-rep
 solid kept on the loaded model, rebuilt after an edit, written back to STEP) and phase 1 (the wizard with the hole
 fixes) both landed on 23/10/2026, phase 2 (the fillet fixes, 0.5.1) and phase 3 (draft straightening, 0.5.2) on
@@ -768,6 +771,30 @@ undersides 0.7 mm wide (no room for a block). Not yet looked at: bosses with dra
 "round boss on its side" does not see them), and the curled lip. Test parts: the squared boss now gets a support
 under its flat (that is what the flat is for), the bell-mouth's flange and two undersides of the slot part are
 targets, and the tutorial's Do it for me ends on eleven fixes.
+
+0.6.19 (18/12/2026) is phase 1 of the schematics plan (Paul: "i want to work on the schematics PDF part of the
+app and really refine it", then "Start phase 1"): the sheet's top, front and right views of a STEP part are now
+line drawings. The kernel's hidden-line removal (`HLRBRep_Algo`, in the new `drawing.py`) projects the solid along
+each view and hands back its edges as visible, hidden and smooth; the sheet draws them as vectors, the outline
+0.35 mm thick, hidden edges dashed, the seams of fillets thin, with a centre cross on every hole, boss and slot
+seen face on and a centre line down the axis of every one seen from the side. Measured on the generated parts:
+0.01 to 0.1 s a view, 2 s for the whole sheet of a plate with 256 holes; the kernel's polygon algorithm was tried
+and is no faster. The same work found that the old sheet's views did not belong together. It took the Front
+button's view, and that button looks from behind (the view cube's FRONT is the -Y side, the button puts the
+camera at +Y): a hole on the left of the top view was on the right of the front view, and the view labelled
+RIGHT was the left side. The three views are now the third-angle set round one front (`drawing.frames`), for
+meshes too, whose views are still pictures because a mesh has no solid to project. The front is the view cube's
+FRONT unless another side hides at least 15 % less line, counted without the edges that lie straight behind a
+visible one (the kernel calls the far edge of a plain block hidden). The isometric is still a shaded picture,
+now seen from the corner that shows the front, the right side and the top, and the axes in the viewport's corner
+no longer stray into it. Proven by the new `tests\check_schematic.py` (107 checks: every STEP part's views hold
+the part's own outline, line up round one front, follow the part when it is turned, and the sheet is written and
+read back) and by sheets exported from the window for a prismatic part, a filleted one, a revolved one and a
+mesh; `--schematic PATH` is the app's smoke flag for it. My calls, Paul's verdict owed: hidden edges are always
+drawn; the line colours and widths; the isometric left as a picture. Not done here and still on the plan
+(phases 2 to 5): the dimensions beyond the overall sizes, the cards to choose their depth, line views for meshes.
+Found and left for Paul to decide: the Front and Back buttons are swapped against the view cube. Not yet timed
+on a freeform part of several hundred faces (the trims live on the work PC).
 
 First real part (20/10/2026, a 35k-triangle STL): the installed 0.1.0 sat at "operation 10" for ever. The frozen
 build was missing the `embreex` package metadata that its import reads, so trimesh fell back without a word to its

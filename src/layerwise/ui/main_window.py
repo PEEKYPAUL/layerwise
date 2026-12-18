@@ -9,7 +9,7 @@ from PySide6.QtCore import QSettings, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QAction, QDragEnterEvent, QDropEvent, QKeySequence, QShortcut
 from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMainWindow, QMessageBox, QProgressDialog, QSplitter
 
-from layerwise import APP_NAME, __version__, brand, licence, report, schematic
+from layerwise import APP_NAME, __version__, brand, drawing, licence, report, schematic
 from layerwise.model import LoadedModel, SUPPORTED_EXTENSIONS, load_model
 from layerwise.model.loader import FILE_FILTER
 from layerwise.rules import ALL_RULES, Finding, PrinterProfile, RuleResult
@@ -1164,9 +1164,11 @@ class MainWindow(QMainWindow):
         return path
 
     def export_schematic(self, path: str | Path | None = None) -> Path | None:
-        """Create Schematics PDF: a one-page drawing sheet (schematic.py). The four views are captured plain on
-        white with the plate hidden and a parallel camera, so the silhouettes measure true; the viewport is put
-        back afterwards."""
+        """Create Schematics PDF: a one-page drawing sheet (schematic.py). A STEP part's top, front and right
+        views are line drawings projected by the kernel (drawing.py) and only its isometric is a picture. A
+        mesh's four views are all pictures, captured plain on white with the plate hidden and a parallel camera,
+        so the silhouettes measure true. Either way the views are the third-angle set round one front, so they
+        line up; the viewport is put back afterwards."""
         if self.model is None:
             QMessageBox.information(self, APP_NAME, "Open a model first.")
             return None
@@ -1179,6 +1181,17 @@ class MainWindow(QMainWindow):
                 return None
             path = chosen
         path = Path(path)
+        lines = None
+        if self.model.kind == "brep":
+            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+            try:
+                lines = drawing.make(self.model)
+            except Exception:                        # the kernel could not project it: the pictures still can
+                lines = None
+            finally:
+                QApplication.restoreOverrideCursor()
+        front = lines.front if lines is not None else drawing.CUBE_FRONT
+        frames = drawing.frames(front)
         vp = self.viewport
         plotter = vp.plotter
         camera_before = plotter.camera_position
@@ -1195,7 +1208,13 @@ class MainWindow(QMainWindow):
         views: dict[str, bytes] = {}
         try:
             for key in schematic.VIEW_ORDER:
-                vp.view_from(key)
+                if key == "iso":
+                    vp.view_direction(drawing.iso_eye(front))
+                elif lines is not None:
+                    continue                         # drawn from the kernel's lines, no picture needed
+                else:
+                    eye, xdir = frames[key]
+                    vp.view_direction(eye, viewup=np.cross(eye, xdir))
                 views[key] = report.png_bytes(plotter, self.model.bounds, margin=0.10)
         finally:
             plotter.disable_parallel_projection()
@@ -1207,7 +1226,7 @@ class MainWindow(QMainWindow):
             plotter.camera_position = camera_before
             plotter.render()
         try:
-            schematic.build_schematic(path, self.model, self.panel.profile(), self.results, ALL_RULES, views)
+            schematic.build_schematic(path, self.model, self.panel.profile(), self.results, ALL_RULES, views, lines)
         except Exception as exc:
             QMessageBox.critical(self, APP_NAME, f"Could not write {path.name}:\n\n{exc}")
             return None
