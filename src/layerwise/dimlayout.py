@@ -53,6 +53,7 @@ class Placed:
     dots: list[tuple[float, float]] = field(default_factory=list)
     texts: list[Text] = field(default_factory=list)
     leaders: list[tuple[float, float, float, float]] = field(default_factory=list)    # the sloping part of each leader
+    tags: list[Text] = field(default_factory=list)                                   # hole table tags, beside their holes
     left: float = 0.0       # room taken beyond the view's box, mm
     right: float = 0.0
     top: float = 0.0
@@ -118,10 +119,10 @@ def place(view: View, dims: ViewDims, scale: float, measure: Callable[[str], flo
             for i, d in enumerate(hor):
                 x, y = X(d.at), H + ROW0 + ROW * i
                 p.lines.append((x, starts[id(d)], x, y + 1.5))
-                _dim(p, zero, y, x, y, num(d.value), measure, True)
+                _dim(p, zero, y, x, y, num(round(d.value, dims.decimals)), measure, True)
         else:
             y = H + ORD
-            pts = [(zero, "0", H + GAP)] + [(X(d.at), num(d.value), starts[id(d)]) for d in hor]
+            pts = [(zero, "0", H + GAP)] + [(X(d.at), num(round(d.value, dims.decimals)), starts[id(d)]) for d in hor]
             pts.sort(key=lambda t: t[0])
             p.lines.append((pts[0][0], y, pts[-1][0], y))
             p.dots.append((zero, y))
@@ -145,14 +146,17 @@ def place(view: View, dims: ViewDims, scale: float, measure: Callable[[str], flo
             for i, d in enumerate(ver):
                 y, x = Y(d.at), W + ROW0 + ROW * i
                 p.lines.append((starts[id(d)], y, x + 1.5, y))
-                _dim(p, x, zero, x, y, num(d.value), measure, False)
+                _dim(p, x, zero, x, y, num(round(d.value, dims.decimals)), measure, False)
         else:
             x = W + ORD
-            pts = [(zero, "0", W + GAP)] + [(Y(d.at), num(d.value), starts[id(d)]) for d in ver]
+            pts = [(zero, "0", W + GAP)] + [(Y(d.at), num(round(d.value, dims.decimals)), starts[id(d)]) for d in ver]
             pts.sort(key=lambda t: t[0])
             p.lines.append((x, pts[0][0], x, pts[-1][0]))
             p.dots.append((x, zero))
-            for (y, s, x0), ly in zip(pts, spread([t[0] for t in pts], PITCH)):
+            spots = spread([t[0] for t in pts], PITCH)
+            for i in range(len(spots)):                  # none above the view's top: that room is the notes'
+                spots[i] = max(spots[i], -1.0 + i * PITCH)
+            for (y, s, x0), ly in zip(pts, spots):
                 if abs(ly - y) < 0.05:
                     p.lines.append((x0, y, x + 0.8, y))
                 else:
@@ -186,6 +190,11 @@ def place(view: View, dims: ViewDims, scale: float, measure: Callable[[str], flo
             y_land -= block + 4.6
         if not turn:
             turned.sort(key=lambda n: n.at[0])       # turned notes: the one furthest left lowest
+
+    # ---- hole table tags: beside each feature, up and to the right (inside the view: the one thing that is)
+    for u, v, r, tag in dims.tags:
+        off = r * scale * 0.72 + 0.3
+        p.tags.append(Text(X(u) + off, Y(v) - off - TH, measure(tag), TH, tag, 0, "l"))
 
     # ---- the room all that takes beyond the box
     xs = [0.0, W] + [v for a in p.lines for v in (a[0], a[2])] + [q[0] for poly in p.polys for q in poly]

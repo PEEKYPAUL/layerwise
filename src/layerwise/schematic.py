@@ -285,8 +285,10 @@ def paint_sheet(sh: _Sheet, model: LoadedModel, profile: PrinterProfile, results
         done, total = defined(model, dims)
         p.setPen(grey)
         p.setFont(sh.font(2.4))
-        sh.text(nx0 + 30.0, ny0, fx1 - TITLE_W - nx0 - 33.0, 4.0, AR,
-                f"DIMENSIONS PIN {done} OF {total} FACES   |   MEASURED FROM THE {DATUMS[datum].upper()} CORNER")
+        pins = f"DIMENSIONS PIN {done} OF {total} FACES" if total else "SIZES FITTED TO A MESH, TO 0.1 MM"
+        if any(d.table for d in dims.values()):
+            pins = "HOLE TABLE ON PAGE 2   |   " + pins
+        sh.text(nx0 + 30.0, ny0, fx1 - TITLE_W - nx0 - 33.0, 4.0, AR, f"{pins}   |   MEASURED FROM THE {DATUMS[datum].upper()} CORNER")
     p.setFont(sh.font(2.5))
     col_w = (fx1 - TITLE_W - fx0 - 6.0) / 2
     line_h = 3.5
@@ -346,10 +348,61 @@ def build_schematic(path: str | Path, model: LoadedModel, profile: PrinterProfil
                                      QMarginsF(0, 0, 0, 0)))
     painter = QPainter(writer)
     try:
-        paint_sheet(_Sheet(painter, writer.resolution() / 25.4), model, profile, results, rules, views, drawing, dims, datum)
+        sh = _Sheet(painter, writer.resolution() / 25.4)
+        paint_sheet(sh, model, profile, results, rules, views, drawing, dims, datum)
+        rows = [(LABELS[v], tag, round(x, dims[v].decimals), round(y, dims[v].decimals), what)
+                for v in DIMS for tag, x, y, what in (dims[v].table if dims is not None else [])]
+        if rows:
+            corners = []
+            for v in DIMS:                                 # each view's own zero, in words (a top view's is at the front)
+                if dims[v].table:
+                    box = drawing.views[v].box
+                    corners.append(f"{LABELS[v]} VIEW FROM ITS {'BOTTOM' if abs(dims[v].zero[1] - box[2]) < 1e-6 else 'TOP'} "
+                                   f"{'LEFT' if abs(dims[v].zero[0] - box[0]) < 1e-6 else 'RIGHT'} CORNER")
+            _table_pages(sh, writer, model, rows, ", ".join(corners))
     finally:
         painter.end()
     return path
+
+
+def _table_pages(sh: _Sheet, writer, model: LoadedModel, rows: list[tuple], corners: str) -> None:
+    """The hole table: a view with more hole positions than can be labelled along it tags each hole (A1, A2 ...)
+    and lists its place here. Each row is (view, tag, X, Y, what it is); X and Y are measured from that view's
+    own zero, which `corners` names in words."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QColor
+    p = sh.p
+    navy, grey = QColor(brand.NAVY), QColor("#4A4F57")
+    AL = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+    AR = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+    row_h, col_w, top = 4.2, 92.0, MARGIN + 20.0
+    per_col = int((SHEET_H - MARGIN - 6.0 - top) // row_h) - 1
+    per_page = per_col * 3
+    for start in range(0, len(rows), per_page):
+        writer.newPage()
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(sh.pen(navy, 0.6))
+        p.drawRect(sh.rect(MARGIN, MARGIN, SHEET_W - 2 * MARGIN, SHEET_H - 2 * MARGIN))
+        p.setPen(navy)
+        p.setFont(sh.font(4.2, True))
+        sh.text(MARGIN + 4.0, MARGIN + 3.0, 200.0, 6.0, AL, f"HOLE TABLE   {model.name}")
+        p.setPen(grey)
+        p.setFont(sh.font(2.6))
+        sh.text(MARGIN + 4.0, MARGIN + 10.0, 270.0, 5.0, AL, f"X ACROSS AND Y UP THE VIEW, IN MM: {corners}")
+        for n, (view, tag, x, y, what) in enumerate(rows[start:start + per_page]):
+            col, row = divmod(n, per_col)
+            x0, y0 = MARGIN + 4.0 + col * col_w, top + (row + 1) * row_h
+            if row == 0:
+                p.setPen(navy)
+                p.setFont(sh.font(2.6, True))
+                for dx, w, flags, s in ((0.0, 14.0, AL, "VIEW"), (14.0, 9.0, AL, "TAG"), (23.0, 13.0, AR, "X"), (36.0, 13.0, AR, "Y"),
+                                        (52.0, 38.0, AL, "SIZE")):
+                    sh.text(x0 + dx, top, w, row_h, flags, s)
+                p.setPen(grey)
+                p.setFont(sh.font(2.6))
+            for dx, w, flags, s in ((0.0, 14.0, AL, view), (14.0, 9.0, AL, tag), (23.0, 13.0, AR, num(x)), (36.0, 13.0, AR, num(y)),
+                                    (52.0, 38.0, AL, what)):
+                sh.text(x0 + dx, y0, w, row_h, flags, s)
 
 
 def sheet_image(width_px: int, model: LoadedModel, profile: PrinterProfile, results: dict[str, RuleResult], rules: list[Rule],
@@ -469,7 +522,7 @@ def _marks(sh: _Sheet, placed: dimlayout.Placed, left: float, top: float) -> Non
     p.setPen(colour)
     p.setFont(sh.font(dimlayout.TH))
     flag = {"l": Qt.AlignmentFlag.AlignLeft, "c": Qt.AlignmentFlag.AlignHCenter, "r": Qt.AlignmentFlag.AlignRight}
-    for t in placed.texts:
+    for t in [*placed.texts, *placed.tags]:
         flags = flag[t.align] | Qt.AlignmentFlag.AlignVCenter | Qt.TextFlag.TextDontClip
         if t.rot == 0:
             p.drawText(sh.rect(left + t.x, top + t.y, t.w, t.h), flags, t.s)

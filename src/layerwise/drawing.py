@@ -30,6 +30,9 @@ CLEARLY_BETTER = 0.85                              # another side becomes the fr
 FACE_ON = float(np.cos(np.radians(1.0)))           # |axis . eye| above this: the round feature is seen as a circle
 SIDE_ON = float(np.sin(np.radians(1.0)))           # below this: it is seen from the side
 ROUND_DEG = 300.0                                  # a cylinder covering less of the circle is a fillet, not a feature
+SHARP_DEG = 30.0                                   # a mesh: two facets meeting at more than this make an edge to draw
+MESH_RAYS = 600_000                                # a mesh: the most sight lines cast for one view
+MESH_SLOW = 20_000                                 # and the most without the fast ray engine, before pictures are used
 
 
 @dataclass
@@ -63,6 +66,7 @@ class View:
 class Drawing:
     front: np.ndarray                              # the side the FRONT view is seen from
     views: dict[str, View]
+    exact: bool = True                             # from a solid's own edges; False when read off a mesh's facets
 
 
 def exact_bounds(model: LoadedModel) -> tuple[np.ndarray, np.ndarray]:
@@ -249,19 +253,88 @@ def _centre_lines(model: LoadedModel, view: View) -> None:
     view.axes = merged(axes)
 
 
-def make(model: LoadedModel) -> Drawing | None:
-    """The three line views of a STEP model as it sits, or None for a mesh (no solid to project)."""
-    if model.kind != "brep" or model.shape is None:
+def project_mesh(mesh, eye, xdir) -> tuple[list[np.ndarray], list[np.ndarray], list[np.ndarray]] | None:
+    """A mesh seen from `eye` (phase 5, 18/12/2026): (visible, smooth, hidden) like project(), or None when the
+    mesh is too big to do without the fast ray engine. A mesh has no edges of its own, so two kinds are taken
+    from its facets: the sharp ones (two facets meeting at more than SHARP_DEG) and the outline (one facet
+    facing the eye, its neighbour facing away). Each is cut into short pieces and a sight line is cast from the
+    middle of every piece towards the eye: a piece with material in front of it is hidden."""
+    from layerwise.rules import geometry
+    eye = np.asarray(eye, dtype=float) / np.linalg.norm(eye)
+    xdir = np.asarray(xdir, dtype=float)
+    ydir = np.cross(eye, xdir)
+    pairs, ends = mesh.face_adjacency, mesh.face_adjacency_edges
+    normals = mesh.face_normals
+    looks = normals @ eye > 1e-6
+    keep = (mesh.face_adjacency_angles > np.radians(SHARP_DEG)) | (looks[pairs[:, 0]] != looks[pairs[:, 1]])
+    a, b = mesh.vertices[ends[keep, 0]], mesh.vertices[ends[keep, 1]]
+    flat = np.column_stack([(b - a) @ xdir, (b - a) @ ydir])
+    seen = np.linalg.norm(flat, axis=1) > 1e-6                     # an edge pointing at the eye is a dot: nothing to draw
+    a, b = a[seen], b[seen]
+    if not len(a):
+        return [], [], []
+    out = normals[pairs[keep][seen][:, 0]] + normals[pairs[keep][seen][:, 1]]
+    out /= np.maximum(np.linalg.norm(out, axis=1), 1e-9)[:, None]
+    size = float(np.linalg.norm(mesh.extents))
+    lengths = np.linalg.norm(b - a, axis=1)
+    step = max(0.5, size / 400.0)
+    counts = np.maximum(1, np.ceil(lengths / step)).astype(int)
+    if counts.sum() > MESH_RAYS:
+        counts = np.maximum(1, np.ceil(lengths / (step * counts.sum() / MESH_RAYS)).astype(int))
+    if counts.sum() > MESH_SLOW and not geometry.has_embree():
         return None
+    edge = np.repeat(np.arange(len(a)), counts)
+    j = np.arange(counts.sum()) - np.repeat(np.cumsum(counts) - counts, counts)
+    span = (b - a)[edge]
+    p0 = a[edge] + span * (j / counts[edge])[:, None]
+    p1 = a[edge] + span * ((j + 1) / counts[edge])[:, None]
+    eps = max(1e-3, size * 2e-5)                                   # start a hair outside the surface, towards the eye
+    origins = (p0 + p1) / 2 + eye * eps + out[edge] * eps
+    hid = np.asarray(mesh.ray.intersects_any(origins, np.tile(eye, (len(origins), 1))), dtype=bool)
+    segs = np.stack([np.column_stack([p0 @ xdir, p0 @ ydir]), np.column_stack([p1 @ xdir, p1 @ ydir])], axis=1)
+    visible = merged(list(segs[~hid]))
+    hidden = merged(list(segs[hid]))
+    if hidden and visible:                                         # drop what lies straight behind a visible edge
+        import shapely
+        tol = max(0.03, size * 2e-5)
+        tree = shapely.STRtree(shapely.linestrings([np.asarray(v) for v in visible]))
+        mids = shapely.points(np.array([(h[0] + h[1]) / 2 for h in hidden]))
+        under = set(tree.query(mids, predicate="dwithin", distance=tol)[0].tolist())
+        hidden = [h for i, h in enumerate(hidden) if i not in under]
+    return visible, [], hidden
+
+
+def make(model: LoadedModel) -> Drawing | None:
+    """The three line views of a model as it sits: from the kernel for a STEP part, from the facets for a mesh.
+    None when neither can be done (a mesh too big to project without the fast ray engine): pictures are used then."""
     lo, hi = exact_bounds(model)
+    exact = model.kind == "brep" and model.shape is not None
     deflection = max(0.01, float(np.linalg.norm(hi - lo)) / 20000.0)
     sides: dict[tuple, tuple] = {}
+
+    def look(eye, xdir) -> tuple:
+        got = project(model.shape, eye, xdir, deflection) if exact else project_mesh(model.mesh, eye, xdir)
+        if got is None:
+            raise _TooBig
+        return got
 
     def side(eye) -> tuple:
         key = tuple(round(float(v), 6) for v in eye)
         if key not in sides:
-            sides[key] = project(model.shape, eye, np.cross(Z, eye), deflection)
+            sides[key] = look(eye, np.cross(Z, eye))
         return sides[key]
+
+    try:
+        return _make(model, exact, lo, hi, look, side)
+    except _TooBig:
+        return None
+
+
+class _TooBig(Exception):
+    pass
+
+
+def _make(model: LoadedModel, exact: bool, lo, hi, look, side) -> Drawing:
 
     def hides(front) -> float:
         f = np.asarray(front, dtype=float)
@@ -280,7 +353,7 @@ def make(model: LoadedModel) -> Drawing | None:
         ydir = np.cross(eye, xdir)
         u, v = corners @ xdir, corners @ ydir
         view = View(key, eye, xdir, ydir, (float(u.min()), float(u.max()), float(v.min()), float(v.max())))
-        view.visible, view.smooth, view.hidden = side(eye) if key != "top" else project(model.shape, eye, xdir, deflection)
+        view.visible, view.smooth, view.hidden = side(eye) if key != "top" else look(eye, xdir)
         _centre_lines(model, view)
         views[key] = view
-    return Drawing(front, views)
+    return Drawing(front, views, exact)

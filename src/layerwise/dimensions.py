@@ -35,6 +35,9 @@ ALIGNED = 0.9999                                  # |n| component above this: th
 MAIN_SHARE = 0.25                                 # standard keeps the levels with this share of the biggest one's area
 MAIN_MOST = 4                                     # and no more than this many per axis
 DRAFT_DEG = 15.0                                  # a sloped face within this of upright is called a draft
+TABLE_MOST = 10                                   # more hole positions than this along a view: they go in a table
+SIDE_MOST = 14                                    # the most positions measured along one side of a view
+NOTES_MOST = 7                                    # and the most notes above it: beyond these a sheet cannot be read
 
 
 def num(x: float) -> str:
@@ -115,6 +118,7 @@ class Features:
     slopes: list[Slope] = field(default_factory=list)
     needs: dict[int, list[str]] = field(default_factory=dict)      # face id -> the tokens that pin it
     beyond: int = 0                               # faces nothing here can pin yet
+    decimals: int = 2                             # how fine a figure is written: 1 for a mesh, whose sizes are fitted
 
 
 @dataclass
@@ -144,6 +148,10 @@ class ViewDims:
     hidden: bool = False                          # draw the hidden edges with this level
     tokens: set[str] = field(default_factory=set)
     zero: tuple[float, float] = (0.0, 0.0)        # the datum on paper (model mm): what every position is measured from
+    left_out: int = 0                             # dimensions there was no room for (they are not counted as pinned)
+    decimals: int = 2                             # how fine the figures are written
+    tags: list[tuple[float, float, float, str]] = field(default_factory=list)    # hole table: u, v, radius, "A1"
+    table: list[tuple[str, float, float, str]] = field(default_factory=list)     # hole table: tag, X, Y, what it is
 
     @property
     def count(self) -> int:
@@ -162,8 +170,95 @@ def _axis_of(v: np.ndarray) -> int | None:
 def features(model: LoadedModel) -> Features:
     """The model's features, read once and kept with the model."""
     if "dimension_features" not in model.cache:
-        model.cache["dimension_features"] = _features(model)
+        solid = model.kind == "brep" and model.face_ids is not None and bool(model.faces)
+        model.cache["dimension_features"] = _features(model) if solid else _features_mesh(model)
     return model.cache["dimension_features"]
+
+
+def _owner(f: Features, ax: int, at: float, v: np.ndarray, slack: float = 0.02):
+    """The hole or slot a flat patch belongs to (its vertices `v`, flat at `at` along `ax`), or None: such a
+    patch is pinned by that feature's callout, not by a level of its own."""
+    for r in f.rounds:
+        if r.axis != ax:
+            continue
+        o = [a for a in range(3) if a != ax]
+        if float(np.hypot(v[:, o[0]] - r.centre[o[0]], v[:, o[1]] - r.centre[o[1]]).max()) <= r.bore + slack:
+            return r                                              # a counterbore's step, a blind hole's bottom
+                                                                  # (a boss's end face is wider: it stays a level)
+    for s in f.slots:
+        width_axis = next(a for a in range(3) if a not in (s.axis, s.across))
+        if (ax == width_axis and abs(abs(at - s.centre[ax]) - s.radius) < slack + 0.01
+                and float(np.abs(v[:, s.across] - s.centre[s.across]).max()) <= s.long / 2 + slack + 0.03):
+            return s                                              # one of the slot's two flat sides
+        if ax == s.axis and float(np.abs(v[:, s.across] - s.centre[s.across]).max()) <= s.long / 2 + slack \
+                and float(np.abs(v[:, width_axis] - s.centre[width_axis]).max()) <= s.radius + slack:
+            return s                                              # a blind slot's floor
+    return None
+
+
+def _features_mesh(model: LoadedModel) -> Features:
+    """What can be read off a mesh (phase 5): the holes, bosses and slots fitted to its facets, to a tenth of a
+    millimetre, and its flat levels. There are no faces to count, so `needs` stays empty and the sheet shows no
+    score; fillets and leaning faces are not attempted."""
+    from layerwise.rules import geometry
+    mesh = model.mesh
+    lo, hi = exact_bounds(model)
+    f = Features(lo, hi, decimals=1)
+    sure = bool(mesh.is_watertight)                               # only then can a hole be told through from blind
+    cyls = geometry.cylinders(model)
+    r1 = lambda x: round(float(x), 1)                             # noqa: E731
+
+    def depth(c) -> str:
+        if not sure:
+            return ""
+        ends = [c.center + c.axis * (c.length / 2 + 0.3), c.center - c.axis * (c.length / 2 + 0.3)]
+        return " THRU" if not bool(mesh.contains(ends).any()) else f" x {num(r1(c.length))} DEEP"
+
+    in_slot: set[int] = set()
+    for j, s in enumerate(geometry.slots(model)):
+        ax, across = _axis_of(np.round(s.axis, 3)), _axis_of(np.round(s.across, 3))
+        if ax is None or across is None:
+            continue
+        in_slot.update(i for i, c in enumerate(cyls) if abs(c.radius - s.radius) < 0.05 and len(np.intersect1d(c.tris, s.tris)))
+        ends = [s.center + s.axis * (s.length / 2 + 0.3), s.center - s.axis * (s.length / 2 + 0.3)]
+        tail = "" if not sure else " THRU" if not bool(mesh.contains(ends).any()) else f" x {num(r1(s.length))} DEEP"
+        centre = np.array([r1(v) for v in s.center])
+        f.slots.append(SlotF(ax, across, centre, r1(s.radius * 2) / 2, r1(s.long), f"SLOT {num(r1(s.width))} x {num(r1(s.long))}{tail}",
+                             set(), f"S:slot{j}"))
+    groups: dict[tuple, list] = {}
+    for i, c in enumerate(cyls):
+        ax = _axis_of(np.round(c.axis, 3))
+        if i in in_slot or c.coverage_deg < ROUND_DEG or ax is None:
+            continue
+        o = [a for a in range(3) if a != ax]
+        groups.setdefault((ax, r1(c.center[o[0]]), r1(c.center[o[1]])), []).append(c)
+    for (ax, p, q), cs in groups.items():
+        bosses = sorted((c for c in cs if not c.concave), key=lambda c: -c.radius)
+        holes = sorted((c for c in cs if c.concave), key=lambda c: c.radius)
+        parts = [f"Ø{num(r1(c.diameter))}" for c in bosses]
+        for n, c in enumerate(holes):
+            parts.append(f"Ø{num(r1(c.diameter))}{depth(c)}" if n == 0 else f"C'BORE Ø{num(r1(c.diameter))} x {num(r1(c.length))}")
+        widest = max(cs, key=lambda c: c.radius)
+        centre = widest.center.copy()
+        o = [a for a in range(3) if a != ax]
+        centre[o[0]], centre[o[1]] = p, q
+        f.rounds.append(Round(ax, centre, r1(widest.diameter) / 2, r1(holes[-1].diameter) / 2 if holes else 0.0, ", ".join(parts),
+                              set(), f"S:round{len(f.rounds)}"))
+    least = max(2.0, 0.0005 * float(mesh.area))                   # a flat patch smaller than this is a facet, not a level
+    round_tris = np.zeros(len(mesh.faces), dtype=bool)            # the strips of a hole's wall are flat and square to an
+    for c in cyls:                                                # axis where they cross it: they are not levels
+        round_tris[c.tris] = True
+    areas: dict[tuple[int, float], float] = {}
+    for tris, normal, area in zip(mesh.facets, mesh.facets_normal, mesh.facets_area):
+        ax = _axis_of(normal)
+        if ax is None or area < least or round_tris[tris].mean() > 0.5:
+            continue
+        v = mesh.vertices[np.unique(mesh.faces[tris])]
+        at = round(float(v[:, ax].mean()), 2)
+        if _owner(f, ax, at, v, slack=0.15) is None:
+            areas[(ax, at)] = areas.get((ax, at), 0.0) + float(area)
+    f.levels = [Level(ax, at, area, set()) for (ax, at), area in sorted(areas.items())]
+    return f
 
 
 def _features(model: LoadedModel) -> Features:
@@ -281,27 +376,7 @@ def _features(model: LoadedModel) -> Features:
     for (ax, at), fids in sorted(level_faces.items()):
         free: list[int] = []
         for fid in fids:
-            v = verts(fid)
-            owner = None
-            for r in f.rounds:
-                if r.axis != ax:
-                    continue
-                o = [a for a in range(3) if a != ax]
-                if float(np.hypot(v[:, o[0]] - r.centre[o[0]], v[:, o[1]] - r.centre[o[1]]).max()) <= r.bore + 0.02:
-                    owner = r                                         # a counterbore's step, a blind hole's bottom
-                                                                      # (a boss's end face is wider: it stays a level)
-                    break
-            if owner is None:
-                for s in f.slots:
-                    width_axis = next(a for a in range(3) if a not in (s.axis, s.across))
-                    if (ax == width_axis and abs(abs(at - s.centre[ax]) - s.radius) < 0.03
-                            and float(np.abs(v[:, s.across] - s.centre[s.across]).max()) <= s.long / 2 + 0.05):
-                        owner = s                                     # one of the slot's two flat sides
-                        break
-                    if ax == s.axis and float(np.abs(v[:, s.across] - s.centre[s.across]).max()) <= s.long / 2 + 0.02 \
-                            and float(np.abs(v[:, width_axis] - s.centre[width_axis]).max()) <= s.radius + 0.02:
-                        owner = s                                     # a blind slot's floor
-                        break
+            owner = _owner(f, ax, at, verts(fid))
             if owner is not None:
                 owner.faces.add(fid)
                 f.needs[fid] = [owner.key]
@@ -382,14 +457,31 @@ def assign(feats: Features, drawing: Drawing) -> dict[tuple[int, float], tuple[s
 
 def plan_view(feats: Features, drawing: Drawing, key: str, level: str, datum: str = "bl",
               assigned: dict | None = None) -> ViewDims:
-    """The dimensions of one view at one level, not yet placed."""
+    """The dimensions of one view at one level, not yet placed. A view can only hold so many: the least important
+    beyond SIDE_MOST a side and NOTES_MOST notes are left out, and what they would have pinned is not counted."""
+    d = _plan_view(feats, drawing, key, level, datum, assigned)
+    for horizontal in (True, False):
+        side = sorted((x for x in d.linear if x.horizontal == horizontal), key=lambda x: x.rank)
+        for x in side[SIDE_MOST:]:
+            d.linear.remove(x)
+            d.left_out += 1
+            if not any(y.token == x.token for y in d.linear):
+                d.tokens.discard(x.token)
+    for note in d.notes[NOTES_MOST:]:                 # sizes come first in the list, then radii, then angles
+        d.left_out += 1
+        d.tokens.difference_update(note.tokens)
+    del d.notes[NOTES_MOST:]
+    return d
+
+
+def _plan_view(feats: Features, drawing: Drawing, key: str, level: str, datum: str, assigned: dict | None) -> ViewDims:
     view = drawing.views[key]
     assigned = assign(feats, drawing) if assigned is None else assigned
     u0, u1, v0, v1 = view.box
     left, bottom = datum[1] == "l", datum[0] == "b"
     du = (u0 if left else u1) if key != "right" else u0              # the right view is measured from the part's front
     dv = (v0 if bottom else v1) if key != "top" else v0              # and so is the top view
-    d = ViewDims(level, hidden=level == "complex", zero=(du, dv))
+    d = ViewDims(level, hidden=level == "complex", zero=(du, dv), decimals=feats.decimals)
     ua, va = int(np.argmax(np.abs(view.xdir))), int(np.argmax(np.abs(view.ydir)))
     su, sv = float(np.sign(view.xdir[ua])), float(np.sign(view.ydir[va]))
 
@@ -420,18 +512,29 @@ def plan_view(feats: Features, drawing: Drawing, key: str, level: str, datum: st
     by_text: dict[str, list] = {}
     for item in facing:
         by_text.setdefault(item[4], []).append(item)
-    for text, items in sorted(by_text.items()):
+    # with more places than can be labelled along a view, each feature is tagged instead and its place goes in a
+    # table on a second page: A1, A2 ... for the first kind, B1 ... for the next
+    tabled = level in ("standard", "complex") and max(len({round(it[0], 2) for it in facing}),
+                                                       len({round(it[1], 2) for it in facing}), 0) > TABLE_MOST
+    for kind, (text, items) in enumerate(sorted(by_text.items())):
         u, v, hw, hh, _t, _k = max(items, key=lambda it: (it[1], -it[0]))          # the one nearest the top
         a = np.radians(58.0)
         touch = (u + hw * np.cos(a), v + hh * np.sin(a)) if abs(hw - hh) < 1e-9 else (u, v + hh)
-        d.notes.append(Note((float(touch[0]), float(touch[1])), (f"{len(items)} x " if len(items) > 1 else "") + text,
-                            [it[5] for it in items]))
+        label = (f"{len(items)} x " if len(items) > 1 else "") + text
+        if tabled:
+            letter = chr(ord("A") + kind % 26)
+            label = f"{letter}: {label}"
+            for n, it in enumerate(sorted(items, key=lambda it: (-it[1], it[0])), 1):
+                d.tags.append((it[0], it[1], max(it[2], it[3]), f"{letter}{n}"))
+                d.table.append((f"{letter}{n}", abs(it[0] - du), abs(it[1] - dv), text))
+                d.tokens.update((tok(ua, it[0] * su), tok(va, it[1] * sv)))
+        d.notes.append(Note((float(touch[0]), float(touch[1])), label, [it[5] for it in items]))
         d.tokens.update(it[5] for it in items)
     if level == "simple":
         return d
 
-    # ---- where each of them sits, and the levels this view was given
-    for u, v, hw, hh, _text, _key in facing:
+    # ---- where each of them sits (unless the table says), and the levels this view was given
+    for u, v, hw, hh, _text, _key in facing if not tabled else []:
         add(True, u, tok(ua, u * su), v - hh, 1.0)
         add(False, v, tok(va, v * sv), u + hw, 1.0)
     mine: dict[int, list[Level]] = {}

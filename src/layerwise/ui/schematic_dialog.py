@@ -208,13 +208,27 @@ class SchematicDialog(QDialog):
                 b.setChecked(self.levels[view] == level)
         sheet = self.dims()
         done, total = dimensions.defined(self.model, sheet)
-        self.lbl_score.setText(f"The dimensions pin down <b>{done} of {total}</b> faces"
-                               + (": the whole part." if done == total else "."))
+        if total:
+            self.lbl_score.setText(f"The dimensions pin down <b>{done} of {total}</b> faces"
+                                   + (": the whole part." if done == total else "."))
+        else:                                        # a mesh: no faces to count, and its sizes are fitted
+            self.lbl_score.setText("Read from a mesh: holes and levels are fitted to its facets, to 0.1 mm.")
+        self.bar.setVisible(bool(total))
         self.bar.setMaximum(max(total, 1))
         self.bar.setValue(done)
         beyond = dimensions.features(self.model).beyond
-        self.lbl_beyond.setText(f"{beyond} curved or freeform face{'s' if beyond != 1 else ''} cannot be dimensioned yet." if beyond else "")
-        self.lbl_beyond.setVisible(bool(beyond))
+        said = [f"{beyond} curved or freeform face{'s' if beyond != 1 else ''} cannot be dimensioned yet."] if beyond else []
+        tabled = [v for v in dimensions.VIEW_KEYS if sheet[v].table]
+        if tabled:
+            said.append(f"Too many holes to label in the {' and '.join(tabled)} view: each is tagged, and a table on page 2 "
+                        "gives where it is.")
+        crowded = [v for v in dimensions.VIEW_KEYS if sheet[v].left_out]
+        if crowded:
+            n = sum(sheet[v].left_out for v in crowded)
+            said.append(f"{n} lesser dimension{'s' if n != 1 else ''} would not fit in the {' and '.join(crowded)} view and "
+                        f"{'were' if n != 1 else 'was'} left out.")
+        self.lbl_beyond.setText(" ".join(said))
+        self.lbl_beyond.setVisible(bool(said) or bool(crowded))
         self._draw_preview()
 
     def _draw_preview(self) -> None:

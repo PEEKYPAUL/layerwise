@@ -1181,16 +1181,14 @@ class MainWindow(QMainWindow):
             return None
         if self.checks_held:
             self.run_simulation()                    # the notes box lists each check's verdict
-        ask = path is None                           # from the menu: the picker for a STEP part, the save box for a mesh
-        lines = None
-        if self.model.kind == "brep":
-            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-            try:
-                lines = drawing.make(self.model)
-            except Exception:                        # the kernel could not project it: the pictures still can
-                lines = None
-            finally:
-                QApplication.restoreOverrideCursor()
+        ask = path is None                           # from the menu: the picker, or the save box when only pictures can be made
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            lines = drawing.make(self.model)         # a STEP part from the kernel, a mesh from its facets
+        except Exception:                            # neither could project it: the pictures still can
+            lines = None
+        finally:
+            QApplication.restoreOverrideCursor()
         front = lines.front if lines is not None else drawing.CUBE_FRONT
         frames = drawing.frames(front)
         vp = self.viewport

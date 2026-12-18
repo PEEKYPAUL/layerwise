@@ -51,7 +51,13 @@ def general(path: Path) -> None:
     check("each level says at least as much as the one before", scores == sorted(scores) and counts == sorted(counts),
           f"defined {scores}, dimensions {counts}")
     done, total = dm.defined(model, sheets["complex"])
-    check("complex pins every face but the ones nothing can pin yet", done == total - feats.beyond, f"{done} of {total}, {feats.beyond} beyond")
+    left_out = sum(v.left_out for v in sheets["complex"].values())
+    check("complex pins every face but the ones nothing can pin yet (or that a full view had no room for)",
+          done == total - feats.beyond if not left_out else total - feats.beyond - 2 * left_out - 4 <= done < total - feats.beyond,
+          f"{done} of {total}, {feats.beyond} beyond, {left_out} left out")
+    check("no view holds more than it can show", all(sum(x.horizontal for x in v.linear) <= dm.SIDE_MOST
+                                                     and sum(not x.horizontal for x in v.linear) <= dm.SIDE_MOST
+                                                     and len(v.notes) <= dm.NOTES_MOST for v in sheets["complex"].values()))
     seen: dict[str, str] = {}
     twice = []
     real = True
@@ -98,7 +104,7 @@ def main() -> int:
     if not parts:
         print("The test parts are missing. Make them first: python tests/models/make_test_models.py")
         return 1
-    for path in [*samples.sample_paths(), *parts]:
+    for path in [*samples.sample_paths(), *parts, *sorted(MODELS.glob("*.stl"))]:
         print(path.name)
         general(path)
 
@@ -138,6 +144,71 @@ def main() -> int:
     plate = check_schematic.blind_plate()
     notes = notes_of(sheet_at(plate, drawing.make(plate), "simple"))
     check("ten blind holes read as blind, with their depth", notes == {"10 x Ø10 x 3 DEEP"}, str(notes))
+
+    print("a mesh against its STEP twin")
+    import tempfile
+    twins = [(MODELS / f"dfam_test_{n}.stl", MODELS / f"dfam_test_{n}.step") for n in ("holes", "draft")]   # the same shape twice
+    for n in ("mounting_plate", "cable_clip"):                       # and two samples saved as STL, as the app would
+        step = by[f"{n}.step"]
+        stl = Path(tempfile.mkdtemp(prefix="layerwise_twin_")) / f"{n}.stl"
+        load_model(step).mesh.export(str(stl))
+        twins.append((stl, step))
+    for stl, step in twins:
+        name = stl.stem
+        a, b = load_model(stl), load_model(step)
+        da, db = drawing.make(a), drawing.make(b)
+        if not np.allclose(da.front, db.front):
+            print(f"  --   {name}: the two were given different fronts, not compared")
+            continue
+        sa, sb = sheet_at(a, da, "standard"), sheet_at(b, db, "standard")
+        fig = lambda s: {k: sorted(dm.num(round(x.value, 1)) for x in v.linear) for k, v in s.items()}      # noqa: E731
+        check(f"{name}: the STL gives the notes and the figures of the STEP at standard", notes_of(sa) == notes_of(sb) and fig(sa) == fig(sb),
+              f"{sorted(notes_of(sa))} {fig(sa)} against {sorted(notes_of(sb))} {fig(sb)}")
+    step = by["enclosure.step"]                                      # thin walls: the mesh fit misses its short slots
+    stl = Path(tempfile.mkdtemp(prefix="layerwise_twin_")) / "enclosure.stl"
+    load_model(step).mesh.export(str(stl))
+    a, b = load_model(stl), load_model(step)
+    sa, sb = sheet_at(a, drawing.make(a), "standard"), sheet_at(b, drawing.make(b), "standard")
+    figs = lambda s: {dm.num(round(x.value, 1)) for v in s.values() for x in v.linear}      # noqa: E731
+    check("where a mesh cannot find a feature (the short slots) it makes no note of it, and still measures the window",
+          notes_of(sa) <= notes_of(sb) and {"12", "42", "62"} <= figs(sa), f"{sorted(notes_of(sa) - notes_of(sb))} {sorted(figs(sa))}")
+    print(stl.name + " (a mesh)")
+    general(stl)                                                   # and every figure it does give is to something there
+    mesh = load_model(MODELS / "dfam_test_holes.stl")
+    check("a mesh has no faces to count", dm.defined(mesh, sheet_at(mesh, drawing.make(mesh), "complex")) == (0, 0))
+
+    print("the hole table")
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
+    from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+    from layerwise.model.loader import model_from_shape
+    xs = [8, 15, 23, 31, 38, 46, 55, 61, 70, 77, 84, 92, 99, 106]
+    ys = [10, 52, 27, 44, 16, 58, 33, 12, 49, 22, 38, 55, 29, 41]
+
+    def drilled(n: int):
+        shape = BRepPrimAPI_MakeBox(115.0, 65.0, 5.0).Shape()
+        for i in range(n):
+            shape = BRepAlgoAPI_Cut(shape, BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(xs[i], ys[i], -1), gp_Dir(0, 0, 1)), 2.0 + i % 2, 7.0).Shape()).Shape()
+        return model_from_shape(Path("drilled.step"), shape)
+
+    few = drilled(10)
+    top = sheet_at(few, drawing.make(few), "standard")["top"]
+    check("ten scattered holes are still measured along the view", not top.table and sum(x.rank == 1 for x in top.linear) == 20)
+    many = drilled(14)
+    dmany = drawing.make(many)
+    sheet = sheet_at(many, dmany, "standard")
+    top = sheet["top"]
+    check("fourteen go in a table: each tagged, none measured along the view", len(top.table) == 14 and len(top.tags) == 14
+          and not any(x.rank == 1 for x in top.linear), f"{len(top.table)} rows, {sum(x.rank == 1 for x in top.linear)} along the view")
+    check("the two sizes are lettered A and B", {n.text for n in top.notes} == {"A: 7 x Ø4 THRU", "B: 7 x Ø6 THRU"}, str({n.text for n in top.notes}))
+    rows = {(round(x, 2), round(y, 2)): (tag, what) for tag, x, y, what in top.table}
+    check("the table gives each hole's place from the datum", rows.get((8.0, 10.0), ("", ""))[1] == "Ø4 THRU" and rows.get((106.0, 41.0), ("", ""))[1] == "Ø6 THRU"
+          and len(rows) == 14, str(sorted(rows)[:3]))
+    check("and that counts: the sheet pins every face", dm.defined(many, sheet)[0] == dm.defined(many, sheet)[1])
+    other = sheet_at(many, dmany, "standard", "tr")["top"]
+    back = {tag: (x, y) for tag, x, y, _w in other.table}
+    check("from the right the table's X is the rest of the way across (a top view's Y is always from the front)",
+          all(abs(x + back[tag][0] - 115.0) < 1e-6 and abs(y - back[tag][1]) < 1e-6 for tag, x, y, _w in top.table))
 
     print("turned")
     model = load_model(by["bracket.step"])

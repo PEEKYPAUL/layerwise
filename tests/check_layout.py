@@ -51,7 +51,7 @@ def laid_out(model, d, levels: dict[str, str], datum: str, measure) -> list[str]
             wrong.append(f"{key}: {dimlayout.crossings(placed)} leaders cross")
         drawn = [t.s for t in placed.texts]
         for x in dims[key].linear:
-            if dm.num(x.value) not in drawn:
+            if dm.num(round(x.value, dims[key].decimals)) not in drawn:
                 wrong.append(f"{key}: the figure {dm.num(x.value)} is missing")
         for n in dims[key].notes:
             if not all(part in " ".join(drawn) for part in n.text.split(", ")):
@@ -100,7 +100,7 @@ def main() -> int:
 
     print("every part, every level")
     sheets = 0
-    for path in [*samples.sample_paths(), *parts]:
+    for path in [*samples.sample_paths(), *parts, *sorted(MODELS.glob("*.stl"))]:
         model = load_model(path)
         d = drawing.make(model)
         wrong: list[str] = []
@@ -132,6 +132,34 @@ def main() -> int:
     check("and their sixteen positions fit without touching", not wrong, "; ".join(wrong[:4]))
     blind = check_schematic.blind_plate()
     check("an upright plate seen from behind lays out too", not laid_out(blind, drawing.make(blind), {k: "complex" for k in dm.VIEW_KEYS}, "bl", measure))
+
+    print("the hole table")
+    import check_dimensions                                    # its scattered-holes plate
+    shape = BRepPrimAPI_MakeBox(115.0, 65.0, 5.0).Shape()
+    xs = [8, 15, 23, 31, 38, 46, 55, 61, 70, 77, 84, 92, 99, 106]
+    ys = [10, 52, 27, 44, 16, 58, 33, 12, 49, 22, 38, 55, 29, 41]
+    for i in range(14):
+        shape = BRepAlgoAPI_Cut(shape, BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(xs[i], ys[i], -1), gp_Dir(0, 0, 1)), 2.0 + i % 2, 7.0).Shape()).Shape()
+    drilled = model_from_shape(Path("drilled.step"), shape)
+    dd = drawing.make(drilled)
+    wrong = laid_out(drilled, dd, {k: "complex" for k in dm.VIEW_KEYS}, "bl", measure)
+    check("a plate with fourteen scattered holes lays out clean with its tags", not wrong, "; ".join(wrong[:4]))
+    dims = dm.plan(drilled, dd, {k: "standard" for k in dm.VIEW_KEYS})
+    _scale, laid, _split = schematic.arrange(dd, dims, measure)
+    check("every hole has its tag drawn beside it", sorted(t.s for t in laid["top"][2].tags) == sorted(tag for tag, *_r in dims["top"].table)
+          and len(laid["top"][2].tags) == 14)
+    import tempfile as _tf
+    from PIL import Image as _Image
+    from PySide6.QtPdf import QPdfDocument as _Doc
+    white = io.BytesIO()
+    _Image.new("RGB", (400, 300), (255, 255, 255)).save(white, "PNG")
+    two = Path(_tf.mkdtemp(prefix="layerwise_table_")) / "drilled.pdf"
+    schematic.build_schematic(two, drilled, PrinterProfile(), {}, ALL_RULES, {"iso": white.getvalue()}, dd, dims)
+    doc2 = _Doc(None)
+    doc2.load(str(two))
+    page1, page2 = (doc2.getAllText(i).text() if doc2.pageCount() > i else "" for i in (0, 1))
+    check("its PDF has a second page with the table", doc2.pageCount() == 2 and "HOLE TABLE" in page2 and "A1" in page2 and "B7" in page2
+          and "HOLE TABLE ON PAGE 2" in page1, f"{doc2.pageCount()} pages")
 
     print("the file")
     tmp = Path(tempfile.mkdtemp(prefix="layerwise_layout_"))

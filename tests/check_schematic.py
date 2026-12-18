@@ -186,14 +186,27 @@ def main() -> int:
     print("a mesh")
     stl = next(iter(sorted(MODELS.glob("*.stl"))), None)
     if stl is not None:
-        mesh = load_model(stl)
-        check("has no line views", drawing.make(mesh) is None)
+        for stl in sorted(MODELS.glob("*.stl")):
+            mesh = load_model(stl)
+            d = drawing.make(mesh)
+            ok = d is not None and not d.exact and third_angle(d)
+            fits, why = views_fit(mesh, d) if ok else (False, "no views")
+            check(f"{stl.name}: line views read off its facets, in line and filling its outline", ok and fits, why)
+        mesh = load_model(MODELS / "dfam_test_holes.stl")
+        d, twin = drawing.make(mesh), drawing.make(load_model(MODELS / "dfam_test_holes.step"))
+        same = all(abs(drawing.length(d.views[k].visible) - drawing.length(twin.views[k].visible)) < 0.03 * drawing.length(twin.views[k].visible) + 1.0
+                   and len(d.views[k].marks) == len(twin.views[k].marks) and len(d.views[k].axes) == len(twin.views[k].axes)
+                   for k in d.views)
+        check("the holes part as a mesh draws the same visible line and centre lines as its STEP twin", same,
+              str({k: (round(drawing.length(d.views[k].visible)), round(drawing.length(twin.views[k].visible))) for k in d.views}))
+        check("and its counterbores are found as hidden edges", drawing.length(d.views["front"].hidden) > 10.0)
         buf = io.BytesIO()
         from PIL import Image
         Image.new("RGB", (400, 300), (255, 255, 255)).save(buf, "PNG")
         out = tmp / "mesh.pdf"
         schematic.build_schematic(out, mesh, PrinterProfile(), {}, ALL_RULES, {k: buf.getvalue() for k in schematic.VIEW_ORDER})
-        check("and its sheet is still written from pictures", out.stat().st_size > 2000)
+        check("its sheet can still be written from pictures", out.stat().st_size > 2000)
+        check("and is written from its lines", *sheet_written(mesh, d, tmp, "mesh_lines"))
 
     del app
     print("all good" if not FAILED else f"{len(FAILED)} FAILED: " + "; ".join(FAILED))
