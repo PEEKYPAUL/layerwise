@@ -175,6 +175,14 @@ def main() -> int:
     check("the back hides nothing: an edge straight behind a visible one is not counted", seen_from["back"] < 1.0,
           f"{seen_from['back']:.1f} mm hidden")
 
+    print("the view cube, the view buttons and the sheet")
+    from layerwise.ui import viewcube, viewport
+    cube = {label.lower(): normal for label, normal, _up in viewcube.FACES}
+    check("the sheet's front is the cube's FRONT face", close(drawing.CUBE_FRONT, cube["front"], 1e-9))
+    check("every view button takes its side from the cube (Front and Back were once swapped)",
+          all(close(viewport.CUBE_SIDES[k][0], cube[k], 1e-9) for k in ("top", "front", "back", "left", "right"))
+          and not close(viewport.CUBE_SIDES["front"][0], viewport.CUBE_SIDES["back"][0], 1e-9))
+
     print("a mesh")
     stl = next(iter(sorted(MODELS.glob("*.stl"))), None)
     if stl is not None:

@@ -497,11 +497,11 @@ docs/ROADMAP.md     where the app goes next: the Scan and fix wizard, phased
 
 ## Status and next steps
 
-As of 18/12/2026 (0.6.19 in source; 0.6.18 is the version installed on Paul's work PC): all ten checks, the orientation tools, reports, themes,
+As of 18/12/2026 (0.6.20 in source; 0.6.18 is the version installed on Paul's work PC): all ten checks, the orientation tools, reports, themes,
 view cube, the hover tips with the cheat-sheet pictures, View > UI size, licensing, the Licence Maker, the G-code
 preview (with the slicing engine inside the installer) and now Scan and fix for holes are built and verified on the
 ten generated test parts; everything up to 0.5.15 on real parts too.
-The newest releases (0.6.12 to 0.6.19) are in the middle of this section, not at its end: search for the number.
+The newest releases (0.6.12 to 0.6.20) are in the middle of this section, not at its end: search for the number.
 Read down for each release. Where the app goes next is in [docs/ROADMAP.md](docs/ROADMAP.md): phase 0 (the B-rep
 solid kept on the loaded model, rebuilt after an edit, written back to STEP) and phase 1 (the wizard with the hole
 fixes) both landed on 23/10/2026, phase 2 (the fillet fixes, 0.5.1) and phase 3 (draft straightening, 0.5.2) on
@@ -793,8 +793,18 @@ read back) and by sheets exported from the window for a prismatic part, a fillet
 mesh; `--schematic PATH` is the app's smoke flag for it. My calls, Paul's verdict owed: hidden edges are always
 drawn; the line colours and widths; the isometric left as a picture. Not done here and still on the plan
 (phases 2 to 5): the dimensions beyond the overall sizes, the cards to choose their depth, line views for meshes.
-Found and left for Paul to decide: the Front and Back buttons are swapped against the view cube. Not yet timed
+Found here and fixed in 0.6.20: the Front and Back buttons are swapped against the view cube. Not yet timed
 on a freeform part of several hundred faces (the trims live on the work PC).
+
+0.6.20 (18/12/2026, Paul: "Fix the buttons"): the Front and Back view buttons agree with the view cube. The
+cube's FRONT face is the -Y side, where the printer's door is, but the Front button, View > Front and key 3 put
+the camera on the +Y side and showed the part from behind, and Back showed the front. The six named views are
+now read from the cube's own table of faces (`viewport.CUBE_SIDES`, built from `viewcube.FACES`), so a button
+and the cube cannot disagree again. The DfAM overview document is put right by the same change: its Front and
+Back pictures had been carrying each other's label. Top, Left, Right, From below and the isometric are as they
+were. Proven in the window (each of the five buttons and both menu items leaves the camera on the side the cube
+names) and held by two more checks in `tests\check_schematic.py`. Left as it is: the plain isometric still looks
+from the back right corner, as it always has; the schematics sheet's own isometric looks from the front right.
 
 First real part (20/10/2026, a 35k-triangle STL): the installed 0.1.0 sat at "operation 10" for ever. The frozen
 build was missing the `embreex` package metadata that its import reads, so trimesh fell back without a word to its

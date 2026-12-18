@@ -18,8 +18,12 @@ from layerwise.ui.gizmos import LayOnFaceGizmo, RotateGizmo
 from layerwise.ui.hover_tip import HoverTip
 from layerwise.ui.transform_panel import TransformPanel
 from layerwise.ui.preview_overlay import LayerSlider, Legend
-from layerwise.ui.viewcube import ViewCube
+from layerwise.ui.viewcube import FACES, ViewCube
 from layerwise.slicer import gcode
+
+# The six named sides a view button can ask for, taken from the view cube's own faces: name -> (the side the
+# camera sits on, which way is up). One table for both, so a button and the cube cannot disagree.
+CUBE_SIDES = {label.lower(): (normal, up) for label, normal, up in FACES}
 
 SEVERITY_RGB = {
     int(Severity.SUPPORT): brand.hex_to_rgb01(brand.SUPPORT),
@@ -754,17 +758,18 @@ class Viewport(QWidget):
         self.plotter.render()
 
     def view_from(self, which: str) -> None:
-        views = {
-            "iso": self.plotter.view_isometric,
-            "top": self.plotter.view_xy,
-            "front": lambda: self.plotter.view_xz(negative=True),
-            "back": self.plotter.view_xz,
-            "right": self.plotter.view_yz,
-            "left": lambda: self.plotter.view_yz(negative=True),
-            "under": lambda: self.plotter.view_vector((1.0, -1.0, -0.8), viewup=(0.0, 0.0, 1.0)),
-        }
-        views.get(which, self.plotter.view_isometric)()
-        if which in ("iso", "under"):
+        """Look at the model from a named view: one of the view cube's sides (top, front, back, left, right),
+        "under" (from below, at an angle) or the isometric. Until 0.6.20 Front and Back were each other's view:
+        the Front button put the camera behind the part (+Y) while the cube's FRONT is the -Y side, so the
+        report's Front and Back pictures carried each other's label too."""
+        side = CUBE_SIDES.get(which)
+        if side is not None:
+            self.plotter.view_vector(side[0], viewup=side[1])
+        elif which == "under":
+            self.plotter.view_vector((1.0, -1.0, -0.8), viewup=(0.0, 0.0, 1.0))
+            self.plotter.camera.up = (0, 0, 1)
+        else:
+            self.plotter.view_isometric()
             self.plotter.camera.up = (0, 0, 1)
         self._frame()
         self.plotter.render()
