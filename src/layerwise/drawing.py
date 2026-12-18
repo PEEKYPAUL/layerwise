@@ -65,6 +65,29 @@ class Drawing:
     views: dict[str, View]
 
 
+def exact_bounds(model: LoadedModel) -> tuple[np.ndarray, np.ndarray]:
+    """The solid's own bounding box, (lo, hi). The mesh of a round part stops a few hundredths short of the true
+    edge (a Ø108 flange measured 107.97 across its facets), and a drawing must say 108. A mesh's is its own."""
+    if "exact_bounds" not in model.cache:
+        lo, hi = (np.asarray(b, dtype=float) for b in model.bounds)
+        if model.kind == "brep" and model.shape is not None:
+            try:
+                from OCP.Bnd import Bnd_Box
+                from OCP.BRepBndLib import BRepBndLib
+
+                from layerwise.model.step_loader import _static
+                box = Bnd_Box()
+                _static(BRepBndLib, "AddOptimal")(model.shape, box, False, False)
+                a, b = box.CornerMin(), box.CornerMax()
+                elo, ehi = np.array([a.X(), a.Y(), a.Z()]), np.array([b.X(), b.Y(), b.Z()])
+                if np.all(np.abs(elo - lo) < 0.5) and np.all(np.abs(ehi - hi) < 0.5):      # the same box, only truer
+                    lo, hi = elo, ehi
+            except Exception:                          # the kernel would not say: the mesh's box will do
+                pass
+        model.cache["exact_bounds"] = (np.round(lo, 4) + 0.0, np.round(hi, 4) + 0.0)
+    return model.cache["exact_bounds"]
+
+
 def frames(front=CUBE_FRONT) -> dict[str, tuple[np.ndarray, np.ndarray]]:
     """The three views of a third-angle sheet round one front: view key -> (eye, paper X)."""
     f = np.asarray(front, dtype=float)
@@ -230,7 +253,7 @@ def make(model: LoadedModel) -> Drawing | None:
     """The three line views of a STEP model as it sits, or None for a mesh (no solid to project)."""
     if model.kind != "brep" or model.shape is None:
         return None
-    lo, hi = np.asarray(model.bounds, dtype=float)
+    lo, hi = exact_bounds(model)
     deflection = max(0.01, float(np.linalg.norm(hi - lo)) / 20000.0)
     sides: dict[tuple, tuple] = {}
 

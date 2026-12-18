@@ -9,7 +9,7 @@ from PySide6.QtCore import QSettings, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QAction, QDragEnterEvent, QDropEvent, QKeySequence, QShortcut
 from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMainWindow, QMessageBox, QProgressDialog, QSplitter
 
-from layerwise import APP_NAME, __version__, brand, drawing, licence, report, schematic
+from layerwise import APP_NAME, __version__, brand, dimensions, drawing, licence, report, schematic
 from layerwise.model import LoadedModel, SUPPORTED_EXTENSIONS, load_model
 from layerwise.model.loader import FILE_FILTER
 from layerwise.rules import ALL_RULES, Finding, PrinterProfile, RuleResult
@@ -1166,12 +1166,15 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"{fmt.upper()} written to {path}")
         return path
 
-    def export_schematic(self, path: str | Path | None = None) -> Path | None:
+    def export_schematic(self, path: str | Path | None = None, levels: dict[str, str] | None = None,
+                         datum: str = "bl") -> Path | None:
         """Create Schematics PDF: a one-page drawing sheet (schematic.py). A STEP part's top, front and right
         views are line drawings projected by the kernel (drawing.py) and only its isometric is a picture. A
         mesh's four views are all pictures, captured plain on white with the plate hidden and a parallel camera,
         so the silhouettes measure true. Either way the views are the third-angle set round one front, so they
-        line up; the viewport is put back afterwards."""
+        line up; the viewport is put back afterwards. `levels` is how much each line view is dimensioned (view
+        key -> outline, simple, standard or complex; the suggested level where a view is not named) and `datum`
+        the corner the positions are measured from."""
         if self.model is None:
             QMessageBox.information(self, APP_NAME, "Open a model first.")
             return None
@@ -1229,7 +1232,10 @@ class MainWindow(QMainWindow):
             plotter.camera_position = camera_before
             plotter.render()
         try:
-            schematic.build_schematic(path, self.model, self.panel.profile(), self.results, ALL_RULES, views, lines)
+            dims = None
+            if lines is not None:
+                dims = dimensions.plan(self.model, lines, {**dimensions.suggest(self.model, lines, datum), **(levels or {})}, datum)
+            schematic.build_schematic(path, self.model, self.panel.profile(), self.results, ALL_RULES, views, lines, dims, datum)
         except Exception as exc:
             QMessageBox.critical(self, APP_NAME, f"Could not write {path.name}:\n\n{exc}")
             return None

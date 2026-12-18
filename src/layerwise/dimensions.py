@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from layerwise.drawing import FACE_ON, ROUND_DEG, Drawing, View
+from layerwise.drawing import FACE_ON, ROUND_DEG, Drawing, View, exact_bounds
 from layerwise.model import LoadedModel
 
 LEVELS = ("outline", "simple", "standard", "complex")
@@ -143,6 +143,7 @@ class ViewDims:
     notes: list[Note] = field(default_factory=list)
     hidden: bool = False                          # draw the hidden edges with this level
     tokens: set[str] = field(default_factory=set)
+    zero: tuple[float, float] = (0.0, 0.0)        # the datum on paper (model mm): what every position is measured from
 
     @property
     def count(self) -> int:
@@ -168,7 +169,7 @@ def features(model: LoadedModel) -> Features:
 def _features(model: LoadedModel) -> Features:
     from layerwise.rules import geometry
     mesh = model.mesh
-    lo, hi = (np.asarray(b, dtype=float) for b in model.bounds)
+    lo, hi = exact_bounds(model)
     f = Features(lo, hi)
     tri_face = model.face_ids
     verts_of: dict[int, np.ndarray] = {}
@@ -388,7 +389,7 @@ def plan_view(feats: Features, drawing: Drawing, key: str, level: str, datum: st
     left, bottom = datum[1] == "l", datum[0] == "b"
     du = (u0 if left else u1) if key != "right" else u0              # the right view is measured from the part's front
     dv = (v0 if bottom else v1) if key != "top" else v0              # and so is the top view
-    d = ViewDims(level, hidden=level == "complex")
+    d = ViewDims(level, hidden=level == "complex", zero=(du, dv))
     ua, va = int(np.argmax(np.abs(view.xdir))), int(np.argmax(np.abs(view.ydir)))
     su, sv = float(np.sign(view.xdir[ua])), float(np.sign(view.ydir[va]))
 

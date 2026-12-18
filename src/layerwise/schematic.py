@@ -1,14 +1,18 @@
 """The schematics PDF: a one-page A4 landscape drawing sheet of the part as it sits (Paul, 09/12/2026).
 
 Third-angle layout: TOP above FRONT on the left, RIGHT beside FRONT, ISOMETRIC top right. The three orthographic
-views share one paper scale (stated in the title block) and carry overall dimensions in mm. A STEP part is drawn
-as lines (drawing.py, 18/12/2026): the kernel's visible edges thick, its hidden edges dashed, the seams of fillets
-thin, and a centre line on every hole, boss and slot, all as vectors. A mesh has no solid to project, so its three
-views are still pictures, measured off the part's silhouette in each capture; the isometric is a picture for both.
-The title block names the part, the date and the printer profile; the notes
-box lists each check's verdict. Drawn with QPainter straight onto a QPdfWriter. The layout is worked out in
-millimetres and converted to device pixels at the writer's resolution; the painter itself is NOT scaled, because
-text drawn through a scaled painter is hinted at its tiny nominal size first (the full stops vanished).
+views share one paper scale (stated in the title block). A STEP part is drawn as lines (drawing.py): the kernel's
+visible edges thick, the seams of fillets thin, a centre line on every hole, boss and slot, and its hidden edges
+dashed when the view's level asks for them. Its dimensions are worked out by dimensions.py at the level chosen for
+each view and placed by dimlayout.py; the room they need sets the scale, which is taken down to the next ordinary
+drawing scale (1:1, 1:1.5, 1:2 ...). A mesh has no solid to project, so its three views are still pictures with
+the overall sizes, measured off the part's silhouette in each capture; the isometric is a picture for both.
+The title block names the part, the date and the printer profile; the notes box lists each check's verdict.
+
+Everything is drawn with QPainter in millimetres through `_Sheet`, onto a QPdfWriter for the file and onto a
+QImage for the picker's preview and its cards, so what is chosen is what is written. The painter itself is NOT
+scaled, because text drawn through a scaled painter is hinted at its tiny nominal size first (the full stops
+vanished).
 """
 from __future__ import annotations
 
@@ -18,7 +22,8 @@ from pathlib import Path
 
 import numpy as np
 
-from layerwise import APP_NAME, __version__, brand
+from layerwise import APP_NAME, __version__, brand, dimlayout
+from layerwise.dimensions import DATUMS, ViewDims, defined, num
 from layerwise.drawing import Drawing, View
 from layerwise.model import LoadedModel
 from layerwise.report import SEVERITY_LABEL
@@ -28,16 +33,20 @@ SHEET_W, SHEET_H = 297.0, 210.0                        # A4 landscape, mm
 MARGIN = 8.0
 STRIP_H = 26.0                                         # title block + notes along the bottom
 TITLE_W = 112.0
+PAD, LABEL_ROOM, DIM_ROOM = 5.0, 7.0, 13.0             # inside a cell: its edge, the view's name, a picture's two sizes
 VIEW_ORDER = ("top", "front", "right", "iso")
-# view key -> (horizontal dimension axis, vertical dimension axis), as indices into model.size
+# view key -> (horizontal dimension axis, vertical dimension axis), as indices into model.size (the picture views)
 DIMS = {"top": (0, 1), "front": (0, 2), "right": (1, 2)}
 LABELS = {"top": "TOP", "front": "FRONT", "right": "RIGHT", "iso": "ISOMETRIC"}
 # the line views: colour, and width in mm of paper (thick for the outline, thin for the rest, as on any drawing)
-INK, HIDDEN, SMOOTH, CENTRE = "#16224A", "#7D879B", "#A7AEBB", "#4A4F57"
-W_VISIBLE, W_HIDDEN, W_THIN = 0.35, 0.18, 0.13
+INK, HIDDEN, SMOOTH, CENTRE, DIM = "#16224A", "#7D879B", "#A7AEBB", "#4A4F57", "#4A4F57"
+W_VISIBLE, W_HIDDEN, W_THIN, W_DIM = 0.35, 0.18, 0.13, 0.18
 DASHES = (2.0, 1.0)                                     # hidden edges: mm of dash, mm of gap
 CHAIN = (4.0, 0.8, 0.8, 0.8)                            # centre lines: long dash, gap, short dash, gap
 CENTRE_OVER = 2.0                                       # mm of paper a centre line runs past its feature
+# the ordinary drawing scales (paper mm per model mm), largest first
+SCALES = (10.0, 5.0, 4.0, 3.0, 2.5, 2.0, 1.5, 1.0, 1 / 1.5, 0.5, 0.4, 1 / 3, 0.25, 0.2, 1 / 6, 0.125, 0.1, 1 / 12,
+          1 / 15, 0.05, 0.04, 1 / 30, 0.025, 0.02, 1 / 75, 0.01)
 
 
 def default_path(model: LoadedModel) -> Path:
@@ -58,23 +67,28 @@ def silhouette(png: bytes) -> tuple[np.ndarray, tuple[int, int, int, int] | None
     return img, (int(cols[0]), int(rows[0]), int(cols[-1]) + 1, int(rows[-1]) + 1)
 
 
-class _Sheet:
-    """A QPainter on a QPdfWriter addressed in millimetres."""
+def nice_scale(limit: float) -> float:
+    """The largest ordinary drawing scale that is no bigger than `limit`."""
+    for s in SCALES:
+        if s <= limit + 1e-9:
+            return s
+    return limit
 
-    def __init__(self, path: Path, title: str) -> None:
-        from PySide6.QtCore import QMarginsF
-        from PySide6.QtGui import QPageLayout, QPageSize, QPainter, QPdfWriter
-        self.writer = QPdfWriter(str(path))
-        self.writer.setTitle(title)
-        self.writer.setCreator(f"{APP_NAME} {__version__}")
-        self.writer.setResolution(300)
-        self.writer.setPageLayout(QPageLayout(QPageSize(QPageSize.PageSizeId.A4), QPageLayout.Orientation.Landscape,
-                                              QMarginsF(0, 0, 0, 0)))
-        self.k = self.writer.resolution() / 25.4       # device pixels per mm
-        self.p = QPainter(self.writer)
-        self.p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        self.p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
-        self.p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+
+def scale_text(scale: float) -> str:
+    return f"SCALE {num(scale)}:1" if scale >= 1.0 else f"SCALE 1:{num(1.0 / scale)}"
+
+
+class _Sheet:
+    """A QPainter addressed in millimetres: `k` is the device's pixels per mm."""
+
+    def __init__(self, painter, k: float) -> None:
+        from PySide6.QtGui import QPainter
+        self.p, self.k = painter, k
+        for hint in (QPainter.RenderHint.Antialiasing, QPainter.RenderHint.SmoothPixmapTransform,
+                     QPainter.RenderHint.TextAntialiasing):
+            painter.setRenderHint(hint, True)
+        self._widths: dict[str, float] = {}
 
     def pt(self, x: float, y: float):
         from PySide6.QtCore import QPointF
@@ -101,169 +115,291 @@ class _Sheet:
     def text(self, x: float, y: float, w: float, h: float, flags, s: str) -> None:
         self.p.drawText(self.rect(x, y, w, h), flags, s)
 
+    def measure(self, s: str) -> float:
+        """The width in mm of a dimension figure or note at the height dimlayout places them."""
+        if s not in self._widths:
+            from PySide6.QtGui import QFontMetricsF
+            self._widths[s] = QFontMetricsF(self.font(dimlayout.TH)).horizontalAdvance(s) / self.k
+        return self._widths[s]
 
-def build_schematic(path: str | Path, model: LoadedModel, profile: PrinterProfile, results: dict[str, RuleResult],
-                    rules: list[Rule], views: dict[str, bytes], drawing: Drawing | None = None) -> Path:
-    """`views` holds the captured pictures (PNG bytes by view key). With `drawing` (a STEP part) the top, front
-    and right views are drawn from its lines and only the isometric picture is used."""
+
+def _cells(tx: float = 0.5, ty: float = 0.5) -> tuple[dict[str, tuple[float, float, float, float]], tuple[float, ...]]:
+    """The four cells, the left column taking `tx` of the width and the top row `ty` of the height."""
+    fx0, fy0, fx1, fy1 = MARGIN, MARGIN, SHEET_W - MARGIN, SHEET_H - MARGIN
+    strip_y = fy1 - STRIP_H
+    mid_x = fx0 + (fx1 - fx0) * tx
+    mid_y = fy0 + (strip_y - fy0) * ty
+    cells = {                                          # (x, y, w, h) in mm: third angle, TOP over FRONT
+        "top": (fx0, fy0, mid_x - fx0, mid_y - fy0),
+        "front": (fx0, mid_y, mid_x - fx0, strip_y - mid_y),
+        "right": (mid_x, mid_y, fx1 - mid_x, strip_y - mid_y),
+        "iso": (mid_x, fy0, fx1 - mid_x, mid_y - fy0),
+    }
+    return cells, (fx0, fy0, fx1, fy1, strip_y, mid_x, mid_y)
+
+
+def _avail(cell, dims: bool = False) -> tuple[float, float, float, float]:
+    x, y, w, h = cell
+    x, y, w, h = x + PAD, y + PAD + LABEL_ROOM, w - 2 * PAD, h - 2 * PAD - LABEL_ROOM
+    return (x, y, w - DIM_ROOM, h - DIM_ROOM) if dims else (x, y, w, h)
+
+
+def arrange(drawing: Drawing, dims: dict[str, ViewDims], measure) -> tuple[float, dict[str, tuple], tuple[float, float]]:
+    """The sheet's scale, for each line view (left, top, placed): where its box goes and its dimensions' marks, and
+    how the sheet is split between the cells, (tx, ty) for _cells. The scale is the largest ordinary one at which
+    every view fits its cell with its dimensions round it. The cells are not four equal quarters: a flat part's
+    TOP view is deep and its FRONT view shallow, so the paper is shared in proportion to what each row and column
+    needs, within limits that leave the isometric a fair cell. TOP and FRONT keep one left edge and FRONT and RIGHT
+    one top edge, so the views stay in line."""
+    vw = {v: drawing.views[v] for v in DIMS}
+    cells0, (fx0, fy0, fx1, _fy1, strip_y, _mx, _my) = _cells()
+    total_w, total_h = fx1 - fx0, strip_y - fy0
+    fixed_w, fixed_h = 2 * PAD, 2 * PAD + LABEL_ROOM           # what a cell spends on its edge and its view's name
+    lo, hi = 0.32, 0.68                                        # how unequal the split may get
+    scale = nice_scale(min((total_h * hi - fixed_h) / max(vw["top"].height, 1e-6), (total_h * hi - fixed_h) / max(vw["front"].height, 1e-6),
+                           (total_w * hi - fixed_w) / max(vw["top"].width, 1e-6), (total_w * hi - fixed_w) / max(vw["right"].width, 1e-6),
+                           (total_h - 2 * fixed_h) / max(vw["top"].height + vw["front"].height, 1e-6),
+                           (total_w - 2 * fixed_w) / max(vw["top"].width + vw["right"].width, 1e-6)))
+    placed, m, tx, ty = {}, {}, 0.5, 0.5
+    steps = [s for s in SCALES if s <= scale + 1e-9] or [scale]
+    for n, scale in enumerate(steps):
+        for _settle in range(2):                               # the split moves the room a note has, and so the notes
+            room = {v: (total_w * (tx if v != "right" else 1.0 - tx)) - fixed_w - vw[v].width * scale - 2.0 for v in DIMS}
+            placed = {v: dimlayout.place(vw[v], dims[v], scale, measure, room[v], room[v]) for v in DIMS}
+            m = {"col_l": max(placed["top"].left, placed["front"].left), "col_r": max(placed["top"].right, placed["front"].right),
+                 "row_t": max(placed["front"].top, placed["right"].top), "row_b": max(placed["front"].bottom, placed["right"].bottom)}
+            need_top = vw["top"].height * scale + placed["top"].top + placed["top"].bottom + fixed_h
+            need_row = vw["front"].height * scale + m["row_t"] + m["row_b"] + fixed_h
+            need_col = vw["top"].width * scale + m["col_l"] + m["col_r"] + fixed_w
+            need_right = vw["right"].width * scale + placed["right"].left + placed["right"].right + fixed_w
+            ty = min(hi, max(lo, need_top / (need_top + need_row)))
+            tx = min(hi, max(lo, need_col / (need_col + need_right)))
+        if (need_top <= total_h * ty + 1e-6 and need_row <= total_h * (1.0 - ty) + 1e-6
+                and need_col <= total_w * tx + 1e-6 and need_right <= total_w * (1.0 - tx) + 1e-6) or n == len(steps) - 1:
+            break
+    cells = _cells(tx, ty)[0]
+    av = {v: _avail(cells[v]) for v in DIMS}
+    out = {}
+    for v in DIMS:
+        ax, ay, aw, ah = av[v]
+        w, h = vw[v].width * scale, vw[v].height * scale
+        ml, mr = (m["col_l"], m["col_r"]) if v != "right" else (placed[v].left, placed[v].right)
+        mt, mb = (m["row_t"], m["row_b"]) if v != "top" else (placed[v].top, placed[v].bottom)
+        out[v] = (ax + ml + max(0.0, aw - ml - mr - w) / 2, ay + mt + max(0.0, ah - mt - mb - h) / 2, placed[v])
+    return scale, out, (tx, ty)
+
+
+def paint_sheet(sh: _Sheet, model: LoadedModel, profile: PrinterProfile, results: dict[str, RuleResult], rules: list[Rule],
+                views: dict[str, bytes], drawing: Drawing | None = None, dims: dict[str, ViewDims] | None = None,
+                datum: str = "bl") -> dict:
+    """Draw the whole sheet. Returns what was decided on the way: the scale, and each line view's placement."""
     from PySide6.QtCore import Qt
     from PySide6.QtGui import QColor, QImage
-
-    path = Path(path)
-    sh = _Sheet(path, f"{model.name} schematic")
     p = sh.p
-    try:
-        navy, grey, light = QColor(brand.NAVY), QColor("#4A4F57"), QColor("#9AA0A8")
-        thin, frame_pen, dim_pen = sh.pen(navy, 0.25), sh.pen(navy, 0.6), sh.pen(grey, 0.2)
-        AL = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+    navy, grey, light = QColor(brand.NAVY), QColor("#4A4F57"), QColor("#9AA0A8")
+    thin, frame_pen, dim_pen = sh.pen(navy, 0.25), sh.pen(navy, 0.6), sh.pen(grey, 0.2)
+    AL = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+    AR = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+    lined = drawing is not None and dims is not None
+    laid: dict[str, tuple] = {}
+    scale, split = None, (0.5, 0.5)
+    if lined:
+        scale, laid, split = arrange(drawing, dims, sh.measure)
+    cells, (fx0, fy0, fx1, fy1, strip_y, mid_x, mid_y) = _cells(*split)
 
-        # ---- frame and the strip along the bottom
-        fx0, fy0, fx1, fy1 = MARGIN, MARGIN, SHEET_W - MARGIN, SHEET_H - MARGIN
-        strip_y = fy1 - STRIP_H
-        p.setPen(frame_pen)
-        p.drawRect(sh.rect(fx0, fy0, fx1 - fx0, fy1 - fy0))
-        sh.line(fx0, strip_y, fx1, strip_y)
-        sh.line(fx1 - TITLE_W, strip_y, fx1 - TITLE_W, fy1)
+    # ---- frame, the strip along the bottom, the four cells
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.setPen(frame_pen)
+    p.drawRect(sh.rect(fx0, fy0, fx1 - fx0, fy1 - fy0))
+    sh.line(fx0, strip_y, fx1, strip_y)
+    sh.line(fx1 - TITLE_W, strip_y, fx1 - TITLE_W, fy1)
+    p.setPen(thin)
+    sh.line(mid_x, fy0, mid_x, strip_y)
+    sh.line(fx0, mid_y, fx1, mid_y)
 
-        # ---- the four cells (third angle: TOP over FRONT, RIGHT beside FRONT, ISO top right)
-        mid_x = fx0 + (fx1 - fx0) * 0.5
-        mid_y = fy0 + (strip_y - fy0) * 0.5
-        cells = {                                      # (x, y, w, h) in mm
-            "top": (fx0, fy0, mid_x - fx0, mid_y - fy0),
-            "front": (fx0, mid_y, mid_x - fx0, strip_y - mid_y),
-            "right": (mid_x, mid_y, fx1 - mid_x, strip_y - mid_y),
-            "iso": (mid_x, fy0, fx1 - mid_x, mid_y - fy0),
-        }
-        p.setPen(thin)
-        sh.line(mid_x, fy0, mid_x, strip_y)
-        sh.line(fx0, mid_y, fx1, mid_y)
+    size = np.asarray(model.size, dtype=float)
+    decoded = {v: silhouette(png) for v, png in views.items()}
 
-        size = np.asarray(model.size, dtype=float)
-        decoded = {v: silhouette(png) for v, png in views.items()}
-        PAD, DIM_ROOM, LABEL_ROOM = 5.0, 13.0, 7.0
+    def px_per_mm(v: str) -> float:
+        ax_h, ax_v = DIMS[v]
+        _img, (x0, y0, x1, y1) = decoded[v]
+        return max((x1 - x0) / max(size[ax_h], 1e-6), (y1 - y0) / max(size[ax_v], 1e-6))
 
-        def avail(cell, dims: bool) -> tuple[float, float, float, float]:
-            x, y, w, h = cell
-            x, y, w, h = x + PAD, y + PAD + LABEL_ROOM, w - 2 * PAD, h - 2 * PAD - LABEL_ROOM
-            if dims:
-                w, h = w - DIM_ROOM, h - DIM_ROOM
-            return x, y, w, h
+    # the picture views (a mesh): one paper scale that fits all three in their cells
+    for v in DIMS:
+        if lined or v not in decoded or decoded[v][1] is None:
+            continue
+        img = decoded[v][0]
+        h, w = img.shape[:2]
+        ppm = px_per_mm(v)
+        _ax, _ay, aw, ah = _avail(cells[v], True)
+        k_v = min(aw * ppm / w, ah * ppm / h)
+        scale = k_v if scale is None else min(scale, k_v)
+    if scale is None:
+        scale = 1.0
 
-        def px_per_mm(v: str) -> float:
-            ax_h, ax_v = DIMS[v]
-            _img, (x0, y0, x1, y1) = decoded[v]
-            return max((x1 - x0) / max(size[ax_h], 1e-6), (y1 - y0) / max(size[ax_v], 1e-6))
-
-        # one paper scale (paper mm per model mm) that fits all three orthographic views in their cells
-        scale = None
-        if drawing is not None:
-            for v in DIMS:
-                _ax, _ay, aw, ah = avail(cells[v], True)
-                k_v = min(aw / max(drawing.views[v].width, 1e-6), ah / max(drawing.views[v].height, 1e-6))
-                scale = k_v if scale is None else min(scale, k_v)
-        for v in DIMS:
-            if drawing is not None or v not in decoded or decoded[v][1] is None:
-                continue
-            img = decoded[v][0]
-            h, w = img.shape[:2]
+    def draw_view(v: str) -> None:
+        cx, cy, cw, ch = cells[v]
+        p.setPen(navy)
+        p.setFont(sh.font(3.2, True))
+        sh.text(cx + PAD, cy + PAD, cw - 2 * PAD, 4.0, AL, LABELS[v])
+        if lined and v in DIMS:
+            left, top, placed = laid[v]
+            _line_view(sh, drawing.views[v], left, top, scale, dims[v].hidden)
+            _marks(sh, placed, left, top)
+            return
+        if v not in decoded:
+            return
+        img, box = decoded[v]
+        h, w = img.shape[:2]
+        ax, ay, aw, ah = _avail(cells[v], v in DIMS)
+        if v in DIMS and box is not None:
             ppm = px_per_mm(v)
-            _ax, _ay, aw, ah = avail(cells[v], True)
-            k_v = min(aw * ppm / w, ah * ppm / h)
-            scale = k_v if scale is None else min(scale, k_v)
-        if scale is None:
-            scale = 1.0
+            draw_w, draw_h = w * scale / ppm, h * scale / ppm
+        else:
+            f = min(aw / w, ah / h)
+            draw_w, draw_h = w * f, h * f
+        left = ax + (aw - draw_w) / 2
+        top = ay + (ah - draw_h) / 2
+        qimg = QImage(img.tobytes(), w, h, 3 * w, QImage.Format.Format_RGB888)
+        p.drawImage(sh.rect(left, top, draw_w, draw_h), qimg)
+        if v not in DIMS or box is None:
+            return
+        ax_h, ax_v = DIMS[v]
+        sx0, sx1 = left + box[0] * draw_w / w, left + box[2] * draw_w / w
+        sy0, sy1 = top + box[1] * draw_h / h, top + box[3] * draw_h / h
+        y_dim = sy1 + 6.0                              # horizontal dimension under the part
+        _dim_line(sh, dim_pen, grey, (sx0, y_dim), (sx1, y_dim), f"{size[ax_h]:.1f}", (sy1 + 1.0, y_dim + 1.5), True)
+        x_dim = sx1 + 6.0                              # vertical dimension to the right of the part
+        _dim_line(sh, dim_pen, grey, (x_dim, sy0), (x_dim, sy1), f"{size[ax_v]:.1f}", (sx1 + 1.0, x_dim + 1.5), False)
 
-        def draw_view(v: str) -> None:
-            cx, cy, cw, ch = cells[v]
-            p.setPen(navy)
-            p.setFont(sh.font(3.2, True))
-            sh.text(cx + PAD, cy + PAD, cw - 2 * PAD, 4.0, AL, LABELS[v])
-            if drawing is not None and v in DIMS:
-                view = drawing.views[v]
-                ax, ay, aw, ah = avail(cells[v], True)
-                draw_w, draw_h = view.width * scale, view.height * scale
-                left, top = ax + (aw - draw_w) / 2, ay + (ah - draw_h) / 2
-                _line_view(sh, view, left, top, scale)
-                sx1, sy1 = left + draw_w, top + draw_h
-                _dim_line(sh, dim_pen, grey, (left, sy1 + 6.0), (sx1, sy1 + 6.0), f"{view.width:.1f}",
-                          (sy1 + 1.0, sy1 + 7.5), True)
-                _dim_line(sh, dim_pen, grey, (sx1 + 6.0, top), (sx1 + 6.0, sy1), f"{view.height:.1f}",
-                          (sx1 + 1.0, sx1 + 7.5), False)
-                return
-            if v not in decoded:
-                return
-            img, box = decoded[v]
-            h, w = img.shape[:2]
-            ax, ay, aw, ah = avail(cells[v], v in DIMS)
-            if v in DIMS and box is not None:
-                ppm = px_per_mm(v)
-                draw_w, draw_h = w * scale / ppm, h * scale / ppm
-            else:
-                f = min(aw / w, ah / h)
-                draw_w, draw_h = w * f, h * f
-            left = ax + (aw - draw_w) / 2
-            top = ay + (ah - draw_h) / 2
-            qimg = QImage(img.tobytes(), w, h, 3 * w, QImage.Format.Format_RGB888)
-            p.drawImage(sh.rect(left, top, draw_w, draw_h), qimg)
-            if v not in DIMS or box is None:
-                return
-            ax_h, ax_v = DIMS[v]
-            sx0, sx1 = left + box[0] * draw_w / w, left + box[2] * draw_w / w
-            sy0, sy1 = top + box[1] * draw_h / h, top + box[3] * draw_h / h
-            y_dim = sy1 + 6.0                              # horizontal dimension under the part
-            _dim_line(sh, dim_pen, grey, (sx0, y_dim), (sx1, y_dim), f"{size[ax_h]:.1f}", (sy1 + 1.0, y_dim + 1.5), True)
-            x_dim = sx1 + 6.0                              # vertical dimension to the right of the part
-            _dim_line(sh, dim_pen, grey, (x_dim, sy0), (x_dim, sy1), f"{size[ax_v]:.1f}", (sx1 + 1.0, x_dim + 1.5), False)
+    for v in VIEW_ORDER:
+        draw_view(v)
 
-        for v in VIEW_ORDER:
-            draw_view(v)
-
-        # ---- notes box (left of the strip): each check's verdict in two columns
-        nx0, ny0 = fx0 + 3.0, strip_y + 2.0
-        p.setPen(navy)
-        p.setFont(sh.font(3.0, True))
-        sh.text(nx0, ny0, 40.0, 4.0, AL, "NOTES")
-        p.setFont(sh.font(2.5))
-        col_w = (fx1 - TITLE_W - fx0 - 6.0) / 2
-        line_h = 3.5
-        for i, rule in enumerate(rules):
-            r = results.get(rule.id)
-            col, row = divmod(i, 5)
-            x, y = nx0 + col * col_w, ny0 + 5.0 + row * line_h
-            if r is None:
-                p.setPen(light)
-                s = f"{rule.id} {rule.title}: not run"
-            else:
-                p.setPen(QColor(brand.FAIL) if r.worst == Severity.FAIL else QColor(brand.WARN) if r.worst == Severity.WARN else grey)
-                s = f"{rule.id} {rule.title}: {SEVERITY_LABEL[r.worst]}"
-            sh.text(x, y, col_w - 2.0, line_h, AL, s)
-
-        # ---- title block (right of the strip)
-        tx0, ty0 = fx1 - TITLE_W, strip_y
-        p.setPen(thin)
-        sh.line(tx0, ty0 + STRIP_H / 2, fx1, ty0 + STRIP_H / 2)
-        sh.line(tx0 + TITLE_W * 0.5, ty0 + STRIP_H / 2, tx0 + TITLE_W * 0.5, fy1)
-        p.setPen(navy)
-        p.setFont(sh.font(4.2, True))
-        sh.text(tx0 + 3.0, ty0 + 1.0, TITLE_W - 6.0, STRIP_H / 2 - 1.0, AL, model.name)
-        p.setFont(sh.font(2.4))
+    # ---- notes box (left of the strip): each check's verdict in two columns, and what the dimensions cover
+    nx0, ny0 = fx0 + 3.0, strip_y + 2.0
+    p.setPen(navy)
+    p.setFont(sh.font(3.0, True))
+    sh.text(nx0, ny0, 40.0, 4.0, AL, "NOTES")
+    if lined:
+        done, total = defined(model, dims)
         p.setPen(grey)
-        x, y, z = (float(v) for v in size)
+        p.setFont(sh.font(2.4))
+        sh.text(nx0 + 30.0, ny0, fx1 - TITLE_W - nx0 - 33.0, 4.0, AR,
+                f"DIMENSIONS PIN {done} OF {total} FACES   |   MEASURED FROM THE {DATUMS[datum].upper()} CORNER")
+    p.setFont(sh.font(2.5))
+    col_w = (fx1 - TITLE_W - fx0 - 6.0) / 2
+    line_h = 3.5
+    for i, rule in enumerate(rules):
+        r = results.get(rule.id)
+        col, row = divmod(i, 5)
+        x, y = nx0 + col * col_w, ny0 + 5.0 + row * line_h
+        if r is None:
+            p.setPen(light)
+            s = f"{rule.id} {rule.title}: not run"
+        else:
+            p.setPen(QColor(brand.FAIL) if r.worst == Severity.FAIL else QColor(brand.WARN) if r.worst == Severity.WARN else grey)
+            s = f"{rule.id} {rule.title}: {SEVERITY_LABEL[r.worst]}"
+        sh.text(x, y, col_w - 2.0, line_h, AL, s)
+
+    # ---- title block (right of the strip)
+    tx0, ty0 = fx1 - TITLE_W, strip_y
+    p.setPen(thin)
+    sh.line(tx0, ty0 + STRIP_H / 2, fx1, ty0 + STRIP_H / 2)
+    sh.line(tx0 + TITLE_W * 0.5, ty0 + STRIP_H / 2, tx0 + TITLE_W * 0.5, fy1)
+    p.setPen(navy)
+    p.setFont(sh.font(4.2, True))
+    sh.text(tx0 + 3.0, ty0 + 1.0, TITLE_W - 6.0, STRIP_H / 2 - 1.0, AL, model.name)
+    p.setFont(sh.font(2.4))
+    p.setPen(grey)
+    x, y, z = (float(v) for v in size)
+    if lined:
+        scale_line = scale_text(scale)
+    else:
         inv = 1.0 / scale if scale > 0 else 0.0
-        scale_text = f"SCALE 1:{inv:.3g}" if inv >= 1.0 else f"SCALE {scale:.3g}:1"
-        sh.text(tx0 + 3.0, ty0 + STRIP_H / 2 + 1.0, TITLE_W * 0.5 - 4.0, STRIP_H / 2 - 2.0, AL,
-                f"SIZE {x:.1f} x {y:.1f} x {z:.1f} mm\n{scale_text}   THIRD ANGLE\nALL DIMENSIONS IN MM")
-        sh.text(tx0 + TITLE_W * 0.5 + 3.0, ty0 + STRIP_H / 2 + 1.0, TITLE_W * 0.5 - 4.0, STRIP_H / 2 - 2.0, AL,
-                f"{datetime.now().strftime('%d/%m/%Y %H:%M')}\n{profile.layer_height_mm:g} mm layers, "
-                f"{profile.nozzle_mm:g} mm nozzle\n{APP_NAME} {__version__}  |  CDG 3D TECH")
+        scale_line = f"SCALE 1:{inv:.3g}" if inv >= 1.0 else f"SCALE {scale:.3g}:1"
+    sh.text(tx0 + 3.0, ty0 + STRIP_H / 2 + 1.0, TITLE_W * 0.5 - 4.0, STRIP_H / 2 - 2.0, AL,
+            f"SIZE {x:.1f} x {y:.1f} x {z:.1f} mm\n{scale_line}   THIRD ANGLE\nALL DIMENSIONS IN MM")
+    sh.text(tx0 + TITLE_W * 0.5 + 3.0, ty0 + STRIP_H / 2 + 1.0, TITLE_W * 0.5 - 4.0, STRIP_H / 2 - 2.0, AL,
+            f"{datetime.now().strftime('%d/%m/%Y %H:%M')}\n{profile.layer_height_mm:g} mm layers, "
+            f"{profile.nozzle_mm:g} mm nozzle\n{APP_NAME} {__version__}  |  CDG 3D TECH")
+    return {"scale": scale, "laid": laid}
+
+
+def build_schematic(path: str | Path, model: LoadedModel, profile: PrinterProfile, results: dict[str, RuleResult],
+                    rules: list[Rule], views: dict[str, bytes], drawing: Drawing | None = None,
+                    dims: dict[str, ViewDims] | None = None, datum: str = "bl") -> Path:
+    """Write the sheet as a PDF. `views` holds the captured pictures (PNG bytes by view key). With `drawing` and
+    `dims` (a STEP part) the top, front and right views are drawn from its lines with those dimensions and only
+    the isometric picture is used; with `drawing` alone they carry the overall sizes."""
+    from PySide6.QtCore import QMarginsF
+    from PySide6.QtGui import QPageLayout, QPageSize, QPainter, QPdfWriter
+    path = Path(path)
+    if drawing is not None and dims is None:
+        from layerwise import dimensions
+        dims = dimensions.plan(model, drawing, {})
+    writer = QPdfWriter(str(path))
+    writer.setTitle(f"{model.name} schematic")
+    writer.setCreator(f"{APP_NAME} {__version__}")
+    writer.setResolution(300)
+    writer.setPageLayout(QPageLayout(QPageSize(QPageSize.PageSizeId.A4), QPageLayout.Orientation.Landscape,
+                                     QMarginsF(0, 0, 0, 0)))
+    painter = QPainter(writer)
+    try:
+        paint_sheet(_Sheet(painter, writer.resolution() / 25.4), model, profile, results, rules, views, drawing, dims, datum)
     finally:
-        p.end()
+        painter.end()
     return path
 
 
-def _line_view(sh: _Sheet, view: View, left: float, top: float, scale: float) -> None:
-    """One orthographic view as lines, its top-left corner at (left, top) mm on the sheet: hidden edges dashed,
-    the seams of fillets thin, the visible edges thick over both, then the centre lines."""
+def sheet_image(width_px: int, model: LoadedModel, profile: PrinterProfile, results: dict[str, RuleResult], rules: list[Rule],
+                views: dict[str, bytes], drawing: Drawing | None = None, dims: dict[str, ViewDims] | None = None,
+                datum: str = "bl"):
+    """The sheet as a picture `width_px` wide: the picker's preview, drawn by the code that writes the PDF."""
+    from PySide6.QtGui import QImage, QPainter
+    k = width_px / SHEET_W
+    img = QImage(int(width_px), int(round(SHEET_H * k)), QImage.Format.Format_ARGB32)
+    img.fill(0xFFFFFFFF)
+    painter = QPainter(img)
+    try:
+        paint_sheet(_Sheet(painter, k), model, profile, results, rules, views, drawing, dims, datum)
+    finally:
+        painter.end()
+    return img
+
+
+def view_image(width_px: int, height_px: int, view: View, dims: ViewDims, paper: tuple[float, float] = (150.0, 110.0)):
+    """One view with its dimensions on a card `paper` mm across: what a level looks like, for the picker."""
+    from PySide6.QtGui import QImage, QPainter
+    k = min(width_px / paper[0], height_px / paper[1])
+    img = QImage(int(width_px), int(height_px), QImage.Format.Format_ARGB32)
+    img.fill(0xFFFFFFFF)
+    painter = QPainter(img)
+    try:
+        sh = _Sheet(painter, k)
+        aw, ah = width_px / k - 6.0, height_px / k - 6.0
+        scale = min(aw / max(view.width, 1e-6), ah / max(view.height, 1e-6))
+        placed = dimlayout.place(view, dims, scale, sh.measure)
+        for _try in range(6):
+            fit = min((aw - placed.left - placed.right) / max(view.width, 1e-6), (ah - placed.top - placed.bottom) / max(view.height, 1e-6))
+            if fit >= scale - 1e-9 or fit <= 0:
+                break
+            scale = fit
+            placed = dimlayout.place(view, dims, scale, sh.measure)
+        w, h = view.width * scale, view.height * scale
+        left = 3.0 + placed.left + max(0.0, aw - placed.left - placed.right - w) / 2
+        top = 3.0 + placed.top + max(0.0, ah - placed.top - placed.bottom - h) / 2
+        _line_view(sh, view, left, top, scale, dims.hidden, heavy=1.6)
+        _marks(sh, placed, left, top)
+    finally:
+        painter.end()
+    return img
+
+
+def _line_view(sh: _Sheet, view: View, left: float, top: float, scale: float, hidden: bool = True, heavy: float = 1.0) -> None:
+    """One orthographic view as lines, its top-left corner at (left, top) mm on the sheet: hidden edges dashed
+    (when asked for), the seams of fillets thin, the visible edges thick over both, then the centre lines.
+    `heavy` thickens the outline for a small card."""
     from PySide6.QtCore import Qt
     from PySide6.QtGui import QColor, QPainterPath
     p = sh.p
@@ -294,16 +430,62 @@ def _line_view(sh: _Sheet, view: View, left: float, top: float, scale: float) ->
         t = (b - a) / max(float(np.linalg.norm(b - a)), 1e-9)
         centre.append((a - t * over, b + t * over))
     p.setBrush(Qt.BrushStyle.NoBrush)
-    for lines, q in ((view.hidden, pen(HIDDEN, W_HIDDEN, DASHES)), (view.smooth, pen(SMOOTH, W_THIN)),
-                     (view.visible, pen(INK, W_VISIBLE)), (centre, pen(CENTRE, W_THIN, CHAIN))):
+    for lines, q in ((view.hidden if hidden else [], pen(HIDDEN, W_HIDDEN, DASHES)), (view.smooth, pen(SMOOTH, W_THIN)),
+                     (view.visible, pen(INK, W_VISIBLE * heavy)), (centre, pen(CENTRE, W_THIN, CHAIN))):
         p.setPen(q)
         p.drawPath(path(lines))
 
 
+def _marks(sh: _Sheet, placed: dimlayout.Placed, left: float, top: float) -> None:
+    """A view's dimensions as dimlayout placed them, the view's box at (left, top) mm on the sheet."""
+    from PySide6.QtCore import QRectF, Qt
+    from PySide6.QtGui import QColor, QPainterPath, QPolygonF
+    p = sh.p
+    colour = QColor(DIM)
+    pen = sh.pen(colour, W_DIM)
+    pen.setCapStyle(Qt.PenCapStyle.FlatCap)
+    p.setPen(pen)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    path = QPainterPath()
+    for x0, y0, x1, y1 in placed.lines:
+        path.moveTo(sh.pt(left + x0, top + y0))
+        path.lineTo(sh.pt(left + x1, top + y1))
+    for poly in placed.polys:
+        path.moveTo(sh.pt(left + poly[0][0], top + poly[0][1]))
+        for x, y in poly[1:]:
+            path.lineTo(sh.pt(left + x, top + y))
+    p.drawPath(path)
+    p.setBrush(colour)
+    p.setPen(Qt.PenStyle.NoPen)
+    for x, y, dx, dy in placed.arrows:                          # the tip at (x, y), pointing along (dx, dy)
+        n = max(float(np.hypot(dx, dy)), 1e-9)
+        dx, dy = dx / n, dy / n
+        bx, by = x - dx * 1.6, y - dy * 1.6
+        p.drawPolygon(QPolygonF([sh.pt(left + x, top + y), sh.pt(left + bx - dy * 0.32, top + by + dx * 0.32),
+                                 sh.pt(left + bx + dy * 0.32, top + by - dx * 0.32)]))
+    for x, y in placed.dots:
+        p.drawEllipse(sh.pt(left + x, top + y), 0.45 * sh.k, 0.45 * sh.k)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.setPen(colour)
+    p.setFont(sh.font(dimlayout.TH))
+    flag = {"l": Qt.AlignmentFlag.AlignLeft, "c": Qt.AlignmentFlag.AlignHCenter, "r": Qt.AlignmentFlag.AlignRight}
+    for t in placed.texts:
+        flags = flag[t.align] | Qt.AlignmentFlag.AlignVCenter | Qt.TextFlag.TextDontClip
+        if t.rot == 0:
+            p.drawText(sh.rect(left + t.x, top + t.y, t.w, t.h), flags, t.s)
+        else:                                                   # reading upwards: turn about the box's centre
+            p.save()
+            p.translate(sh.pt(left + t.x + t.w / 2, top + t.y + t.h / 2))
+            p.rotate(-90)
+            p.drawText(QRectF(-t.h / 2 * sh.k, -t.w / 2 * sh.k, t.h * sh.k, t.w * sh.k), flags, t.s)
+            p.restore()
+
+
 def _dim_line(sh: _Sheet, pen, colour, a: tuple[float, float], b: tuple[float, float], text: str,
               ext: tuple[float, float], horizontal: bool) -> None:
-    """A dimension in mm: extension lines from the part (between the two `ext` offsets), the dimension line with
-    arrowheads, and the figure beside it (upright under a horizontal line, reading upwards beside a vertical one)."""
+    """A picture view's overall size: extension lines from the part (between the two `ext` offsets), the dimension
+    line with arrowheads, and the figure beside it (upright under a horizontal line, reading upwards beside a
+    vertical one)."""
     from PySide6.QtCore import Qt
     from PySide6.QtGui import QPolygonF
     p = sh.p
