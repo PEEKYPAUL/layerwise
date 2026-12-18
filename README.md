@@ -82,6 +82,7 @@ More on every option: [Scan and fix](#scan-and-fix).
 | **DfAM report, PDF** | What passes, what fails and what to change, with pictures. | <img src="docs/screenshots/report-pdf.webp" alt="DfAM report, PDF" width="430"> |
 | **Schematics PDF** | A one page drawing sheet in third angle: top, front and right views as line drawings (hidden edges dashed, a centre line on every hole), an isometric picture, to scale, with overall sizes. | <img src="docs/screenshots/schematic.webp" alt="Schematics PDF" width="430"> |
 | **Guided tutorial** | Two short tours on a sample part: one of the window, one of fixing. | <img src="docs/screenshots/tutorial.webp" alt="Guided tutorial" width="430"> |
+| **Import Sample Part** | Seven sample parts under File, a different one on every click, each built to show a different handful of checks and fixes. | <img src="docs/screenshots/sample-parts.webp" alt="The seven sample parts" width="430"> |
 | **Light and dark** | Switch at any time. Reports always print light. | <img src="docs/screenshots/theme-dark.webp" alt="Light and dark" width="430"> |
 
 Also: STEP, STL, OBJ and 3MF export, wireframe, a view cube, five interface sizes, and printer settings for layer
@@ -119,7 +120,7 @@ would clear. The numbers an option takes (an oversize amount, a step thickness) 
 it into the model and re-runs every check; **Skip** leaves it; **Apply to all N similar** repeats the choice over the
 rest of that kind and **Skip all N similar** leaves them all; **Back** returns to what was skipped last and **Forward**
 skips it again (0.6.12); **Undo** puts the previous solid back; **Finish** asks whether to export the STEP now or go back to
-the view with the fixes in place; **Export STEP** (bottom right of the viewport, Ctrl+S, also in the File menu) writes
+the view with the fixes in place; **Export STEP** (bottom right of the viewport, Ctrl+S, also File > Export Model As.. > STEP) writes
 `name_fixed.step` next to the original at any time
 and lists what changed, ready to copy into your CAD (the exported file is a plain solid with no feature tree, so
 your CAD model stays the master). Esc or the cross closes the wizard; applied fixes stay in the model until you
@@ -180,7 +181,7 @@ tutorial** walks the window in eleven coach-mark steps (the window dims, one are
 what it is for; Enter is Next, Esc is Skip; the sample bracket loads as the tour opens, after a prompt if another
 model is in the view, and the colour step cycles the box), and **Fix a part** (offered on a centred Yes /
 No card when the first tour finishes) loads the tutorial bracket, an injection-moulded wall bracket that fails
-every check (`assets/tutorial/bracket.step`, also under File > Open the sample part), and walks orbiting, the
+every check (`assets/tutorial/bracket.step`, also one of the seven under File > Import Sample Part), and walks orbiting, the
 rings, Lay on face, Auto-orient and Reset (a call-out, not a try-it), Scan and fix with every kind of fix (the
 spotlight moves to the wizard's Skip button while a refused fix is current), Finish, and call-outs for the G-code
 preview and the report. Try-it steps keep the lit area live to the mouse (the view is cut out as well
@@ -221,7 +222,7 @@ card is shown once per PC (`tutorial/offered` in the settings).
   it when done), **Create Schematics PDF** (Ctrl+D: a one-page A4 landscape drawing sheet, third angle, top, front,
   right and isometric views to one stated scale with overall dimensions, a title block and each check's verdict in
   the notes; since 0.6.19 a STEP part's three views are true line drawings from the kernel, visible edges solid,
-  hidden ones dashed, with centre lines on its holes, bosses and slots, and the views line up from one to the next) and **Download as** STEP, STL, OBJ or 3MF (the model as it sits, orientation and fixes included). **Wireframe** (under Orientation, W) draws the triangle edges
+  hidden ones dashed, with centre lines on its holes, bosses and slots, and the views line up from one to the next) and **Export Model As..** STEP, STL, OBJ or 3MF (the model as it sits, orientation and fixes included). **Wireframe** (under Orientation, W) draws the triangle edges
   instead of solid faces, still coloured by the checks.
 - **View cube** (top right, as in Fusion 360): the labelled cube follows the camera. Hovering highlights the face,
   edge or corner under the cursor; click it to snap the view that way (a corner gives an isometric view). Click
@@ -302,6 +303,9 @@ Developer scripts:
   `dfam_test_draft.step`, a 40 mm cube with its four walls drafted 2° by the kernel's own draft-angle operation.
 - `python tools\make_screenshots.py [name ...]` retakes this README's pictures from the real window on the generated parts.
 - `python tests\check_rules.py [name] [--layer 0.2] [--geometry] [-v]` runs every rule over the test models headless.
+- `python tests\check_samples.py` proves the seven sample parts of File > Import Sample Part: each loads, flags what it
+  was built to flag, every recommended fix clears, and the deal never repeats a part. `python tools\make_samples.py`
+  remakes the six generated ones.
 - `python tests\check_compare.py` proves Compare: a fixed hole shows as changed, a model against itself does not.
 - `python tests\check_schematic.py` proves the schematics sheet's line views: every STEP part's three views hold the
   part's outline and line up round one front, a mesh falls back to pictures, and the sheet is written and read back.
@@ -487,21 +491,22 @@ assets/             layerwise.ico + branding/ (SVG + PNG logo and icon) + ui/ (a
 installer/          layerwise.iss (Inno Setup); layerwise.spec + build.cmd at the root
 tools/              make_branding.py, make_engine.py (the slicing engine bundle), make_cheatsheet.py (hover-tip pictures),
                     train_part.py (training mode: one customer STEP through Scan and fix, every option tried),
-                    make_licence.py, licence_maker.py, make_screenshots.py (the pictures in this README)
+                    make_licence.py, licence_maker.py, make_screenshots.py (the pictures in this README),
+                    make_samples.py (the six generated sample parts of File > Import Sample Part)
 assets/cheatsheet/  rule_01.png .. rule_10.png, the cheat-sheet panels the hover tip shows
 engine/             the bundled slicing engine (git-ignored; made by tools/make_engine.py)
-tests/              check_rules.py, check_brep.py, check_fix.py, check_compare.py, check_rotations.py, check_schematic.py, models/make_test_models.py
+tests/              check_rules.py, check_brep.py, check_fix.py, check_compare.py, check_rotations.py, check_schematic.py, check_samples.py, models/make_test_models.py
 docs/screenshots/   the pictures in this README (tools/make_screenshots.py retakes them)
 docs/ROADMAP.md     where the app goes next: the Scan and fix wizard, phased
 ```
 
 ## Status and next steps
 
-As of 18/12/2026 (0.6.20 in source; 0.6.18 is the version installed on Paul's work PC): all ten checks, the orientation tools, reports, themes,
+As of 18/12/2026 (0.6.21 in source; 0.6.18 is the version installed on Paul's work PC): all ten checks, the orientation tools, reports, themes,
 view cube, the hover tips with the cheat-sheet pictures, View > UI size, licensing, the Licence Maker, the G-code
 preview (with the slicing engine inside the installer) and now Scan and fix for holes are built and verified on the
 ten generated test parts; everything up to 0.5.15 on real parts too.
-The newest releases (0.6.12 to 0.6.20) are in the middle of this section, not at its end: search for the number.
+The newest releases (0.6.12 to 0.6.21) are in the middle of this section, not at its end: search for the number.
 Read down for each release. Where the app goes next is in [docs/ROADMAP.md](docs/ROADMAP.md): phase 0 (the B-rep
 solid kept on the loaded model, rebuilt after an edit, written back to STEP) and phase 1 (the wizard with the hole
 fixes) both landed on 23/10/2026, phase 2 (the fillet fixes, 0.5.1) and phase 3 (draft straightening, 0.5.2) on
@@ -805,6 +810,30 @@ Back pictures had been carrying each other's label. Top, Left, Right, From below
 were. Proven in the window (each of the five buttons and both menu items leaves the camera on the side the cube
 names) and held by two more checks in `tests\check_schematic.py`. Left as it is: the plain isometric still looks
 from the back right corner, as it always has; the schematics sheet's own isometric looks from the front right.
+
+0.6.21 (18/12/2026) is Paul's first look at the menus of 0.6.20, and a new feature of his. His names: File >
+"Download model as" is now "Export Model As.." (and so is the same list under the side panel's Export As button);
+File > "Export STEP..." is gone, because the STEP entry of that list is the same thing (Ctrl+S, which it had, is
+on that entry now; the Export STEP button on the viewport stays); Orientation > "Back to the checks" is gone
+("means nothing the user doesnt understand what it is": Esc and the Back to checks button on the preview itself
+still leave the G-code preview). His rule from here on: a feature that lands in the menu bar has its name put to
+him and confirmed first. And **File > Import Sample Part**, which takes the place of "Open the sample part":
+seven sample parts, a different one on every click, so there is always something to try a feature on. They are
+the tutorial's bracket and six new ones in `assets/samples`, generated by `tools\make_samples.py` and kept in the
+repo because the app needs them: a cable clip (an arm hanging off a post, and a hole on its side), an
+electronics enclosure (a 30 mm window, a 46 mm cable cut-out, vent slots and a connector hole in 2.5 mm walls),
+a moulded cover (twenty drafted walls round a plinth with a chamfer and a fillet, and a rib too thin to print),
+a duct adapter (a thin flared shell under a bolted flange), a mounting plate (lips along the top of its walls,
+and holes counterbored from below) and a pillow block (a round boss on its side with a bore through it). Each
+was built to bring up a different handful of checks, and on the six new ones every fix the wizard recommends
+builds and clears its check. The pick is dealt like a hand of cards (`samples.py`): all seven come up before any
+comes round again, and never the part that is open. The tutorial does not come through here and still loads its
+own bracket; its last step now says File > Import Sample Part. Proven by the new `tests\check_samples.py` (the
+seven load, flag what they were built to flag, the wizard finds its targets, every recommended fix clears, the
+deal never repeats) and in the window (the menus read as above, seven clicks open seven parts). Found on the
+way and left: on the duct adapter's first proportions (a flare 13.4 out over 16 up) the Fill under the flare
+option built and changed nothing, and at 12 over 18 it was refused; the sample uses 12 over 15, where it works.
+And the plain isometric looks from the back right, so a sample whose feature is on its front opens facing away.
 
 First real part (20/10/2026, a 35k-triangle STL): the installed 0.1.0 sat at "operation 10" for ever. The frozen
 build was missing the `embreex` package metadata that its import reads, so trimesh fell back without a word to its

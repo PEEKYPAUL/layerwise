@@ -67,6 +67,9 @@ When Paul says **"learn layerwise"**:
   The app and its reports only ever say "the slicing engine"; the README and code may name it.
 - **Never describe LayerWise as AI or machine learning.** Every check and fix is geometry.
 - Fixes are STEP only. A mesh has no faces to edit.
+- **A feature that lands in the menu bar gets its name confirmed by Paul first** (his rule, 18/12/2026): put the exact
+  label to him before building it in. A name he gives in the request is confirmed already. Do not add a second
+  menu entry for something that has a home already.
 - Keep the code's hand-written style and line length. No reformatters.
 - Commercial and ownership matters are deliberately not in this repo. Do not raise them unless Paul does.
 - The repo is private since 16/12/2026. Do not make it public, add people to it or share it without Paul's word.
@@ -117,6 +120,7 @@ list says). Report in plain English, with what is untested, and ask what to work
 | `tests\check_compare.py` | Compare sees a fix, and sees nothing where nothing changed |
 | `tests\check_rotations.py` | Check 07 over two parts in every orientation |
 | `tests\check_schematic.py` | The schematics sheet's line views hold each part's outline, line up round one front, and the sheet is written |
+| `tests\check_samples.py` | The seven sample parts load, flag what they were built to flag, and every recommended fix clears |
 
 The test parts are generated and not in the repo: run `python tests\models\make_test_models.py` first. It also rewrites
 `assets/tutorial/bracket.step` (only a date changes): put that file back with git.

@@ -473,7 +473,7 @@ class SidePanel(QWidget):
         self.act_overview.triggered.connect(self.exportRequested.emit)
         self.act_schematic = self.menu_export.addAction("Create Schematics PDF...")
         self.act_schematic.triggered.connect(self.schematicRequested.emit)
-        self.menu_download = self.menu_export.addMenu("Download as")
+        self.menu_download = self.menu_export.addMenu("Export Model As..")       # Paul's name, as in the File menu
         self.act_download: dict[str, object] = {}
         for fmt, label in (("step", "STEP..."), ("stl", "STL..."), ("obj", "OBJ..."), ("3mf", "3MF...")):
             act = self.menu_download.addAction(label)

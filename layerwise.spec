@@ -44,6 +44,7 @@ datas = [
     (str(ROOT / "assets" / "ui"), str(Path("assets") / "ui")),
     (str(ROOT / "assets" / "cheatsheet"), str(Path("assets") / "cheatsheet")),
     (str(ROOT / "assets" / "tutorial"), str(Path("assets") / "tutorial")),
+    (str(ROOT / "assets" / "samples"), str(Path("assets") / "samples")),      # File > Import Sample Part
 ]
 # The slicing engine ships inside the app (engine\ in the repo, made by tools\make_engine.py; git-ignored,
 # 157 MB). It is copied as data, untouched, into _internal\engine\ and found there by slicer/engine.py.

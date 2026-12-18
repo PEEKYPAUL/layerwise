@@ -136,8 +136,9 @@ class MainWindow(QMainWindow):
         a.setShortcut(QKeySequence.StandardKey.Open)
         a.triggered.connect(self.open_dialog)
         m.addAction(a)
-        a = QAction("Open the &sample part", self)
-        a.triggered.connect(self.open_sample_part)
+        a = QAction("Import &Sample Part", self)
+        a.setToolTip("Opens one of the seven sample parts, a different one each time, to try the checks and fixes on.")
+        a.triggered.connect(self.import_sample_part)
         m.addAction(a)
         a = QAction("&Reload", self)
         a.setShortcut(QKeySequence("F5"))
@@ -150,12 +151,6 @@ class MainWindow(QMainWindow):
         self.act_fix.setEnabled(False)
         self.act_fix.triggered.connect(self.scan_and_fix)
         m.addAction(self.act_fix)
-        self.act_export_step = QAction("Export &STEP...", self)
-        self.act_export_step.setShortcut(QKeySequence("Ctrl+S"))
-        self.act_export_step.setToolTip("Save the model as it stands, fixes and orientation included, to a STEP file. STEP files only.")
-        self.act_export_step.setEnabled(False)
-        self.act_export_step.triggered.connect(lambda: self.export_step())
-        m.addAction(self.act_export_step)
         m.addSeparator()
         a = QAction("Save &screenshot...", self)
         a.triggered.connect(self._screenshot)
@@ -180,11 +175,15 @@ class MainWindow(QMainWindow):
         a.setToolTip("A one-page drawing sheet: top, front, right and isometric views with overall dimensions.")
         a.triggered.connect(lambda: self.export_schematic())
         m.addAction(a)
-        dl = m.addMenu("&Download model as")
+        # Paul's names (18/12/2026): "Export Model As.." for what was "Download model as", and no "Export STEP..." of
+        # its own in this menu, since the STEP entry here is the same thing. Ctrl+S, which that item had, is on it.
+        dl = m.addMenu("&Export Model As..")
         self.act_download: dict[str, QAction] = {}
         for fmt, label in (("step", "STEP..."), ("stl", "STL..."), ("obj", "OBJ..."), ("3mf", "3MF...")):
             a = QAction(label, self)
             a.setToolTip("The model as it sits, orientation and fixes included.")
+            if fmt == "step":
+                a.setShortcut(QKeySequence("Ctrl+S"))
             a.triggered.connect(lambda _c=False, f=fmt: self.export_model(f))
             dl.addAction(a)
             self.act_download[fmt] = a
@@ -282,10 +281,6 @@ class MainWindow(QMainWindow):
         a.setToolTip("Slice the part at the Print preview settings and draw the toolpaths.")
         a.triggered.connect(self.preview_gcode)
         o.addAction(a)
-        a = QAction("&Back to the checks", self)
-        a.setToolTip("Hide the toolpaths and colour the model by the checks again (Esc).")
-        a.triggered.connect(self.exit_preview)
-        o.addAction(a)
 
         h = self.menuBar().addMenu("&Help")
         a = QAction("Start the &tutorial", self)
@@ -344,7 +339,6 @@ class MainWindow(QMainWindow):
         self.panel.set_model_text(model.describe() + ("\n" + "\n".join(model.load_notes) if model.load_notes else ""))
         self.panel.set_fixable(model.shape is not None)
         self.act_fix.setEnabled(model.shape is not None)
-        self.act_export_step.setEnabled(model.shape is not None)
         self.act_download["step"].setEnabled(model.shape is not None)
         self.viewport.set_exportable(model.shape is not None)
         self.viewport.set_model(model, self.panel.profile())
@@ -851,12 +845,21 @@ class MainWindow(QMainWindow):
         if which == "window" and completed:
             self.start_tutorial("fix")
         else:
-            self.statusBar().showMessage("Tutorial closed. Both tours are in Help; the sample part is under File.")
+            self.statusBar().showMessage("Tutorial closed. Both tours are in Help; sample parts are under File.")
 
-    def open_sample_part(self) -> None:
-        from layerwise.ui.tutorial import bracket_path
-        if self.licence_ok():
-            self.open_path(bracket_path(), checks="now")
+    def import_sample_part(self) -> Path | None:
+        """File > Import Sample Part (Paul, 18/12/2026): one of the seven sample parts, a different one each time,
+        with its checks run. The tutorial does not come through here: it loads its own bracket."""
+        from layerwise import samples
+        if not self.licence_ok():
+            return None
+        path = samples.next_sample(self.model.path if self.model is not None else None)
+        if path is None:
+            QMessageBox.information(self, APP_NAME, "The sample parts are missing from this copy of LayerWise.")
+            return None
+        self.open_path(path, checks="now")
+        self.statusBar().showMessage(f"Sample part: {samples.describe(path)}")
+        return path
 
     # ---- licence ---------------------------------------------------------------------------------
     def licence_ok(self) -> bool:

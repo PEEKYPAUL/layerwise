@@ -1114,8 +1114,8 @@ def fix_tour(win) -> Tour:
              "sheet, or the fixed model as STEP, STL, OBJ or 3MF.",
              lambda: p.btn_export, before=close_wizard),
         Step("That is the tour",
-             "The tour can be accessed at any time in the \"Help\" menu, and the sample part is under File > Open the "
-             "sample part if you wish to try it yourself without the tour overlay.",
+             "The tour can be accessed at any time in the \"Help\" menu, and sample parts are under File > Import "
+             "Sample Part if you wish to try one yourself without the tour overlay.",
              lambda: win.menuBar(), "below", before=close_wizard),
     ]
     tour = Tour(win, steps)
