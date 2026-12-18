@@ -1174,19 +1174,14 @@ class MainWindow(QMainWindow):
         so the silhouettes measure true. Either way the views are the third-angle set round one front, so they
         line up; the viewport is put back afterwards. `levels` is how much each line view is dimensioned (view
         key -> outline, simple, standard or complex; the suggested level where a view is not named) and `datum`
-        the corner the positions are measured from."""
+        the corner the positions are measured from. With no `path` (from the menu) a STEP part brings up the
+        picker (ui/schematic_dialog.py), which chooses all three; a mesh just asks where to save."""
         if self.model is None:
             QMessageBox.information(self, APP_NAME, "Open a model first.")
             return None
         if self.checks_held:
             self.run_simulation()                    # the notes box lists each check's verdict
-        if path is None:
-            chosen, _ = QFileDialog.getSaveFileName(self, "Create Schematics PDF", str(schematic.default_path(self.model)),
-                                                    "PDF (*.pdf)")
-            if not chosen:
-                return None
-            path = chosen
-        path = Path(path)
+        ask = path is None                           # from the menu: the picker for a STEP part, the save box for a mesh
         lines = None
         if self.model.kind == "brep":
             QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
@@ -1231,6 +1226,19 @@ class MainWindow(QMainWindow):
             vp.toolpaths_visible(True)
             plotter.camera_position = camera_before
             plotter.render()
+        if ask and lines is not None:
+            from layerwise.ui.schematic_dialog import SchematicDialog
+            box = SchematicDialog(self.model, lines, self.panel.profile(), self.results, ALL_RULES, views, self.settings, self)
+            if box.exec() != QDialog.DialogCode.Accepted or box.path is None:
+                return None
+            path, levels, datum = box.path, box.levels, box.datum
+        elif ask:
+            chosen, _ = QFileDialog.getSaveFileName(self, "Create Schematics PDF", str(schematic.default_path(self.model)),
+                                                    "PDF (*.pdf)")
+            if not chosen:
+                return None
+            path = chosen
+        path = Path(path)
         try:
             dims = None
             if lines is not None:

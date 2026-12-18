@@ -71,8 +71,9 @@ def main() -> int:
     if not parts:
         print("The test parts are missing. Make them first: python tests/models/make_test_models.py")
         return 1
-    from PySide6.QtGui import QGuiApplication, QImage, QPainter
-    app = QGuiApplication.instance() or QGuiApplication(sys.argv[:1])
+    from PySide6.QtGui import QImage, QPainter
+    from PySide6.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication(sys.argv[:1])
     canvas = QImage(64, 64, QImage.Format.Format_ARGB32)
     painter = QPainter(canvas)
     sheet = schematic._Sheet(painter, 300 / 25.4)
@@ -158,6 +159,46 @@ def main() -> int:
     check("the preview picture is the same sheet", img.width() == 1485 and abs(img.height() - 1050) <= 1)
     card = schematic.view_image(300, 220, d.views["front"], dm.plan(model, d, {"front": "complex"})["front"])
     check("a card picture is drawn", card.width() == 300 and card.height() == 220)
+    print("the picker")
+    import hashlib
+    from PySide6.QtCore import QSettings
+    from layerwise.ui.schematic_dialog import SchematicDialog
+    store = QSettings(str(tmp / "settings.ini"), QSettings.Format.IniFormat)
+    look = lambda b: hashlib.sha1(bytes(b.preview_image.constBits())).hexdigest()      # noqa: E731
+    box = SchematicDialog(model, d, PrinterProfile(), {}, ALL_RULES, {"iso": buf.getvalue()}, store)
+    check("it opens on the suggested cards, measured from the bottom left", box.levels == dm.suggest(model, d) and box.datum == "bl")
+    check("twelve cards with their captions", sum(len(v) for v in box.cards.values()) == 12
+          and all("dimension" in b.text() for v in box.cards.values() for b in v.values()))
+    first = look(box)
+    box.set_all("outline")
+    plain = look(box)
+    box.set_level("front", "complex")
+    check("a card changes its view and the sheet with it", box.levels == {"top": "outline", "front": "complex", "right": "outline"}
+          and len({first, plain, look(box)}) == 3)
+    box.set_all("complex")
+    done, total = dm.defined(model, box.dims())
+    check("complex everywhere pins every face of the bracket, and the line says so", (done, total) == (51, 51) and "51 of 51" in box.lbl_score.text())
+    before = look(box)
+    box.set_datum("tr")
+    check("another corner redraws the sheet", box.datum == "tr" and look(box) != before)
+    box.set_level("nonsense", "complex")
+    box.set_level("front", "nonsense")
+    box.set_datum("zz")
+    check("nonsense is ignored", box.levels == {k: "complex" for k in dm.VIEW_KEYS} and box.datum == "tr")
+    box.accept()
+    again = SchematicDialog(model, d, PrinterProfile(), {}, ALL_RULES, {"iso": buf.getvalue()}, store)
+    check("the user's own choice is there next time", again.datum == "tr" and again.levels == {k: "complex" for k in dm.VIEW_KEYS}
+          or again.levels == {**again.suggested, **{k: "complex" for k in dm.VIEW_KEYS if again.suggested[k] != "complex"}})
+    again.set_all("suggested")
+    again.set_datum("bl")
+    again.accept()
+    fresh = SchematicDialog(model, d, PrinterProfile(), {}, ALL_RULES, {"iso": buf.getvalue()}, store)
+    check("back on the suggested cards, nothing of the user's is kept", fresh.levels == fresh.suggested and fresh.datum == "bl"
+          and store.value("schematic/levels") == "{}")
+    store.setValue("schematic/levels", "not json")
+    store.setValue("schematic/datum", "??")
+    odd = SchematicDialog(model, d, PrinterProfile(), {}, ALL_RULES, {"iso": buf.getvalue()}, store)
+    check("spoiled settings do no harm", odd.levels == odd.suggested and odd.datum == "bl")
     painter.end()
     del app
     print(f"{sheets} sheets laid out")
