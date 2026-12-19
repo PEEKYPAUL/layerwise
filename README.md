@@ -81,7 +81,7 @@ More on every option: [Scan and fix](#scan-and-fix).
 | **DfAM report, web page** | One file to email, with a 3D view the reader can turn. Nothing to install. | <img src="docs/screenshots/report-html.webp" alt="DfAM report, web page" width="430"> |
 | **DfAM report, PDF** | What passes, what fails and what to change, with pictures. | <img src="docs/screenshots/report-pdf.webp" alt="DfAM report, PDF" width="430"> |
 | **Schematics PDF** | A one page drawing sheet in third angle that dimensions itself: holes with their counterbores, slots, steps, radii and angles, measured from one corner, on true line drawings. Works on STL files too. | <img src="docs/screenshots/schematic.webp" alt="Schematics PDF" width="430"> |
-| **Choose how much** | Four cards for each view, Outline to Complex, with the sheet shown as it will be written and a count of the faces it pins down. | <img src="docs/screenshots/schematic-picker.webp" alt="The schematics picker" width="430"> |
+| **Choose how much** | Three cards for each view, Basic, Standard or Complete, with the sheet shown as it will be written. | <img src="docs/screenshots/schematic-picker.webp" alt="The schematics picker" width="430"> |
 | **Guided tutorial** | Two short tours on a sample part: one of the window, one of fixing. | <img src="docs/screenshots/tutorial.webp" alt="Guided tutorial" width="430"> |
 | **Import Sample Part** | Seven sample parts under File, a different one on every click, each built to show a different handful of checks and fixes. | <img src="docs/screenshots/sample-parts.webp" alt="The seven sample parts" width="430"> |
 | **Light and dark** | Switch at any time. Reports always print light. | <img src="docs/screenshots/theme-dark.webp" alt="Light and dark" width="430"> |
@@ -223,7 +223,7 @@ card is shown once per PC (`tutorial/offered` in the settings).
   it when done), **Create Schematics PDF** (Ctrl+D: a one-page A4 landscape drawing sheet, third angle, top, front,
   right and isometric views to one stated scale with overall dimensions, a title block and each check's verdict in
   the notes; since 0.6.19 the three views are true line drawings with centre lines on holes, bosses and slots, and
-  since 0.7.0 the sheet dimensions itself: a picker offers Outline, Simple, Standard or Complex for each view, the
+  since 0.7.0 the sheet dimensions itself: a picker offers Basic, Standard or Complete for each view (three tiers since 0.7.1), the
   corner to measure from, and the sheet as it will be written, for STL files as well as STEP) and **Export Model As..** STEP, STL, OBJ or 3MF (the model as it sits, orientation and fixes included). **Wireframe** (under Orientation, W) draws the triangle edges
   instead of solid faces, still coloured by the checks.
 - **View cube** (top right, as in Fusion 360): the labelled cube follows the camera. Hovering highlights the face,
@@ -509,11 +509,11 @@ docs/ROADMAP.md     where the app goes next: the Scan and fix wizard, phased
 
 ## Status and next steps
 
-As of 18/12/2026 (0.7.0 in source and installed on Paul's home PC; his work PC still has 0.6.18): all ten checks, the orientation tools, reports, themes,
+As of 19/12/2026 (0.7.1 in source and installed on Paul's home PC; his work PC still has 0.6.18): all ten checks, the orientation tools, reports, themes,
 view cube, the hover tips with the cheat-sheet pictures, View > UI size, licensing, the Licence Maker, the G-code
 preview (with the slicing engine inside the installer) and now Scan and fix for holes are built and verified on the
 ten generated test parts; everything up to 0.5.15 on real parts too.
-The newest releases (0.6.12 to 0.7.0) are in the middle of this section, not at its end: search for the number.
+The newest releases (0.6.12 to 0.7.1) are in the middle of this section, not at its end: search for the number.
 Read down for each release. Where the app goes next is in [docs/ROADMAP.md](docs/ROADMAP.md): phase 0 (the B-rep
 solid kept on the loaded model, rebuilt after an edit, written back to STEP) and phase 1 (the wizard with the hole
 fixes) both landed on 23/10/2026, phase 2 (the fillet fixes, 0.5.1) and phase 3 (draft straightening, 0.5.2) on
@@ -887,6 +887,21 @@ My calls, Paul's verdict owed: the four names; hidden edges only at Complex; 14 
 table's threshold; the isometric left as a shaded picture. Not done: section views, and dimensioning a mirrored
 feature once for both sides. Not tested: any real customer part (they live on the work PC), so the first look
 at a freeform moulding is still to come.
+
+0.7.1 (19/12/2026) is the first round of Paul's wording on the schematics picker. **Three tiers, his names**: Basic
+(the overall sizes and the size of every hole, boss and slot: what Simple was), Standard (unchanged) and Complete
+(what Complex was), chosen with a tiered product in mind ("the reason for this is we are going to make a tier
+application in the future"). The Outline card is gone from the picker; the overall sizes alone live on only as
+`dimensions.PLAIN`, the sheet a part gets when its dimensions cannot be worked out. A choice saved by 0.7.0 under
+an old name is carried to its new tier (`dimensions.OLD_NAMES`). **His heading**: "Please select the level of
+detail you require in your schematic drawings below." **Taken off at his word**: the bar under the heading (it
+read as something still loading), the line "The dimensions pin down N of M faces" on the picker, and "DIMENSIONS
+PIN N OF M FACES" in the sheet's notes strip. The count itself (`dimensions.defined`) is still worked out and
+still tested; nothing shows it. A mesh keeps its one line ("Read from a mesh ...", "SIZES FITTED TO A MESH"), and
+the hole table and datum notes stay. `tools\make_screenshots.py schematic-picker` now retakes the picker's picture
+through the real menu. Proven: check_dimensions, check_layout and check_schematic, and the built app opening a
+part; the picker in the BUILT app was left to Paul, who installed 0.7.1 the same day. Still his to word: the
+"Set every view to" row, "Measured from the ... corner", the "suggested" tag and the three hover tips.
 
 First real part (20/10/2026, a 35k-triangle STL): the installed 0.1.0 sat at "operation 10" for ever. The frozen
 build was missing the `embreex` package metadata that its import reads, so trimesh fell back without a word to its

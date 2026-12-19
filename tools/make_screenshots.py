@@ -413,6 +413,31 @@ def _html(s: Stage, path: Path, name: str) -> None:
     save(raw, name)
 
 
+@shot("schematic-picker")
+def _(s: Stage) -> None:
+    """The picker as the menu brings it up. It is a modal box, so the picture is taken from a timer inside it."""
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QApplication
+    s.load(BRACKET)
+    took = []
+
+    def snap() -> None:
+        box = QApplication.activeModalWidget()
+        if box is None:                              # not up yet: look again
+            QTimer.singleShot(300, snap)
+            return
+        raw = s.tmp / "schematic-picker.png"
+        box.grab().save(str(raw))
+        save(raw, "schematic-picker")
+        took.append(raw)
+        box.reject()
+
+    QTimer.singleShot(1500, snap)
+    s.win.export_schematic()
+    if not took:
+        raise RuntimeError("the picker never came up")
+
+
 @shot("tutorial")
 def _(s: Stage) -> None:
     s.load(BRACKET)

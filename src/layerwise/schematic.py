@@ -282,13 +282,16 @@ def paint_sheet(sh: _Sheet, model: LoadedModel, profile: PrinterProfile, results
     p.setFont(sh.font(3.0, True))
     sh.text(nx0, ny0, 40.0, 4.0, AL, "NOTES")
     if lined:
-        done, total = defined(model, dims)
+        _done, total = defined(model, dims)
         p.setPen(grey)
         p.setFont(sh.font(2.4))
-        pins = f"DIMENSIONS PIN {done} OF {total} FACES" if total else "SIZES FITTED TO A MESH, TO 0.1 MM"
+        said = []                                    # the count of faces pinned down came off at Paul's word (19/12)
         if any(d.table for d in dims.values()):
-            pins = "HOLE TABLE ON PAGE 2   |   " + pins
-        sh.text(nx0 + 30.0, ny0, fx1 - TITLE_W - nx0 - 33.0, 4.0, AR, f"{pins}   |   MEASURED FROM THE {DATUMS[datum].upper()} CORNER")
+            said.append("HOLE TABLE ON PAGE 2")
+        if not total:
+            said.append("SIZES FITTED TO A MESH, TO 0.1 MM")
+        said.append(f"MEASURED FROM THE {DATUMS[datum].upper()} CORNER")
+        sh.text(nx0 + 30.0, ny0, fx1 - TITLE_W - nx0 - 33.0, 4.0, AR, "   |   ".join(said))
     p.setFont(sh.font(2.5))
     col_w = (fx1 - TITLE_W - fx0 - 6.0) / 2
     line_h = 3.5

@@ -2,13 +2,14 @@
 
 Paul: "when you run the report you could bring up cards that the user can pick from.. maybe give the option of 4
 for each orientation.. it could be like simple, standard and complex". The sheet as it will be written is on the
-left, drawn by the code that writes the PDF. On the right each of the three line views has four cards, the same
-view dimensioned to four depths (Outline, Simple, Standard, Complex); the one the software would pick is marked.
+left, drawn by the code that writes the PDF. On the right each of the three line views has three cards, the same
+view dimensioned to three depths (Basic, Standard, Complete: his names of 19/12/2026, in place of the four of
+0.7.0); the one the software would pick is marked.
 A line says how many of the solid's faces the sheet pins down, and the corner everything is measured from can be
 changed. Nothing is written until Save PDF.
 
 The choice is remembered when it is the user's own (QSettings schematic/levels, schematic/datum): someone who
-always wants Complex sets it once. Left on the suggested cards, the next part gets its own suggestion.
+always wants Complete sets it once. Left on the suggested cards, the next part gets its own suggestion.
 """
 from __future__ import annotations
 
@@ -18,7 +19,7 @@ from pathlib import Path
 from PySide6.QtCore import QSettings, QSize, Qt, QTimer
 from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (QButtonGroup, QComboBox, QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
-                               QProgressBar, QPushButton, QScrollArea, QSizePolicy, QToolButton, QVBoxLayout, QWidget)
+                               QPushButton, QScrollArea, QSizePolicy, QToolButton, QVBoxLayout, QWidget)
 
 from layerwise import brand, dimensions, schematic
 from layerwise.drawing import Drawing
@@ -66,6 +67,7 @@ class SchematicDialog(QDialog):
                 mine = json.loads(settings.value("schematic/levels", "") or "{}")
             except ValueError:
                 mine = {}
+            mine = {k: dimensions.OLD_NAMES.get(v, v) for k, v in mine.items() if isinstance(v, str)}
             self.levels.update({k: v for k, v in mine.items() if k in dimensions.VIEW_KEYS and v in dimensions.LEVELS})
 
         root = QHBoxLayout(self)
@@ -86,15 +88,12 @@ class SchematicDialog(QDialog):
         scroll.setWidget(holder)
         right.addWidget(scroll, 1)
         self._scroll, self._holder = scroll, holder
-        head = QLabel("HOW MUCH TO DIMENSION")
+        head = QLabel("Please select the level of detail you require in your schematic drawings below.")    # Paul's words, 19/12
         head.setObjectName("Heading")
+        head.setWordWrap(True)
         side.addWidget(head)
         self.lbl_score = QLabel()
         side.addWidget(self.lbl_score)
-        self.bar = QProgressBar()
-        self.bar.setTextVisible(False)
-        self.bar.setFixedHeight(6)
-        side.addWidget(self.bar)
         self.lbl_beyond = QLabel()
         self.lbl_beyond.setObjectName("Sub")
         self.lbl_beyond.setWordWrap(True)
@@ -181,7 +180,10 @@ class SchematicDialog(QDialog):
 
     def set_all(self, level: str) -> None:
         """Every view to one level, or ("suggested") each back to the card the software would pick."""
-        self.levels = dict(self.suggested) if level == "suggested" else {v: level for v in dimensions.VIEW_KEYS}
+        if level == "suggested":
+            self.levels = dict(self.suggested)
+        elif level in dimensions.LEVELS:
+            self.levels = {v: level for v in dimensions.VIEW_KEYS}
         self._refresh()
 
     def set_datum(self, code: str) -> None:
@@ -196,7 +198,7 @@ class SchematicDialog(QDialog):
 
     # ---- drawing ------------------------------------------------------------------------------
     def _draw_cards(self) -> None:
-        """The twelve cards' pictures and captions, for the datum as it stands."""
+        """The nine cards' pictures and captions, for the datum as it stands."""
         feats = dimensions.features(self.model)
         assigned = dimensions.assign(feats, self.lines)
         ratio = self.devicePixelRatioF()
@@ -209,25 +211,19 @@ class SchematicDialog(QDialog):
                 b.setIcon(QIcon(pix))
                 tag = "\nsuggested" if self.suggested[view] == level else "\n"
                 b.setText(f"{dimensions.NAMES[level]}\n{d.count} dimension{'s' if d.count != 1 else ''}{tag}")
-                b.setToolTip({"outline": "The line drawing and the overall sizes.",
-                              "simple": "Adds the size of every hole, boss and slot facing this view.",
+                b.setToolTip({"basic": "The overall sizes, and the size of every hole, boss and slot facing this view.",
                               "standard": "Adds where each of those sits, and the main steps you can see in this view.",
-                              "complex": "Adds every step, the radii and the angles, and draws the hidden edges."}[level])
+                              "complete": "Adds every step, the radii and the angles, and draws the hidden edges."}[level])
 
     def _refresh(self) -> None:
         for view, by_level in self.cards.items():
             for level, b in by_level.items():
                 b.setChecked(self.levels[view] == level)
         sheet = self.dims()
-        done, total = dimensions.defined(self.model, sheet)
-        if total:
-            self.lbl_score.setText(f"The dimensions pin down <b>{done} of {total}</b> faces"
-                                   + (": the whole part." if done == total else "."))
-        else:                                        # a mesh: no faces to count, and its sizes are fitted
-            self.lbl_score.setText("Read from a mesh: holes and levels are fitted to its facets, to 0.1 mm.")
-        self.bar.setVisible(bool(total))
-        self.bar.setMaximum(max(total, 1))
-        self.bar.setValue(done)
+        _done, total = dimensions.defined(self.model, sheet)
+        # the count of faces pinned down came off the picker at Paul's word (19/12); only a mesh still gets a line here
+        self.lbl_score.setText("" if total else "Read from a mesh: holes and levels are fitted to its facets, to 0.1 mm.")
+        self.lbl_score.setVisible(not total)
         beyond = dimensions.features(self.model).beyond
         said = [f"{beyond} curved or freeform face{'s' if beyond != 1 else ''} cannot be dimensioned yet."] if beyond else []
         tabled = [v for v in dimensions.VIEW_KEYS if sheet[v].table]

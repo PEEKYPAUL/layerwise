@@ -7,13 +7,15 @@ radius, an angle) and positions (a centre or a face, measured from one datum cor
 
 Positions are all measured from the datum, so every level and centre is pinned exactly once: a complete set with
 no repeats by construction. Each one is given to a single view, the one that shows its edge as a visible line for
-longest, and a round feature is sized and placed where it is seen as a circle. The four levels cut one ranked
-list at four depths:
+longest, and a round feature is sized and placed where it is seen as a circle. The three tiers cut one ranked
+list at three depths (Paul's names, 19/12/2026, chosen with a tiered product in mind):
 
-    outline    the overall sizes
-    simple     + the size of every hole, boss and slot facing the view
+    basic      the overall sizes, and the size of every hole, boss and slot facing the view
     standard   + where each of those sits, and the main levels that are visible in the view
-    complex    + every level, the radii and the angles; the sheet draws hidden edges for this one
+    complete   + every level, the radii and the angles; the sheet draws hidden edges for this one
+
+Under them is PLAIN ("outline"): the overall sizes alone. Nobody is offered it; it is the sheet a part gets
+when its dimensions cannot be worked out.
 
 The score counts the solid's faces whose size and place the sheet pins down. Faces nothing here can pin yet
 (cones, spheres, freeform skins, faces at a compound angle) are counted against it, so it never flatters.
@@ -27,8 +29,10 @@ import numpy as np
 from layerwise.drawing import FACE_ON, ROUND_DEG, Drawing, View, exact_bounds
 from layerwise.model import LoadedModel
 
-LEVELS = ("outline", "simple", "standard", "complex")
-NAMES = {"outline": "Outline", "simple": "Simple", "standard": "Standard", "complex": "Complex"}
+LEVELS = ("basic", "standard", "complete")
+NAMES = {"basic": "Basic", "standard": "Standard", "complete": "Complete"}
+PLAIN = "outline"                                 # the overall sizes alone: a fallback, never a card
+OLD_NAMES = {"outline": "basic", "simple": "basic", "complex": "complete"}      # what 0.7.0 saved a choice as
 VIEW_KEYS = ("top", "front", "right")
 DATUMS = {"bl": "Bottom left", "br": "Bottom right", "tl": "Top left", "tr": "Top right"}
 ALIGNED = 0.9999                                  # |n| component above this: the face or axis runs along a model axis
@@ -489,7 +493,7 @@ def _plan_view(feats: Features, drawing: Drawing, key: str, level: str, datum: s
     left, bottom = datum[1] == "l", datum[0] == "b"
     du = (u0 if left else u1) if key != "right" else u0              # the right view is measured from the part's front
     dv = (v0 if bottom else v1) if key != "top" else v0              # and so is the top view
-    d = ViewDims(level, hidden=level == "complex", zero=(du, dv), decimals=feats.decimals)
+    d = ViewDims(level, hidden=level == "complete", zero=(du, dv), decimals=feats.decimals)
     ua, va = int(np.argmax(np.abs(view.xdir))), int(np.argmax(np.abs(view.ydir)))
     su, sv = float(np.sign(view.xdir[ua])), float(np.sign(view.ydir[va]))
 
@@ -503,7 +507,7 @@ def _plan_view(feats: Features, drawing: Drawing, key: str, level: str, datum: s
 
     add(True, u1 if abs(du - u0) < 1e-9 else u0, tok(ua, (u1 if abs(du - u0) < 1e-9 else u0) * su), None, 0.0)
     add(False, v1 if abs(dv - v0) < 1e-9 else v0, tok(va, (v1 if abs(dv - v0) < 1e-9 else v0) * sv), None, 0.0)
-    if level == "outline":
+    if level == PLAIN:
         return d
 
     # ---- holes, bosses and slots seen face on: their size as a note, one note for all that read the same
@@ -522,7 +526,7 @@ def _plan_view(feats: Features, drawing: Drawing, key: str, level: str, datum: s
         by_text.setdefault(item[4], []).append(item)
     # with more places than can be labelled along a view, each feature is tagged instead and its place goes in a
     # table on a second page: A1, A2 ... for the first kind, B1 ... for the next
-    tabled = level in ("standard", "complex") and max(len({round(it[0], 2) for it in facing}),
+    tabled = level in ("standard", "complete") and max(len({round(it[0], 2) for it in facing}),
                                                        len({round(it[1], 2) for it in facing}), 0) > TABLE_MOST
     for kind, (text, items) in enumerate(sorted(by_text.items())):
         u, v, hw, hh, _t, _k = max(items, key=lambda it: (it[1], -it[0]))          # the one nearest the top
@@ -538,7 +542,7 @@ def _plan_view(feats: Features, drawing: Drawing, key: str, level: str, datum: s
                 d.tokens.update((tok(ua, it[0] * su), tok(va, it[1] * sv)))
         d.notes.append(Note((float(touch[0]), float(touch[1])), label, [it[5] for it in items]))
         d.tokens.update(it[5] for it in items)
-    if level == "simple":
+    if level == "basic":
         return d
 
     # ---- where each of them sits (unless the table says), and the levels this view was given
@@ -561,7 +565,7 @@ def _plan_view(feats: Features, drawing: Drawing, key: str, level: str, datum: s
     if level == "standard":
         return d
 
-    # ---- complex: the radii and the angles, where the view shows them true
+    # ---- complete: the radii and the angles, where the view shows them true
     by_r: dict[str, list[Radius]] = {}
     for r in feats.radii:
         if abs(view.eye[r.axis]) > FACE_ON:
@@ -587,7 +591,7 @@ def plan(model: LoadedModel, drawing: Drawing, levels: dict[str, str], datum: st
     """The whole sheet: view key -> its dimensions at the level asked for."""
     feats = features(model)
     assigned = assign(feats, drawing)
-    return {key: plan_view(feats, drawing, key, levels.get(key, "outline"), datum, assigned) for key in VIEW_KEYS}
+    return {key: plan_view(feats, drawing, key, levels.get(key, PLAIN), datum, assigned) for key in VIEW_KEYS}
 
 
 def defined(model: LoadedModel, sheet: dict[str, ViewDims]) -> tuple[int, int]:
@@ -606,7 +610,7 @@ def suggest(model: LoadedModel, drawing: Drawing, datum: str = "bl", most: int =
     assigned = assign(feats, drawing)
     out = {}
     for key in VIEW_KEYS:
-        pick = "outline"
+        pick = LEVELS[0]
         for level in LEVELS:
             if plan_view(feats, drawing, key, level, datum, assigned).count <= most:
                 pick = level

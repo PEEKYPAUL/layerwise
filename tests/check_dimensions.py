@@ -50,14 +50,14 @@ def general(path: Path) -> None:
     counts = [sum(v.count for v in sheets[lv].values()) for lv in dm.LEVELS]
     check("each level says at least as much as the one before", scores == sorted(scores) and counts == sorted(counts),
           f"defined {scores}, dimensions {counts}")
-    done, total = dm.defined(model, sheets["complex"])
-    left_out = sum(v.left_out for v in sheets["complex"].values())
-    check("complex pins every face but the ones nothing can pin yet (or that a full view had no room for)",
+    done, total = dm.defined(model, sheets["complete"])
+    left_out = sum(v.left_out for v in sheets["complete"].values())
+    check("complete pins every face but the ones nothing can pin yet (or that a full view had no room for)",
           done == total - feats.beyond if not left_out else total - feats.beyond - 2 * left_out - 4 <= done < total - feats.beyond,
           f"{done} of {total}, {feats.beyond} beyond, {left_out} left out")
     check("no view holds more than it can show", all(sum(x.horizontal for x in v.linear) <= dm.SIDE_MOST
                                                      and sum(not x.horizontal for x in v.linear) <= dm.SIDE_MOST
-                                                     and len(v.notes) <= dm.NOTES_MOST for v in sheets["complex"].values()))
+                                                     and len(v.notes) <= dm.NOTES_MOST for v in sheets["complete"].values()))
     seen: dict[str, str] = {}
     twice = []
     real = True
@@ -65,7 +65,7 @@ def general(path: Path) -> None:
     verts = model.mesh.vertices
     feet = {dm.tok(s.lean, s.foot) for s in feats.slopes} | {dm.tok(2, s.base) for s in feats.slopes}
     centres = {dm.tok(a, f.centre[a]) for f in [*feats.rounds, *feats.slots] for a in range(3) if a != f.axis}
-    for key, v in sheets["complex"].items():
+    for key, v in sheets["complete"].items():
         view = d.views[key]
         ua, va = int(np.argmax(np.abs(view.xdir))), int(np.argmax(np.abs(view.ydir)))
         for x in v.linear:
@@ -82,11 +82,11 @@ def general(path: Path) -> None:
                 real, detail = False, f"{key} {x.token} value {x.value:.2f}"
     check("no level is measured in two views", not twice, "; ".join(twice[:3]))
     check("every figure is the true distance from the datum to something that is there", real, detail)
-    flip = sheet_at(model, d, "complex", "tr")
+    flip = sheet_at(model, d, "complete", "tr")
     ok = True
     for key in dm.VIEW_KEYS:
         view = d.views[key]
-        a = {(x.horizontal, x.token): x.value for x in sheets["complex"][key].linear if x.rank >= 1}
+        a = {(x.horizontal, x.token): x.value for x in sheets["complete"][key].linear if x.rank >= 1}
         b = {(x.horizontal, x.token): x.value for x in flip[key].linear if x.rank >= 1}
         for (horizontal, token), value in a.items():
             moved = (key != "right") if horizontal else (key != "top")     # those two sides are always the front's
@@ -113,14 +113,14 @@ def main() -> int:
 
     def complex_notes(name: str) -> tuple[set[str], tuple[int, int], object]:
         model = load_model(by[name])
-        sheet = sheet_at(model, drawing.make(model), "complex")
+        sheet = sheet_at(model, drawing.make(model), "complete")
         return notes_of(sheet), dm.defined(model, sheet), sheet
 
     notes, score, _ = complex_notes("bracket.step")
     check("the bracket: its three round features and its slot", {"Ø14, Ø6 THRU", "Ø8 THRU", "Ø6 THRU, C'BORE Ø10 x 3",
                                                                  "SLOT 6 x 14 THRU"} <= notes, str(sorted(notes)))
     check("the bracket: its fillet, its drafted boss and its wedge", {"R6", "25°"} <= notes and any("2° DRAFT" in n for n in notes))
-    check("the bracket: complex pins all 51 faces", score == (51, 51), str(score))
+    check("the bracket: complete pins all 51 faces", score == (51, 51), str(score))
     notes, score, _ = complex_notes("mounting_plate.step")
     check("the mounting plate: four counterbored holes in one note", "4 x Ø5.5 THRU, C'BORE Ø10 x 2.5" in notes, str(sorted(notes)))
     model = load_model(by["mounting_plate.step"])
@@ -142,7 +142,7 @@ def main() -> int:
 
     import check_schematic
     plate = check_schematic.blind_plate()
-    notes = notes_of(sheet_at(plate, drawing.make(plate), "simple"))
+    notes = notes_of(sheet_at(plate, drawing.make(plate), "basic"))
     check("ten blind holes read as blind, with their depth", notes == {"10 x Ø10 x 3 DEEP"}, str(notes))
 
     print("a mesh against its STEP twin")
@@ -175,7 +175,7 @@ def main() -> int:
     print(stl.name + " (a mesh)")
     general(stl)                                                   # and every figure it does give is to something there
     mesh = load_model(MODELS / "dfam_test_holes.stl")
-    check("a mesh has no faces to count", dm.defined(mesh, sheet_at(mesh, drawing.make(mesh), "complex")) == (0, 0))
+    check("a mesh has no faces to count", dm.defined(mesh, sheet_at(mesh, drawing.make(mesh), "complete")) == (0, 0))
 
     print("the hole table")
     from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
@@ -234,10 +234,10 @@ def main() -> int:
     turn[:3, :3] = [[1, 0, 0], [0, 0, -1], [0, 1, 0]]
     model.transform(turn)
     d = drawing.make(model)
-    sheet = sheet_at(model, d, "complex")
+    sheet = sheet_at(model, d, "complete")
     done, total = dm.defined(model, sheet)
     feats = dm.features(model)
-    check("a quarter turn: the features are read again, and complex still pins all it can", done == total - feats.beyond and total == 51,
+    check("a quarter turn: the features are read again, and complete still pins all it can", done == total - feats.beyond and total == 51,
           f"{done} of {total}, {feats.beyond} beyond")
     check("and the hole callouts are the same four", {"Ø14, Ø6 THRU", "Ø8 THRU", "Ø6 THRU, C'BORE Ø10 x 3", "SLOT 6 x 14 THRU"} <= notes_of(sheet))
 

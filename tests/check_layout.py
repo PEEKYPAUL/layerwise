@@ -108,7 +108,7 @@ def main() -> int:
             wrong += [f"[{level}] {w}" for w in laid_out(model, d, {k: level for k in dm.VIEW_KEYS}, "bl", measure)]
             sheets += 1
         wrong += [f"[suggested] {w}" for w in laid_out(model, d, dm.suggest(model, d), "bl", measure)]
-        wrong += [f"[complex, top right] {w}" for w in laid_out(model, d, {k: "complex" for k in dm.VIEW_KEYS}, "tr", measure)]
+        wrong += [f"[complete, top right] {w}" for w in laid_out(model, d, {k: "complete" for k in dm.VIEW_KEYS}, "tr", measure)]
         wrong += [f"[standard, bottom right] {w}" for w in laid_out(model, d, {k: "standard" for k in dm.VIEW_KEYS}, "br", measure)]
         sheets += 3
         check(f"{path.name}: seven sheets, nothing overlapping, crossing, missing or out of its cell", not wrong, "; ".join(wrong[:4]))
@@ -126,12 +126,12 @@ def main() -> int:
             shape = BRepAlgoAPI_Cut(shape, BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(10 + 10 * i, 10 + 10 * j, -1), gp_Dir(0, 0, 1)), 3.0, 8.0).Shape()).Shape()
     plate = model_from_shape(Path("busy_plate.step"), shape)
     d = drawing.make(plate)
-    dims = dm.plan(plate, d, {k: "complex" for k in dm.VIEW_KEYS})
+    dims = dm.plan(plate, d, {k: "complete" for k in dm.VIEW_KEYS})
     check("64 holes become one note", [n.text for n in dims["top"].notes] == ["64 x Ø6 THRU"], str([n.text for n in dims["top"].notes]))
-    wrong = laid_out(plate, d, {k: "complex" for k in dm.VIEW_KEYS}, "bl", measure)
+    wrong = laid_out(plate, d, {k: "complete" for k in dm.VIEW_KEYS}, "bl", measure)
     check("and their sixteen positions fit without touching", not wrong, "; ".join(wrong[:4]))
     blind = check_schematic.blind_plate()
-    check("an upright plate seen from behind lays out too", not laid_out(blind, drawing.make(blind), {k: "complex" for k in dm.VIEW_KEYS}, "bl", measure))
+    check("an upright plate seen from behind lays out too", not laid_out(blind, drawing.make(blind), {k: "complete" for k in dm.VIEW_KEYS}, "bl", measure))
 
     print("the hole table")
     import check_dimensions                                    # its scattered-holes plate
@@ -142,7 +142,7 @@ def main() -> int:
         shape = BRepAlgoAPI_Cut(shape, BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(xs[i], ys[i], -1), gp_Dir(0, 0, 1)), 2.0 + i % 2, 7.0).Shape()).Shape()
     drilled = model_from_shape(Path("drilled.step"), shape)
     dd = drawing.make(drilled)
-    wrong = laid_out(drilled, dd, {k: "complex" for k in dm.VIEW_KEYS}, "bl", measure)
+    wrong = laid_out(drilled, dd, {k: "complete" for k in dm.VIEW_KEYS}, "bl", measure)
     check("a plate with fourteen scattered holes lays out clean with its tags", not wrong, "; ".join(wrong[:4]))
     dims = dm.plan(drilled, dd, {k: "standard" for k in dm.VIEW_KEYS})
     _scale, laid, _split = schematic.arrange(dd, dims, measure)
@@ -171,21 +171,21 @@ def main() -> int:
     model = load_model(samples.sample_paths()[0])
     d = drawing.make(model)
     plain = tmp / "outline.pdf"
-    full = tmp / "complex.pdf"
+    full = tmp / "complete.pdf"
     schematic.build_schematic(plain, model, PrinterProfile(), {}, ALL_RULES, {"iso": buf.getvalue()}, d,
-                              dm.plan(model, d, {k: "outline" for k in dm.VIEW_KEYS}))
+                              dm.plan(model, d, {k: dm.PLAIN for k in dm.VIEW_KEYS}))
     schematic.build_schematic(full, model, PrinterProfile(), {}, ALL_RULES, {"iso": buf.getvalue()}, d,
-                              dm.plan(model, d, {k: "complex" for k in dm.VIEW_KEYS}))
+                              dm.plan(model, d, {k: "complete" for k in dm.VIEW_KEYS}))
     doc = QPdfDocument(None)
     doc.load(str(full))
-    check("the sheet is written as one page, and the complex one holds more than the outline one",
+    check("the sheet is written as one page, and the complete one holds more than the outline one",
           doc.pageCount() == 1 and full.stat().st_size > plain.stat().st_size + 2000, f"{plain.stat().st_size} and {full.stat().st_size} bytes")
     text = doc.getAllText(0).text()
-    check("its dimensions are real text in the PDF, not pictures", "THRU" in text and "DIMENSIONS PIN" in text, text[:80])
+    check("its dimensions are real text in the PDF, not pictures", "THRU" in text and "MEASURED FROM" in text and "DIMENSIONS PIN" not in text, text[:80])
     img = schematic.sheet_image(1485, model, PrinterProfile(), {}, ALL_RULES, {"iso": buf.getvalue()}, d,
                                 dm.plan(model, d, {k: "standard" for k in dm.VIEW_KEYS}))
     check("the preview picture is the same sheet", img.width() == 1485 and abs(img.height() - 1050) <= 1)
-    card = schematic.view_image(300, 220, d.views["front"], dm.plan(model, d, {"front": "complex"})["front"])
+    card = schematic.view_image(300, 220, d.views["front"], dm.plan(model, d, {"front": "complete"})["front"])
     check("a card picture is drawn", card.width() == 300 and card.height() == 220)
     print("the picker")
     import hashlib
@@ -195,28 +195,30 @@ def main() -> int:
     look = lambda b: hashlib.sha1(bytes(b.preview_image.constBits())).hexdigest()      # noqa: E731
     box = SchematicDialog(model, d, PrinterProfile(), {}, ALL_RULES, {"iso": buf.getvalue()}, store)
     check("it opens on the suggested cards, measured from the bottom left", box.levels == dm.suggest(model, d) and box.datum == "bl")
-    check("twelve cards with their captions", sum(len(v) for v in box.cards.values()) == 12
+    check("nine cards with their captions", sum(len(v) for v in box.cards.values()) == 9
           and all("dimension" in b.text() for v in box.cards.values() for b in v.values()))
     first = look(box)
-    box.set_all("outline")
+    box.set_all("outline")                           # 0.7.0's fourth card is gone: asking for it changes nothing
+    check("the plain outline is not a tier any more", box.levels == box.suggested)
+    box.set_all("basic")
     plain = look(box)
-    box.set_level("front", "complex")
-    check("a card changes its view and the sheet with it", box.levels == {"top": "outline", "front": "complex", "right": "outline"}
+    box.set_level("front", "complete")
+    check("a card changes its view and the sheet with it", box.levels == {"top": "basic", "front": "complete", "right": "basic"}
           and len({first, plain, look(box)}) == 3)
-    box.set_all("complex")
+    box.set_all("complete")
     done, total = dm.defined(model, box.dims())
-    check("complex everywhere pins every face of the bracket, and the line says so", (done, total) == (51, 51) and "51 of 51" in box.lbl_score.text())
+    check("complete everywhere pins every face of the bracket, and the picker no longer counts them", (done, total) == (51, 51) and not box.lbl_score.text())
     before = look(box)
     box.set_datum("tr")
     check("another corner redraws the sheet", box.datum == "tr" and look(box) != before)
-    box.set_level("nonsense", "complex")
+    box.set_level("nonsense", "complete")
     box.set_level("front", "nonsense")
     box.set_datum("zz")
-    check("nonsense is ignored", box.levels == {k: "complex" for k in dm.VIEW_KEYS} and box.datum == "tr")
+    check("nonsense is ignored", box.levels == {k: "complete" for k in dm.VIEW_KEYS} and box.datum == "tr")
     box.accept()
     again = SchematicDialog(model, d, PrinterProfile(), {}, ALL_RULES, {"iso": buf.getvalue()}, store)
-    check("the user's own choice is there next time", again.datum == "tr" and again.levels == {k: "complex" for k in dm.VIEW_KEYS}
-          or again.levels == {**again.suggested, **{k: "complex" for k in dm.VIEW_KEYS if again.suggested[k] != "complex"}})
+    check("the user's own choice is there next time", again.datum == "tr" and again.levels == {k: "complete" for k in dm.VIEW_KEYS}
+          or again.levels == {**again.suggested, **{k: "complete" for k in dm.VIEW_KEYS if again.suggested[k] != "complete"}})
     again.set_all("suggested")
     again.set_datum("bl")
     again.accept()

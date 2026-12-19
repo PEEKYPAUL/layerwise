@@ -1173,7 +1173,7 @@ class MainWindow(QMainWindow):
         mesh's four views are all pictures, captured plain on white with the plate hidden and a parallel camera,
         so the silhouettes measure true. Either way the views are the third-angle set round one front, so they
         line up; the viewport is put back afterwards. `levels` is how much each line view is dimensioned (view
-        key -> outline, simple, standard or complex; the suggested level where a view is not named) and `datum`
+        key -> basic, standard or complete; the suggested level where a view is not named) and `datum`
         the corner the positions are measured from. With no `path` (from the menu) a STEP part brings up the
         picker (ui/schematic_dialog.py), which chooses all three; a mesh just asks where to save."""
         if self.model is None:
@@ -1231,7 +1231,7 @@ class MainWindow(QMainWindow):
                 box = SchematicDialog(self.model, lines, self.panel.profile(), self.results, ALL_RULES, views, self.settings, self)
             except Exception:                        # a part the dimensions cannot be worked out for: the plain sheet
                 box, lines = None, None if self.model.kind != "brep" else lines
-                levels = {k: "outline" for k in dimensions.VIEW_KEYS}
+                levels = {k: dimensions.PLAIN for k in dimensions.VIEW_KEYS}
         if box is not None:
             if box.exec() != QDialog.DialogCode.Accepted or box.path is None:
                 return None
