@@ -123,7 +123,16 @@ def main() -> int:
     check("the bracket: complete pins all 51 faces", score == (51, 51), str(score))
     notes, score, _ = complex_notes("mounting_plate.step")
     check("the mounting plate: four counterbored holes in one note", "4 x Ø5.5 THRU, C'BORE Ø10 x 2.5" in notes, str(sorted(notes)))
+    plain = "4 x Ø5.5 THRU, C'BORE Ø10 x 2.5"
+    check("a callout as each standard writes it", dm.styled(plain, "iso") == "4x Ø5.5 \u2334 Ø10 \u21a7 2.5"
+          and dm.styled(plain, "asme") == "4X Ø5.5 THRU \u2334 Ø10 \u21a7 2.5" and dm.styled(plain, None) == plain
+          and dm.styled("10 x Ø10 x 3 DEEP", "iso") == "10x Ø10 \u21a7 3" and dm.styled("A: 7 x Ø4 THRU", "asme") == "A: 7X Ø4 THRU"
+          and dm.styled("SLOT 6 x 14 THRU", "iso") == "SLOT 6 x 14" and dm.styled("SLOT 6 x 14 x 5 DEEP", "asme") == "SLOT 6 x 14 \u21a7 5"
+          and dm.styled("Ø14, Ø6 THRU", "iso") == "Ø14, Ø6" and dm.styled("R6", "iso") == "R6" and dm.styled("2 x 2° DRAFT", "iso") == "2x 2° DRAFT",
+          f"{dm.styled(plain, 'iso')} | {dm.styled(plain, 'asme')}")
     model = load_model(by["mounting_plate.step"])
+    iso = notes_of(dm.plan(model, drawing.make(model), {k: "standard" for k in dm.VIEW_KEYS}, "bl", "iso"))
+    check("and the whole sheet is written that way when a standard is named", "4x Ø5.5 \u2334 Ø10 \u21a7 2.5" in iso, str(sorted(iso)))
     check("the mounting plate: standard already pins it all", dm.defined(model, sheet_at(model, drawing.make(model), "standard")) == (44, 44))
     notes, _score, _ = complex_notes("enclosure.step")
     check("the enclosure: standoffs with blind holes, a connector hole, three slots",

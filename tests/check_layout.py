@@ -35,12 +35,14 @@ def check(what: str, ok: bool, detail: str = "") -> None:
     print(f"  {'ok  ' if ok else 'FAIL'} {what}{'  ' + detail if detail and not ok else ''}")
 
 
-def laid_out(model, d, levels: dict[str, str], datum: str, measure) -> list[str]:
-    """Everything wrong with one sheet, as short strings (none = good)."""
+def laid_out(model, d, levels: dict[str, str], datum: str, measure, standard: str | None = None) -> list[str]:
+    """Everything wrong with one sheet, as short strings (none = good). With a `standard` the callouts are written
+    its way and the views laid out in its projection (first angle for "iso")."""
     wrong: list[str] = []
-    dims = dm.plan(model, d, levels, datum)
-    scale, laid, split = schematic.arrange(d, dims, measure)
-    cells = schematic._cells(*split)[0]
+    first = standard == "iso"
+    dims = dm.plan(model, d, levels, datum, standard)
+    scale, laid, split = schematic.arrange(d, dims, measure, first)
+    cells = schematic._cells(*split, first)[0]
     if not any(abs(scale - s) < 1e-9 for s in schematic.SCALES):
         wrong.append(f"scale {scale:.4f} is not an ordinary one")
     for key, (left, top, placed) in laid.items():
@@ -54,7 +56,7 @@ def laid_out(model, d, levels: dict[str, str], datum: str, measure) -> list[str]
             if dm.num(round(x.value, dims[key].decimals)) not in drawn:
                 wrong.append(f"{key}: the figure {dm.num(x.value)} is missing")
         for n in dims[key].notes:
-            if not all(part in " ".join(drawn) for part in n.text.split(", ")):
+            if not all(part.rstrip(",") in " ".join(drawn) for part in dimlayout._BREAKS.split(n.text)):   # wherever it was broken
                 wrong.append(f"{key}: the note {n.text} is missing")
         cx, cy, cw, ch = cells[key]
         x0, y0 = left - placed.left, top - placed.top
@@ -63,6 +65,9 @@ def laid_out(model, d, levels: dict[str, str], datum: str, measure) -> list[str]
             wrong.append(f"{key}: leaves its cell ({x0 - cx:.1f}, {y0 - cy:.1f}, {cx + cw - x1:.1f}, {cy + ch - y1:.1f} mm to spare)")
     if abs(laid["top"][0] - laid["front"][0]) > 1e-6 or abs(laid["front"][1] - laid["right"][1]) > 1e-6:
         wrong.append("the views are out of line")
+    under, beside = laid["top"][1] > laid["front"][1], laid["right"][0] < laid["front"][0]
+    if under != first or beside != first:            # first angle: TOP under FRONT, RIGHT on its left
+        wrong.append("the views are on the wrong sides of FRONT for the projection")
     return wrong
 
 
@@ -95,6 +100,11 @@ def main() -> int:
     check("a long note is broken at its commas", len(lines) >= 2 and all(measure(s) <= dimlayout.WRAP for s in lines)
           and " ".join(lines) == "Ø108, Ø85.2, Ø60 THRU, C'BORE Ø82.2 x 18", str(lines))
     check("a short one is left alone", dimlayout.wrap("Ø8 THRU", measure) == ["Ø8 THRU"])
+    lines = dimlayout.wrap("Ø108, Ø85.2, Ø60 THRU \u2334 Ø82.2 \u21a7 18", measure)
+    check("and one written with symbols may also be broken before its counterbore", len(lines) >= 2 and lines[-1].startswith("\u2334")
+          and all(measure(s) <= dimlayout.WRAP for s in lines) and " ".join(lines) == "Ø108, Ø85.2, Ø60 THRU \u2334 Ø82.2 \u21a7 18", str(lines))
+    check("the counterbore and depth symbols have glyphs (they are measured wider than nothing)",
+          measure("\u2334") > 0.5 and measure("\u21a7") > 0.5, f"{measure(chr(0x2334)):.2f} and {measure(chr(0x21a7)):.2f} mm")
     check("the scale goes down to an ordinary one", schematic.nice_scale(0.9) == 1 / 1.5 and schematic.nice_scale(1.0) == 1.0
           and schematic.scale_text(1 / 1.5) == "SCALE 1:1.5" and schematic.scale_text(2.0) == "SCALE 2:1")
 
@@ -110,8 +120,11 @@ def main() -> int:
         wrong += [f"[suggested] {w}" for w in laid_out(model, d, dm.suggest(model, d), "bl", measure)]
         wrong += [f"[complete, top right] {w}" for w in laid_out(model, d, {k: "complete" for k in dm.VIEW_KEYS}, "tr", measure)]
         wrong += [f"[standard, bottom right] {w}" for w in laid_out(model, d, {k: "standard" for k in dm.VIEW_KEYS}, "br", measure)]
-        sheets += 3
-        check(f"{path.name}: seven sheets, nothing overlapping, crossing, missing or out of its cell", not wrong, "; ".join(wrong[:4]))
+        wrong += [f"[suggested, ISO first angle] {w}" for w in laid_out(model, d, dm.suggest(model, d), "bl", measure, "iso")]
+        wrong += [f"[complete, ISO first angle] {w}" for w in laid_out(model, d, {k: "complete" for k in dm.VIEW_KEYS}, "bl", measure, "iso")]
+        wrong += [f"[complete, ASME] {w}" for w in laid_out(model, d, {k: "complete" for k in dm.VIEW_KEYS}, "bl", measure, "asme")]
+        sheets += 6
+        check(f"{path.name}: ten sheets, nothing overlapping, crossing, missing or out of its cell", not wrong, "; ".join(wrong[:4]))
 
     print("a busy part")
     import check_schematic
@@ -182,6 +195,24 @@ def main() -> int:
           doc.pageCount() == 1 and full.stat().st_size > plain.stat().st_size + 2000, f"{plain.stat().st_size} and {full.stat().st_size} bytes")
     text = doc.getAllText(0).text()
     check("its dimensions are real text in the PDF, not pictures", "THRU" in text and "MEASURED FROM" in text and "DIMENSIONS PIN" not in text, text[:80])
+    check("with no look given the sheet is ISO: first angle", "FIRST ANGLE" in text, text[-200:])
+    third = tmp / "asme.pdf"
+    schematic.build_schematic(third, model, PrinterProfile(), {}, ALL_RULES, {"iso": buf.getvalue()}, d,
+                              dm.plan(model, d, {k: "complete" for k in dm.VIEW_KEYS}, "bl", "asme"),
+                              look=schematic.Look("asme", "#C0392B", "#1F5FBF"))
+    doc3 = QPdfDocument(None)
+    doc3.load(str(third))
+    check("an ASME sheet in two colours of the user's is third angle and written", "THIRD ANGLE" in doc3.getAllText(0).text() and doc3.pageCount() == 1)
+    check("a colour is #RRGGBB or nothing", schematic.colour("#c0392b") == "#C0392B" and schematic.colour("red") is None
+          and schematic.colour(None) is None and schematic.tint("#000000", 0.5) == "#808080")
+    import numpy as np
+    grey = np.full((4, 4, 3), 255, dtype=np.uint8)
+    grey[1:3, 1:3] = (200, 200, 200)
+    grey[1, 1] = (100, 100, 100)
+    blue = schematic.tinted(grey, "#3D8BD9")
+    check("a part colour leaves the paper white, puts the colour on the bright face and a darker shade in the shadow",
+          tuple(blue[0, 0]) == (255, 255, 255) and tuple(blue[2, 2]) == (0x3D, 0x8B, 0xD9) and 0 < blue[1, 1, 2] < 0xD9
+          and tuple(schematic.tinted(np.full((2, 2, 3), 255, dtype=np.uint8), "#FF0000")[0, 0]) == (255, 255, 255), str(blue[1:3, 1:3].tolist()))
     img = schematic.sheet_image(1485, model, PrinterProfile(), {}, ALL_RULES, {"iso": buf.getvalue()}, d,
                                 dm.plan(model, d, {k: "standard" for k in dm.VIEW_KEYS}))
     check("the preview picture is the same sheet", img.width() == 1485 and abs(img.height() - 1050) <= 1)
@@ -195,8 +226,32 @@ def main() -> int:
     look = lambda b: hashlib.sha1(bytes(b.preview_image.constBits())).hexdigest()      # noqa: E731
     box = SchematicDialog(model, d, PrinterProfile(), {}, ALL_RULES, {"iso": buf.getvalue()}, store)
     check("it opens on the suggested cards, measured from the bottom left", box.levels == dm.suggest(model, d) and box.datum == "bl")
-    check("nine cards with their captions", sum(len(v) for v in box.cards.values()) == 9
-          and all("dimension" in b.text() for v in box.cards.values() for b in v.values()))
+    check("nine cards with their captions, none marked suggested", sum(len(v) for v in box.cards.values()) == 9
+          and all("dimension" in b.text() and "suggested" not in b.text() for v in box.cards.values() for b in v.values()))
+    check("it opens on ISO / BS 8888 in the sheet's own colours", box.look == schematic.Look("iso", None, None)
+          and box.cmb_standard.currentData() == "iso")
+    start = look(box)
+    box.set_standard("asme")
+    asme = look(box)
+    check("ASME redraws the sheet and writes THRU", asme != start and any("THRU" in n.text for v in box.dims().values() for n in v.notes))
+    box.set_standard("nonsense")
+    box.set_colour("line", "#C0392B")
+    red = look(box)
+    box.set_colour("text", "#1F5FBF")
+    check("a line colour and a text colour each redraw it", len({asme, red, look(box)}) == 3
+          and box.look == schematic.Look("asme", "#C0392B", "#1F5FBF") and box.swatches["line"]["#C0392B"].isChecked())
+    box.set_colour("text", "not a colour")
+    box.set_colour("ink", "#000000")
+    check("a colour that is not one goes back to the sheet's own, and a third kind is ignored", box.look == schematic.Look("asme", "#C0392B", None))
+    box.set_colour("part", "#3D8BD9")
+    check("a part colour is taken too (this sheet's picture is blank, so nothing shows of it here)", box.look.part == "#3D8BD9"
+          and box.swatches["part"]["#3D8BD9"].isChecked() and not box.swatches["part"][None].isChecked())
+    box.set_colour("part", None)
+    box.set_colour("line", None)
+    box.set_standard("iso")
+    check("ISO leaves THRU off and uses the counterbore symbol", look(box) == start
+          and not any("THRU" in n.text for v in box.dims().values() for n in v.notes)
+          and any("\u2334" in n.text for v in box.dims().values() for n in v.notes))
     first = look(box)
     box.set_all("outline")                           # 0.7.0's fourth card is gone: asking for it changes nothing
     check("the plain outline is not a tier any more", box.levels == box.suggested)
@@ -217,18 +272,24 @@ def main() -> int:
     check("nonsense is ignored", box.levels == {k: "complete" for k in dm.VIEW_KEYS} and box.datum == "tr")
     box.accept()
     again = SchematicDialog(model, d, PrinterProfile(), {}, ALL_RULES, {"iso": buf.getvalue()}, store)
+    check("the look is saved with it", schematic.Look.load(store) == schematic.Look("iso", None, None))
+    again.set_standard("asme")
+    again.set_colour("text", "#111111")
     check("the user's own choice is there next time", again.datum == "tr" and again.levels == {k: "complete" for k in dm.VIEW_KEYS}
           or again.levels == {**again.suggested, **{k: "complete" for k in dm.VIEW_KEYS if again.suggested[k] != "complete"}})
     again.set_all("suggested")
     again.set_datum("bl")
     again.accept()
     fresh = SchematicDialog(model, d, PrinterProfile(), {}, ALL_RULES, {"iso": buf.getvalue()}, store)
+    check("the standard and the colours are kept from one sheet to the next", fresh.look == schematic.Look("asme", None, "#111111"))
     check("back on the suggested cards, nothing of the user's is kept", fresh.levels == fresh.suggested and fresh.datum == "bl"
           and store.value("schematic/levels") == "{}")
     store.setValue("schematic/levels", "not json")
     store.setValue("schematic/datum", "??")
+    store.setValue("schematic/standard", "din")
+    store.setValue("schematic/line_colour", "blue")
     odd = SchematicDialog(model, d, PrinterProfile(), {}, ALL_RULES, {"iso": buf.getvalue()}, store)
-    check("spoiled settings do no harm", odd.levels == odd.suggested and odd.datum == "bl")
+    check("spoiled settings do no harm", odd.levels == odd.suggested and odd.datum == "bl" and odd.look == schematic.Look("iso", None, "#111111"))
     painter.end()
     del app
     print(f"{sheets} sheets laid out")

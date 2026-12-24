@@ -17,6 +17,7 @@ list of plain marks to draw and the room they take beyond the view's box, which 
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass, field
 from typing import Callable
 
@@ -32,6 +33,7 @@ GAP = 1.0                   # an extension line starts this far off what it meas
 TIER0, LINE_H = 5.0, 3.6    # notes: the first one's height above the view, and the height of a line of text
 LEADER_DEG = 58.0
 WRAP = 42.0                 # a note wider than this is broken at its commas
+_BREAKS = re.compile(r"(?<=,) | (?=\u2334)")         # where a note may be broken: after a comma, before a counterbore
 
 
 @dataclass
@@ -84,14 +86,15 @@ def spread(targets: list[float], pitch: float) -> list[float]:
 
 
 def wrap(text: str, measure: Callable[[str], float]) -> list[str]:
-    """A note as lines no wider than WRAP, broken only after a comma."""
-    if measure(text) <= WRAP or ", " not in text:
+    """A note as lines no wider than WRAP, broken only after a comma or before a counterbore symbol."""
+    parts = _BREAKS.split(text)                      # each keeps its own comma
+    if measure(text) <= WRAP or len(parts) == 1:
         return [text]
     lines, cur = [], ""
-    for part in text.split(", "):
-        trial = f"{cur}, {part}" if cur else part
-        if cur and measure(trial + ",") > WRAP:
-            lines.append(cur + ",")
+    for part in parts:
+        trial = f"{cur} {part}" if cur else part
+        if cur and measure(trial.rstrip(",") + ",") > WRAP:
+            lines.append(cur)
             cur = part
         else:
             cur = trial

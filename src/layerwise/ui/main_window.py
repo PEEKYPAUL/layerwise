@@ -1167,7 +1167,7 @@ class MainWindow(QMainWindow):
         return path
 
     def export_schematic(self, path: str | Path | None = None, levels: dict[str, str] | None = None,
-                         datum: str = "bl") -> Path | None:
+                         datum: str = "bl", look: "schematic.Look | None" = None) -> Path | None:
         """Create Schematics PDF: a one-page drawing sheet (schematic.py). A STEP part's top, front and right
         views are line drawings projected by the kernel (drawing.py) and only its isometric is a picture. A
         mesh's four views are all pictures, captured plain on white with the plate hidden and a parallel camera,
@@ -1181,7 +1181,8 @@ class MainWindow(QMainWindow):
             return None
         if self.checks_held:
             self.run_simulation()                    # the notes box lists each check's verdict
-        ask = path is None                           # from the menu: the picker, or the save box when only pictures can be made
+        look = look or schematic.Look.load(self.settings)      # the standard and colours last chosen in the picker
+        ask = path is None                          # from the menu: the picker, or the save box when only pictures can be made
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
             lines = drawing.make(self.model)         # a STEP part from the kernel, a mesh from its facets
@@ -1235,7 +1236,7 @@ class MainWindow(QMainWindow):
         if box is not None:
             if box.exec() != QDialog.DialogCode.Accepted or box.path is None:
                 return None
-            path, levels, datum = box.path, box.levels, box.datum
+            path, levels, datum, look = box.path, box.levels, box.datum, box.look
         elif ask:
             chosen, _ = QFileDialog.getSaveFileName(self, "Create Schematics PDF", str(schematic.default_path(self.model)),
                                                     "PDF (*.pdf)")
@@ -1247,10 +1248,11 @@ class MainWindow(QMainWindow):
             dims = None
             if lines is not None:
                 try:
-                    dims = dimensions.plan(self.model, lines, {**dimensions.suggest(self.model, lines, datum), **(levels or {})}, datum)
+                    dims = dimensions.plan(self.model, lines, {**dimensions.suggest(self.model, lines, datum), **(levels or {})}, datum,
+                                           look.standard)
                 except Exception:                    # the line views with their overall sizes are still worth having
                     dims = None
-            schematic.build_schematic(path, self.model, self.panel.profile(), self.results, ALL_RULES, views, lines, dims, datum)
+            schematic.build_schematic(path, self.model, self.panel.profile(), self.results, ALL_RULES, views, lines, dims, datum, look)
         except Exception as exc:
             QMessageBox.critical(self, APP_NAME, f"Could not write {path.name}:\n\n{exc}")
             return None

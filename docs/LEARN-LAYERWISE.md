@@ -1,6 +1,6 @@
 # Learn LayerWise
 
-**Temporary handover file, written 16/12/2026 at version 0.6.18 and brought up to 0.7.1 on 19/12/2026.** LayerWise is moving to a new GitHub account and a
+**Temporary handover file, written 16/12/2026 at version 0.6.18 and brought up to 0.7.2 on 24/12/2026.** LayerWise is moving to a new GitHub account and a
 new Claude account. This file carries over what the old Claude had learned: how Paul likes to work, what has been
 decided, what bites, and where things stand. The README says what the app does and why each release changed;
 this file says how to pick the work up.
@@ -9,7 +9,7 @@ When Paul says **"learn layerwise"**:
 
 1. Read this file to the end.
 2. Read the [README](../README.md) down to "Status and next steps", then the last
-   two or three releases in it (search for `0.7.1 (`, `0.7.0 (` and `0.6.21 (`: they sit mid-section, not at its end).
+   two or three releases in it (search for `0.7.2 (`, `0.7.1 (` and `0.7.0 (`: they sit mid-section, not at its end).
 3. Skim [ROADMAP.md](ROADMAP.md) (the design of Scan and Fix) and the docstrings of `src/layerwise/fix/base.py`,
    `src/layerwise/rules/base.py` and `src/layerwise/ui/fix_wizard.py`.
 4. Do the health check under "Starting a session" below.
@@ -211,23 +211,30 @@ in the report and ask Paul next time where backups go.
 - For a commit message with quotes in it, write it to a file and use `git commit -F`.
 - If slicing fails on Paul's PC, the mesh, the settings and the log are in `%LOCALAPPDATA%\LayerWise\slicer\<hash>`.
 
-## 6. Where things stand (19/12/2026)
+## 6. Where things stand (24/12/2026)
 
-- Version **0.7.1** is built, pushed and installed on Paul's HOME PC (19/12/2026). His work PC still has 0.6.18
+- Version **0.7.2** is built and pushed from Paul's HOME PC (24/12/2026), the installer handed to him to try; 0.7.1
+  was installed there on 19/12/2026. His work PC still has 0.6.18
   installed and its checkout is well behind: pull there before anything else.
 - 0.7.1 is Paul's first round of wording on the schematics picker: three tiers named Basic, Standard and Complete
   (his names, chosen because a tiered product is planned), his own heading, and the face count taken off both the
   picker and the sheet. He words the picker one line at a time from a picture: show him the picture after each change.
+- 0.7.2 is his second round: a drawing standard on the picker (ISO / BS 8888 by default with first angle, ASME
+  Y14.5 with third angle; `dimensions.styled`, `schematic.Look`), line, text and part colours under the tiles, the
+  "Set every view to" row and the word "suggested" gone. The ISO callout form is from memory, NOT checked against
+  the standard (paywalled): do not describe the sheet as "to BS 8888" until it has been.
 - 0.6.19 to 0.7.0 were all made on the home PC in one session: the schematics sheet as line drawings that dimension
   themselves, with a picker (`drawing.py`, `dimensions.py`, `dimlayout.py`, `ui/schematic_dialog.py`); the Front and
   Back view buttons put right; Paul's menu names; File > Import Sample Part with seven sample parts.
-- Nothing is half done. The wording is part way: the "Set every view to" row, "Measured from the ... corner", the
-  "suggested" tag and the three hover tips are still as first written.
+- Nothing is half done. Still as first written on the picker: "Measured from the" (Paul: keep it) and the three
+  hover tips.
 - The home PC's backups go to `E:\Software & Programs\LayerWise` on that PC (Paul, 19/12/2026): the newest installer,
   the README and the Licence Maker. The home PC has no copy of the signing key, so the key backup is the work PC's job.
 - The migration kit on the work PC (section 7) was made at 0.6.18: its repo bundle and installer are now out of date.
 
 **Waiting for Paul's verdict** (let Paul bring these up): the rest of the wording on the schematics picker (his to revisit),
+first angle tied to ISO with no separate projection choice, the text colour also colouring dimension lines and the
+line colour the frame, SLOT and DRAFT left as words,
 hidden edges drawn only at Complete, the caps of 14 positions a side and 7 notes a view, the hole table past ten
 positions, the isometric left as a shaded picture; and from before, the custom supports and their 0.4 mm side gap,
 supports from the plate, the new Compare, the speed work, the note shown for a part with no first layer, and the
@@ -243,7 +250,8 @@ up) and is refused at 12 over 18. The plain isometric view looks from the back r
 
 - The schematics sheet on any real customer part: the trims and the housing are on the work PC only. A freeform
   moulding is the unknown (how long the kernel's projection takes, and how little of it can be dimensioned).
-- 0.6.14 to 0.7.1 on a clean PC.
+- 0.6.14 to 0.7.2 on a clean PC.
+- The 0.7.2 picker in the built app, and the counterbore and depth symbols and the part colour on a saved PDF.
 - A whole Scan and Fix run in the installed app, from start to finish.
 - The side by side Compare with a real mouse.
 - OBJ and 3MF with real files.

@@ -22,6 +22,7 @@ The score counts the solid's faces whose size and place the sheet pins down. Fac
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -34,6 +35,11 @@ NAMES = {"basic": "Basic", "standard": "Standard", "complete": "Complete"}
 PLAIN = "outline"                                 # the overall sizes alone: a fallback, never a card
 OLD_NAMES = {"outline": "basic", "simple": "basic", "complex": "complete"}      # what 0.7.0 saved a choice as
 VIEW_KEYS = ("top", "front", "right")
+STANDARDS = {"iso": "ISO / BS 8888", "asme": "ASME Y14.5"}        # how the callouts are written and the views laid out
+CBORE, DEPTH = "\u2334", "\u21a7"                 # the counterbore and depth symbols
+_QUANTITY = re.compile(r"^((?:[A-Z]: )?)(\d+) x (.*)$")
+_CBORE_TEXT = re.compile(r",? ?C'BORE (Ø\S+) x (\S+)")
+_DEEP_TEXT = re.compile(r" x (\S+) DEEP")
 DATUMS = {"bl": "Bottom left", "br": "Bottom right", "tl": "Top left", "tr": "Top right"}
 ALIGNED = 0.9999                                  # |n| component above this: the face or axis runs along a model axis
 MAIN_SHARE = 0.25                                 # standard keeps the levels with this share of the biggest one's area
@@ -587,11 +593,46 @@ def _plan_view(feats: Features, drawing: Drawing, key: str, level: str, datum: s
     return d
 
 
-def plan(model: LoadedModel, drawing: Drawing, levels: dict[str, str], datum: str = "bl") -> dict[str, ViewDims]:
-    """The whole sheet: view key -> its dimensions at the level asked for."""
+def styled(text: str, standard: str | None) -> str:
+    """A callout as a drawing standard writes it (Paul, 23/12/2026: "lets do the drawing standard setting, default
+    to ISO / BS 8888"). The features are read into one plain form ("4 x Ø5.5 THRU, C'BORE Ø10 x 2.5", "Ø6 x 12
+    DEEP") and turned here, so nothing else has to know:
+
+        asme    4X Ø5.5 THRU ⌴ Ø10 ↧ 2.5     the counterbore and depth symbols, THRU kept
+        iso     4x Ø5.5 ⌴ Ø10 ↧ 2.5          the same symbols; a hole with no depth given goes through
+
+    The ISO form is written from memory of ISO 129-1:2018, not from the standard's text (it is paywalled): check
+    it against a copy before the sheet is ever sold as compliant. With no standard the plain form is returned."""
+    if standard not in STANDARDS:
+        return text
+    head = ""
+    m = _QUANTITY.match(text)
+    if m:
+        head = f"{m.group(1)}{m.group(2)}{'x' if standard == 'iso' else 'X'} "
+        text = m.group(3)
+    text = _CBORE_TEXT.sub(rf" {CBORE} \1 {DEPTH} \2", text)
+    text = _DEEP_TEXT.sub(rf" {DEPTH} \1", text)
+    if standard == "iso":
+        text = text.replace(" THRU", "")
+    return head + text
+
+
+def restyle(d: ViewDims, standard: str | None) -> ViewDims:
+    """One view's notes and hole table rewritten for a drawing standard, in place."""
+    if standard in STANDARDS:
+        for note in d.notes:
+            note.text = styled(note.text, standard)
+        d.table = [(tag, x, y, styled(what, standard)) for tag, x, y, what in d.table]
+    return d
+
+
+def plan(model: LoadedModel, drawing: Drawing, levels: dict[str, str], datum: str = "bl",
+         standard: str | None = None) -> dict[str, ViewDims]:
+    """The whole sheet: view key -> its dimensions at the level asked for, its callouts written as `standard`
+    writes them (the plain form when none is named)."""
     feats = features(model)
     assigned = assign(feats, drawing)
-    return {key: plan_view(feats, drawing, key, levels.get(key, PLAIN), datum, assigned) for key in VIEW_KEYS}
+    return {key: restyle(plan_view(feats, drawing, key, levels.get(key, PLAIN), datum, assigned), standard) for key in VIEW_KEYS}
 
 
 def defined(model: LoadedModel, sheet: dict[str, ViewDims]) -> tuple[int, int]:

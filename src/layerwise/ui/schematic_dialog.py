@@ -4,21 +4,25 @@ Paul: "when you run the report you could bring up cards that the user can pick f
 for each orientation.. it could be like simple, standard and complex". The sheet as it will be written is on the
 left, drawn by the code that writes the PDF. On the right each of the three line views has three cards, the same
 view dimensioned to three depths (Basic, Standard, Complete: his names of 19/12/2026, in place of the four of
-0.7.0); the one the software would pick is marked.
-A line says how many of the solid's faces the sheet pins down, and the corner everything is measured from can be
-changed. Nothing is written until Save PDF.
+0.7.0); it opens on the ones the software would pick. Above them are the drawing standard (ISO / BS 8888 or
+ASME: how the callouts are written, first or third angle, and the projection symbol) and the corner everything
+is measured from, on one line; under them a colour for the lines, the text and the part (all his asks of
+23/12/2026). Nothing
+is written until Save PDF.
 
 The choice is remembered when it is the user's own (QSettings schematic/levels, schematic/datum): someone who
-always wants Complete sets it once. Left on the suggested cards, the next part gets its own suggestion.
+always wants Complete sets it once. Left on the suggested cards, the next part gets its own suggestion. The
+standard and the two colours are always remembered (schematic.Look).
 """
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 from PySide6.QtCore import QSettings, QSize, Qt, QTimer
-from PySide6.QtGui import QIcon, QPixmap
-from PySide6.QtWidgets import (QButtonGroup, QComboBox, QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
+from PySide6.QtGui import QColor, QIcon, QPixmap
+from PySide6.QtWidgets import (QButtonGroup, QColorDialog, QComboBox, QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
                                QPushButton, QScrollArea, QSizePolicy, QToolButton, QVBoxLayout, QWidget)
 
 from layerwise import brand, dimensions, schematic
@@ -27,6 +31,22 @@ from layerwise.model import LoadedModel
 
 CARD = QSize(120, 88)                                # a card's picture, px (the shape of its 150 x 110 mm paper)
 VIEW_TITLES = {"top": "TOP VIEW", "front": "FRONT VIEW", "right": "RIGHT VIEW"}
+# the colours offered for the lines and for the text: name -> #RRGGBB, None being the sheet's own
+SWATCHES = {"line": (("Default", None), ("Black", "#111111"), ("Grey", "#4A4F57"), ("Blue", "#1F5FBF"), ("Red", "#C0392B"),
+                     ("Green", "#1E7B4B")),
+            "text": (("Default", None), ("Black", "#111111"), ("Navy", "#16224A"), ("Blue", "#1F5FBF"), ("Red", "#C0392B"),
+                     ("Green", "#1E7B4B")),
+            "part": (("Default", None), ("Navy", "#2F4A8A"), ("Blue", "#3D8BD9"), ("Red", "#D4543F"), ("Green", "#3FA66B"),
+                     ("Orange", "#E8912D"))}
+SWATCH_DEFAULT = {"line": schematic.INK, "text": schematic.DIM, "part": "#B9BDC4"}     # what the Default swatch is painted with
+COLOUR_TITLES = {"line": "Line colour", "text": "Text colour", "part": "Part colour"}
+
+
+def _square(colour: str) -> QIcon:
+    """A swatch's face: a plain square of the colour."""
+    pix = QPixmap(32, 32)
+    pix.fill(QColor(colour))
+    return QIcon(pix)
 
 
 class _Preview(QLabel):
@@ -60,6 +80,7 @@ class SchematicDialog(QDialog):
         self.preview_image = None
         saved = settings.value("schematic/datum", "bl") if settings is not None else "bl"
         self.datum = saved if saved in dimensions.DATUMS else "bl"
+        self.look = schematic.Look.load(settings)
         self.suggested = dimensions.suggest(model, lines, self.datum)
         self.levels = dict(self.suggested)
         if settings is not None:
@@ -99,20 +120,18 @@ class SchematicDialog(QDialog):
         self.lbl_beyond.setWordWrap(True)
         side.addWidget(self.lbl_beyond)
 
+        # the "Set every view to" row of buttons came off at Paul's word (23/12); set_all() stays for the tests
         row = QHBoxLayout()
-        row.setSpacing(6)
-        row.addWidget(QLabel("Set every view to"))
-        self.btn_all: dict[str, QPushButton] = {}
-        for key, text in [*dimensions.NAMES.items(), ("suggested", "Suggested")]:
-            b = QPushButton(text)
-            b.setAutoDefault(False)
-            b.clicked.connect(lambda _c=False, k=key: self.set_all(k))
-            row.addWidget(b)
-            self.btn_all[key] = b
-        row.addStretch(1)
-        side.addLayout(row)
-
-        row = QHBoxLayout()
+        row.addWidget(QLabel("Drawing standard"))
+        self.cmb_standard = QComboBox()
+        for code, name in dimensions.STANDARDS.items():
+            self.cmb_standard.addItem(name, code)
+        self.cmb_standard.setToolTip("ISO / BS 8888: first angle projection, a hole with no depth given goes through.\n"
+                                     "ASME Y14.5: third angle projection, through holes marked THRU.")
+        self.cmb_standard.setCurrentIndex(list(dimensions.STANDARDS).index(self.look.standard))
+        self.cmb_standard.currentIndexChanged.connect(lambda _i: self.set_standard(self.cmb_standard.currentData()))
+        row.addWidget(self.cmb_standard)
+        row.addSpacing(14)                           # the two on one line (Paul, 23/12)
         row.addWidget(QLabel("Measured from the"))
         self.cmb_datum = QComboBox()
         for code, name in dimensions.DATUMS.items():
@@ -147,6 +166,39 @@ class SchematicDialog(QDialog):
                 grid.addWidget(b, 0, col)
                 self.cards[view][level] = b
             side.addLayout(grid)
+
+        head = QLabel("COLOURS")
+        head.setObjectName("Heading")
+        side.addWidget(head)
+        self.swatches: dict[str, dict[str | None, QToolButton]] = {}
+        self.btn_custom: dict[str, QPushButton] = {}
+        for which in SWATCHES:
+            row = QHBoxLayout()
+            row.setSpacing(6)
+            name = QLabel(COLOUR_TITLES[which])
+            name.setMinimumWidth(78)
+            row.addWidget(name)
+            self.swatches[which] = {}
+            for title, value in SWATCHES[which]:
+                b = QToolButton()
+                b.setObjectName("SchematicSwatch")
+                b.setCheckable(True)
+                b.setFixedSize(26, 26)
+                b.setToolTip(title)
+                b.setCursor(Qt.CursorShape.PointingHandCursor)
+                b.setIcon(_square(value or SWATCH_DEFAULT[which]))
+                b.setIconSize(QSize(16, 16))
+                b.clicked.connect(lambda _c=False, w=which, v=value: self.set_colour(w, v))
+                row.addWidget(b)
+                self.swatches[which][value] = b
+            custom = QPushButton("Custom...")
+            custom.setAutoDefault(False)
+            custom.setToolTip(f"Pick any {COLOUR_TITLES[which].lower()}.")
+            custom.clicked.connect(lambda _c=False, w=which: self._pick_colour(w))
+            row.addWidget(custom)
+            self.btn_custom[which] = custom
+            row.addStretch(1)
+            side.addLayout(row)
         side.addStretch(1)
 
         row = QHBoxLayout()
@@ -165,7 +217,11 @@ class SchematicDialog(QDialog):
         self.setStyleSheet(
             "QToolButton#SchematicCard { border: 1px solid %s; border-radius: 6px; padding: 5px; background: transparent; }"
             "QToolButton#SchematicCard:hover { border-color: %s; }"
-            "QToolButton#SchematicCard:checked { border: 2px solid %s; padding: 4px; }" % (brand.TRACK, brand.SKY, brand.SKY))
+            "QToolButton#SchematicCard:checked { border: 2px solid %s; padding: 4px; }"
+            "QToolButton#SchematicSwatch { border: 1px solid %s; border-radius: 5px; background: transparent; }"
+            "QToolButton#SchematicSwatch:hover { border-color: %s; }"
+            "QToolButton#SchematicSwatch:checked { border: 2px solid %s; }"
+            % (brand.TRACK, brand.SKY, brand.SKY, brand.TRACK, brand.SKY, brand.SKY))
         self._draw_cards()
         self._refresh()
         scroll.setMinimumWidth(holder.sizeHint().width() + 24)
@@ -193,24 +249,48 @@ class SchematicDialog(QDialog):
             self._draw_cards()
             self._refresh()
 
+    def set_standard(self, code: str) -> None:
+        if code in dimensions.STANDARDS and code != self.look.standard:
+            self.look = replace(self.look, standard=code)
+            self.cmb_standard.setCurrentIndex(list(dimensions.STANDARDS).index(code))
+            self._draw_cards()
+            self._refresh()
+
+    def set_colour(self, which: str, value: str | None) -> None:
+        """The colour of the lines (\"line\"), the text (\"text\") or the part in its pictures (\"part\"): #RRGGBB, or None
+        for the sheet's own."""
+        if which not in SWATCHES:
+            return
+        self.look = replace(self.look, **{which: schematic.colour(value)})
+        if which != "part":                              # the cards are line views: the part's colour is not in them
+            self._draw_cards()
+        self._refresh()
+
+    def _pick_colour(self, which: str) -> None:
+        now = getattr(self.look, which) or SWATCH_DEFAULT[which]
+        chosen = QColorDialog.getColor(QColor(now), self, COLOUR_TITLES[which])
+        if chosen.isValid():
+            self.set_colour(which, chosen.name())
+
     def dims(self) -> dict:
-        return dimensions.plan(self.model, self.lines, self.levels, self.datum)
+        return dimensions.plan(self.model, self.lines, self.levels, self.datum, self.look.standard)
 
     # ---- drawing ------------------------------------------------------------------------------
     def _draw_cards(self) -> None:
-        """The nine cards' pictures and captions, for the datum as it stands."""
+        """The nine cards' pictures and captions, for the datum, the standard and the colours as they stand."""
         feats = dimensions.features(self.model)
         assigned = dimensions.assign(feats, self.lines)
         ratio = self.devicePixelRatioF()
         for view, by_level in self.cards.items():
             for level, b in by_level.items():
-                d = dimensions.plan_view(feats, self.lines, view, level, self.datum, assigned)
-                img = schematic.view_image(int(CARD.width() * ratio), int(CARD.height() * ratio), self.lines.views[view], d)
+                d = dimensions.restyle(dimensions.plan_view(feats, self.lines, view, level, self.datum, assigned), self.look.standard)
+                img = schematic.view_image(int(CARD.width() * ratio), int(CARD.height() * ratio), self.lines.views[view], d,
+                                           look=self.look)
                 pix = QPixmap.fromImage(img)
                 pix.setDevicePixelRatio(ratio)
                 b.setIcon(QIcon(pix))
-                tag = "\nsuggested" if self.suggested[view] == level else "\n"
-                b.setText(f"{dimensions.NAMES[level]}\n{d.count} dimension{'s' if d.count != 1 else ''}{tag}")
+                # no "suggested" under the one the software would pick (Paul, 23/12): the picker opens on it
+                b.setText(f"{dimensions.NAMES[level]}\n{d.count} dimension{'s' if d.count != 1 else ''}")
                 b.setToolTip({"basic": "The overall sizes, and the size of every hole, boss and slot facing this view.",
                               "standard": "Adds where each of those sits, and the main steps you can see in this view.",
                               "complete": "Adds every step, the radii and the angles, and draws the hidden edges."}[level])
@@ -219,6 +299,12 @@ class SchematicDialog(QDialog):
         for view, by_level in self.cards.items():
             for level, b in by_level.items():
                 b.setChecked(self.levels[view] == level)
+        for which, by_value in self.swatches.items():
+            now = getattr(self.look, which)
+            for value, b in by_value.items():
+                b.setChecked(value == now)
+            own = now is not None and now not in by_value         # a colour of the user's own shows on its button
+            self.btn_custom[which].setIcon(_square(now) if own else QIcon())
         sheet = self.dims()
         _done, total = dimensions.defined(self.model, sheet)
         # the count of faces pinned down came off the picker at Paul's word (19/12); only a mesh still gets a line here
@@ -245,7 +331,7 @@ class SchematicDialog(QDialog):
         h = max(self.preview.height() - 2, 140)
         width = int(min(w, h * schematic.SHEET_W / schematic.SHEET_H) * ratio)
         img = schematic.sheet_image(width, self.model, self.profile, self.results, self.rules, self.pictures, self.lines,
-                                    self.dims(), self.datum)
+                                    self.dims(), self.datum, self.look)
         self.preview_image = img
         pix = QPixmap.fromImage(img)
         pix.setDevicePixelRatio(ratio)
@@ -261,6 +347,7 @@ class SchematicDialog(QDialog):
     def accept(self) -> None:
         if self.settings is not None:
             self.settings.setValue("schematic/datum", self.datum)
+            self.look.save(self.settings)
             own = {v: lv for v, lv in self.levels.items() if lv != self.suggested[v]}
             self.settings.setValue("schematic/levels", json.dumps(own))      # only what differs from the suggestion
         super().accept()

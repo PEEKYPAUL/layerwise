@@ -80,7 +80,7 @@ More on every option: [Scan and fix](#scan-and-fix).
 | **G Code Viewer** | Slices the part inside LayerWise and plays it layer by layer. No slicer to install. | <img src="docs/screenshots/gcode-viewer.webp" alt="G Code Viewer" width="430"> |
 | **DfAM report, web page** | One file to email, with a 3D view the reader can turn. Nothing to install. | <img src="docs/screenshots/report-html.webp" alt="DfAM report, web page" width="430"> |
 | **DfAM report, PDF** | What passes, what fails and what to change, with pictures. | <img src="docs/screenshots/report-pdf.webp" alt="DfAM report, PDF" width="430"> |
-| **Schematics PDF** | A one page drawing sheet in third angle that dimensions itself: holes with their counterbores, slots, steps, radii and angles, measured from one corner, on true line drawings. Works on STL files too. | <img src="docs/screenshots/schematic.webp" alt="Schematics PDF" width="430"> |
+| **Schematics PDF** | A one page drawing sheet, to ISO / BS 8888 or ASME, that dimensions itself: holes with their counterbores, slots, steps, radii and angles, measured from one corner, on true line drawings. Works on STL files too. | <img src="docs/screenshots/schematic.webp" alt="Schematics PDF" width="430"> |
 | **Choose how much** | Three cards for each view, Basic, Standard or Complete, with the sheet shown as it will be written. | <img src="docs/screenshots/schematic-picker.webp" alt="The schematics picker" width="430"> |
 | **Guided tutorial** | Two short tours on a sample part: one of the window, one of fixing. | <img src="docs/screenshots/tutorial.webp" alt="Guided tutorial" width="430"> |
 | **Import Sample Part** | Seven sample parts under File, a different one on every click, each built to show a different handful of checks and fixes. | <img src="docs/screenshots/sample-parts.webp" alt="The seven sample parts" width="430"> |
@@ -220,10 +220,10 @@ card is shown once per PC (`tutorial/offered` in the settings).
   when a file was opened with "Position the part first": until it is pressed no check runs while the part is moved.
   **Scan and Fix** sits under it for STEP files. The **Export As** menu beside G Code Viewer (the same items are
   under File) offers the **DfAM Overview Document** (the report, PDF or HTML, Ctrl+E: asks where to save and opens
-  it when done), **Create Schematics PDF** (Ctrl+D: a one-page A4 landscape drawing sheet, third angle, top, front,
+  it when done), **Create Schematics PDF** (Ctrl+D: a one-page A4 landscape drawing sheet, top, front,
   right and isometric views to one stated scale with overall dimensions, a title block and each check's verdict in
   the notes; since 0.6.19 the three views are true line drawings with centre lines on holes, bosses and slots, and
-  since 0.7.0 the sheet dimensions itself: a picker offers Basic, Standard or Complete for each view (three tiers since 0.7.1), the
+  since 0.7.0 the sheet dimensions itself: a picker offers Basic, Standard or Complete for each view (three tiers since 0.7.1), the drawing standard (ISO / BS 8888 in first angle, or ASME Y14.5 in third angle) and the line, text and part colours (both since 0.7.2), the
   corner to measure from, and the sheet as it will be written, for STL files as well as STEP) and **Export Model As..** STEP, STL, OBJ or 3MF (the model as it sits, orientation and fixes included). **Wireframe** (under Orientation, W) draws the triangle edges
   instead of solid faces, still coloured by the checks.
 - **View cube** (top right, as in Fusion 360): the labelled cube follows the camera. Hovering highlights the face,
@@ -509,11 +509,11 @@ docs/ROADMAP.md     where the app goes next: the Scan and fix wizard, phased
 
 ## Status and next steps
 
-As of 19/12/2026 (0.7.1 in source and installed on Paul's home PC; his work PC still has 0.6.18): all ten checks, the orientation tools, reports, themes,
+As of 24/12/2026 (0.7.2 in source and built on Paul's home PC for him to try; his work PC still has 0.6.18): all ten checks, the orientation tools, reports, themes,
 view cube, the hover tips with the cheat-sheet pictures, View > UI size, licensing, the Licence Maker, the G-code
 preview (with the slicing engine inside the installer) and now Scan and fix for holes are built and verified on the
 ten generated test parts; everything up to 0.5.15 on real parts too.
-The newest releases (0.6.12 to 0.7.1) are in the middle of this section, not at its end: search for the number.
+The newest releases (0.6.12 to 0.7.2) are in the middle of this section, not at its end: search for the number.
 Read down for each release. Where the app goes next is in [docs/ROADMAP.md](docs/ROADMAP.md): phase 0 (the B-rep
 solid kept on the loaded model, rebuilt after an edit, written back to STEP) and phase 1 (the wizard with the hole
 fixes) both landed on 23/10/2026, phase 2 (the fillet fixes, 0.5.1) and phase 3 (draft straightening, 0.5.2) on
@@ -902,6 +902,29 @@ the hole table and datum notes stay. `tools\make_screenshots.py schematic-picker
 through the real menu. Proven: check_dimensions, check_layout and check_schematic, and the built app opening a
 part; the picker in the BUILT app was left to Paul, who installed 0.7.1 the same day. Still his to word: the
 "Set every view to" row, "Measured from the ... corner", the "suggested" tag and the three hover tips.
+
+0.7.2 (24/12/2026) is the second round on the picker, and the sheet's first step towards a drawing standard. Paul
+asked whether the callouts follow UK practice ("compare to fusion 360 on how it labels holes"): they did not, they
+were plain words. **A drawing standard** (`dimensions.STANDARDS`, a dropdown on the picker, kept in the settings as
+`schematic/standard`): **ISO / BS 8888** is the default at his word, **ASME Y14.5** the other choice. The features
+are still found and written in one plain form ("4 x Ø5.5 THRU, C'BORE Ø10 x 2.5"); `dimensions.styled` turns that
+into the standard's form as the last step, so nothing upstream changed: ISO gives "4x Ø5.5 ⌴ Ø10 ↧ 2.5" (no THRU,
+a through hole being the default), ASME gives "4X Ø5.5 THRU ⌴ Ø10 ↧ 2.5". A long note now breaks after a comma or
+before a counterbore symbol. **Projection follows the standard**: ISO lays the sheet out in first angle (right view
+top left, front top right, top under the front, isometric bottom left), ASME in third angle as before, and the
+title block says which, with the truncated cone symbol drawn the right way round. **Colours** (`schematic.Look`,
+three rows under the nine tiles: "have a play"): line, text and part, each with five swatches, Default and
+"Custom...", kept in the settings. The text colour also colours the dimension lines and arrows, the line colour
+also the frame; the part colour tints the shaded isometric and keeps its shading; the verdicts keep their reds and
+ambers whatever is chosen. **Taken off at his word**: the "Set every view to" row, and the word "suggested" on the
+tiles, which now read the tier and "N dimensions". "Drawing standard" and "Measured from the" share one line.
+Proven: all nine suites (check_layout now lays out 333 sheets, in both standards, and reads "FIRST ANGLE" and
+"THIRD ANGLE" back from the PDFs), the picker through the real menu from source, and the built app opening a part.
+My calls, Paul's verdict owed: first angle tied to ISO with no separate choice; the two colour pairings above; the
+SLOT and DRAFT notes left as words; the sheet not printing the standard's name. **Not verified**: the ISO callout
+form is from memory of ISO 129-1:2018, which is behind a paywall, so nobody should call the sheet "to BS 8888"
+until someone with the standard has read it. Not tested: the picker in the BUILT app, and the two symbols and the
+part colour on a printed PDF (Paul's to look at).
 
 First real part (20/10/2026, a 35k-triangle STL): the installed 0.1.0 sat at "operation 10" for ever. The frozen
 build was missing the `embreex` package metadata that its import reads, so trimesh fell back without a word to its
