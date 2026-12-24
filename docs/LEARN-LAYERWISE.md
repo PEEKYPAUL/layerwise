@@ -213,8 +213,8 @@ in the report and ask Paul next time where backups go.
 
 ## 6. Where things stand (24/12/2026)
 
-- Version **0.7.2** is built and pushed from Paul's HOME PC (24/12/2026), the installer handed to him to try; 0.7.1
-  was installed there on 19/12/2026. His work PC still has 0.6.18
+- Version **0.7.2** is built, pushed and installed on Paul's HOME PC (24/12/2026), with no verdict from him yet.
+  His work PC still has 0.6.18
   installed and its checkout is well behind: pull there before anything else.
 - 0.7.1 is Paul's first round of wording on the schematics picker: three tiers named Basic, Standard and Complete
   (his names, chosen because a tiered product is planned), his own heading, and the face count taken off both the

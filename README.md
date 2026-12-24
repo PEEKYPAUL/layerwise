@@ -509,7 +509,7 @@ docs/ROADMAP.md     where the app goes next: the Scan and fix wizard, phased
 
 ## Status and next steps
 
-As of 24/12/2026 (0.7.2 in source and built on Paul's home PC for him to try; his work PC still has 0.6.18): all ten checks, the orientation tools, reports, themes,
+As of 24/12/2026 (0.7.2 in source and installed on Paul's home PC; his work PC still has 0.6.18): all ten checks, the orientation tools, reports, themes,
 view cube, the hover tips with the cheat-sheet pictures, View > UI size, licensing, the Licence Maker, the G-code
 preview (with the slicing engine inside the installer) and now Scan and fix for holes are built and verified on the
 ten generated test parts; everything up to 0.5.15 on real parts too.
